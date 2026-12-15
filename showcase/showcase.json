@@ -1,0 +1,10 @@
+{
+  "title": "Light Cricket",
+  "built": "December 2026",
+  "description": "First-person batting in a packed stadium. Pick a nation and chase a target over two, five or ten overs against five bowlers, from an opening quick to a leg-spinner. Time each shot on the meter as the ball comes down.",
+  "github": "https://github.com/andrewyao/lightcricket",
+  "open": {
+    "href": "/cricket/",
+    "label": "Open lightcricket"
+  }
+}
