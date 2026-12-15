@@ -26,6 +26,7 @@ type Frame = Closure<dyn FnMut()>;
 struct App {
     gpu: Gpu,
     session: Session,
+    clock: Clock,
     ground: Vec<Instance>,
     last: f64,
     mixer: Mixer,
@@ -44,8 +45,60 @@ fn document() -> Document {
     window().document().expect("a window has a document")
 }
 
-fn now() -> f64 {
+/// The page's clock, in seconds.
+fn wall() -> f64 {
     window().performance().map_or(0.0, |p| p.now()) / 1000.0
+}
+
+/// The game's clock: the page's, less the time spent paused. It stands
+/// still while paused, so a ball picks up where it stopped.
+#[derive(Debug, Default)]
+struct Clock {
+    paused_at: Option<f64>,
+    lost: f64,
+}
+
+impl Clock {
+    fn now(&self) -> f64 {
+        self.paused_at.unwrap_or_else(wall) - self.lost
+    }
+
+    fn paused(&self) -> bool {
+        self.paused_at.is_some()
+    }
+
+    fn pause(&mut self) {
+        self.paused_at.get_or_insert_with(wall);
+    }
+
+    fn resume(&mut self) {
+        if let Some(at) = self.paused_at.take() {
+            self.lost += wall() - at;
+        }
+    }
+}
+
+impl App {
+    fn input(&mut self, i: Input) {
+        let t = self.clock.now();
+        self.session.input(i, t);
+    }
+
+    /// Whether there is play to stop: a ball or its replay.
+    fn pausable(&self) -> bool {
+        matches!(self.session.phase, Phase::Ball | Phase::Replay { .. })
+    }
+
+    fn pause(&mut self) {
+        if self.pausable() {
+            self.clock.pause();
+        }
+    }
+
+    fn quit(&mut self) {
+        self.clock.resume();
+        self.input(Input::Back);
+    }
 }
 
 pub fn start() {
@@ -74,8 +127,9 @@ async fn run() -> Result<(), String> {
     let app = Rc::new(RefCell::new(App {
         gpu,
         session: Session::new(seed),
+        clock: Clock::default(),
         ground: frame::ground(),
-        last: now(),
+        last: wall(),
         mixer: Mixer::new("lightcricket"),
         shown: Vec::new(),
         frames: VecDeque::new(),
@@ -149,7 +203,12 @@ fn controls(level: Difficulty) -> String {
         ],
         Difficulty::Medium => &[
             ["", "Hit towards left", "Straight", "Hit towards right"],
-            ["Keyboard", "<kbd>W</kbd>", "<kbd>Space</kbd>", "<kbd>E</kbd>"],
+            [
+                "Keyboard",
+                "<kbd>W</kbd>",
+                "<kbd>Space</kbd>",
+                "<kbd>E</kbd>",
+            ],
             ["Mouse", "Left", "", "Right"],
             ["Mobile", "Left button", "", "Right button"],
         ],
@@ -184,8 +243,12 @@ fn controls(level: Difficulty) -> String {
 fn keys_hint(level: Difficulty) -> &'static str {
     match level {
         Difficulty::Easy => "<kbd>Space</kbd> or click to hit",
-        Difficulty::Medium => "<kbd>W</kbd> left · <kbd>Space</kbd> straight · <kbd>E</kbd> right, or click left · right",
-        Difficulty::Hard => "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or click left · right",
+        Difficulty::Medium => {
+            "<kbd>W</kbd> left · <kbd>Space</kbd> straight · <kbd>E</kbd> right, or click left · right"
+        }
+        Difficulty::Hard => {
+            "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or click left · right"
+        }
     }
 }
 
@@ -206,6 +269,9 @@ fn listen(app: &Rc<RefCell<App>>) {
         };
         e.prevent_default();
         let mut app = a.borrow_mut();
+        if app.clock.paused() {
+            return;
+        }
         app.mixer.wake();
         let i = match (
             el.get_attribute("data-key").as_deref(),
@@ -228,7 +294,7 @@ fn listen(app: &Rc<RefCell<App>>) {
             },
             _ => return,
         };
-        app.session.input(i, now());
+        app.input(i);
     });
     document()
         .add_event_listener_with_callback("pointerdown", taps.as_ref().unchecked_ref())
@@ -238,6 +304,15 @@ fn listen(app: &Rc<RefCell<App>>) {
     let a = app.clone();
     let keys = Closure::<dyn FnMut(KeyboardEvent)>::new(move |e: KeyboardEvent| {
         let mut app = a.borrow_mut();
+        if app.clock.paused() {
+            match e.code().as_str() {
+                "Escape" | "Space" | "Enter" if !e.repeat() => app.clock.resume(),
+                "KeyQ" if !e.repeat() => app.quit(),
+                _ => return,
+            }
+            e.prevent_default();
+            return;
+        }
         let Some(i) = input(&e, app.session.difficulty, &app.session.phase) else {
             return;
         };
@@ -253,8 +328,13 @@ fn listen(app: &Rc<RefCell<App>>) {
         if e.repeat() && !matches!(i, Input::Nudge(..)) {
             return;
         }
+        // Escape in play stops it; the paused card offers the way out.
+        if i == Input::Back && app.pausable() {
+            app.pause();
+            return;
+        }
         app.mixer.wake();
-        app.session.input(i, now());
+        app.input(i);
     });
     window()
         .add_event_listener_with_callback("keydown", keys.as_ref().unchecked_ref())
@@ -275,6 +355,9 @@ fn listen(app: &Rc<RefCell<App>>) {
             return;
         }
         let mut app = a.borrow_mut();
+        if app.clock.paused() {
+            return;
+        }
         let Some(key) = mouse_key(e.button(), app.session.difficulty) else {
             return;
         };
@@ -290,7 +373,7 @@ fn listen(app: &Rc<RefCell<App>>) {
         } else {
             return;
         };
-        app.session.input(i, now());
+        app.input(i);
     });
     document()
         .add_event_listener_with_callback("mousedown", buttons.as_ref().unchecked_ref())
@@ -317,7 +400,7 @@ fn listen(app: &Rc<RefCell<App>>) {
         else {
             return;
         };
-        a.borrow_mut().session.input(Input::Nation(n), now());
+        a.borrow_mut().input(Input::Nation(n));
     });
     document()
         .add_event_listener_with_callback("change", picked.as_ref().unchecked_ref())
@@ -332,7 +415,7 @@ fn listen(app: &Rc<RefCell<App>>) {
             .filter(|i| i.id() == "running")
         {
             let mut app = a.borrow_mut();
-            app.session.input(Input::Running(input.checked()), now());
+            app.input(Input::Running(input.checked()));
             return;
         }
         // A click on a key cap inside a button is the button's.
@@ -343,9 +426,15 @@ fn listen(app: &Rc<RefCell<App>>) {
         else {
             return;
         };
+        match el.id().as_str() {
+            "pause" => return a.borrow_mut().pause(),
+            "resume" => return a.borrow_mut().clock.resume(),
+            "quit" => return a.borrow_mut().quit(),
+            _ => {}
+        }
         if let Some(n) = el.get_attribute("data-overs").and_then(|n| n.parse().ok()) {
             let mut app = a.borrow_mut();
-            app.session.input(Input::Overs(n), now());
+            app.input(Input::Overs(n));
             return;
         }
         let i = match (
@@ -359,17 +448,28 @@ fn listen(app: &Rc<RefCell<App>>) {
             (_, Some("right"), _) => Input::Hand(Hand::Right),
             (_, Some("left"), _) => Input::Hand(Hand::Left),
             (_, _, "play" | "again") => Input::Go,
-            (_, _, "menu-button") => Input::Back,
             _ => return,
         };
         let mut app = a.borrow_mut();
         app.mixer.wake();
-        app.session.input(i, now());
+        app.input(i);
     });
     document()
         .add_event_listener_with_callback("click", clicks.as_ref().unchecked_ref())
         .expect("clicks can be heard");
     clicks.forget();
+
+    // Leaving the tab, or locking the phone, stops play.
+    let a = app.clone();
+    let hidden = Closure::<dyn FnMut()>::new(move || {
+        if document().hidden() {
+            a.borrow_mut().pause();
+        }
+    });
+    document()
+        .add_event_listener_with_callback("visibilitychange", hidden.as_ref().unchecked_ref())
+        .expect("the page's visibility can be heard");
+    hidden.forget();
 }
 
 /// The canvas's backing store sized to its box at the screen's density.
@@ -394,7 +494,7 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             if fit(&canvas) {
                 app.gpu.resize(canvas.width(), canvas.height());
             }
-            let t = now();
+            let t = app.clock.now();
             let dt = ((t - app.last) as f32).clamp(0.0, 0.1);
             app.last = t;
             let sounds = app.session.tick(t);
@@ -410,7 +510,7 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             } = &mut *app;
             let (view, scene) = frame::build(session, ground, t, dt, aspect);
             gpu.draw(&view, &scene.draw());
-            perf(&mut app, t);
+            perf(&mut app, wall());
             hud(&mut app, t);
         }
         if let Some(f) = again.borrow().as_ref() {
@@ -684,14 +784,18 @@ fn hud(app: &mut App, now: f64) {
         s.hand.name()
     );
     let (difficulty, hand, format, ours) = (s.difficulty, s.hand, s.format, s.sides.batting);
+    let paused = app.clock.paused();
+    let pausable = app.pausable();
     meter(s.hint(now));
     show("menu", menu);
     show("over", over);
     show("scoreboard", !menu);
     show("replay-tag", replay);
     show("keys", !menu && !over);
-    show("pad", matches!(phase, Phase::Ball | Phase::Replay { .. }));
-    show("nudges", matches!(phase, Phase::Ball));
+    show("pad", pausable && !paused);
+    show("nudges", matches!(phase, Phase::Ball) && !paused);
+    show("pause", pausable && !paused);
+    show("paused", paused);
     put(app, "score", score);
     put(app, "chase", chase);
     put(app, "overs", overs);

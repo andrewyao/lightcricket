@@ -18,12 +18,17 @@
       #scoreboard { position: fixed; top: 14px; left: 14px; display: grid; gap: 2px; min-width: 260px; }
       #score { font-size: 34px; font-weight: 800; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
       #chase, #overs, #level { color: var(--muted); font-size: 13px; }
-      #about { position: fixed; top: 14px; right: 14px; font-weight: 700; }
-      #nudge { position: fixed; top: 58px; right: 14px; font-size: 13px; color: var(--muted); }
+      #about { position: fixed; top: 14px; right: 70px; font-weight: 700; }
+      #nudge { position: fixed; top: 66px; right: 14px; font-size: 13px; color: var(--muted); }
       #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); white-space: nowrap; }
       #verdict { position: fixed; left: 50%; bottom: 86px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; text-align: center; }
       /* Frames a second and triangles a frame, as in every light app. */
       #perf { position: fixed; right: 10px; bottom: 8px; z-index: 5; font-size: 11px; opacity: 0.5; color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
+      /* Two bars, drawn rather than a glyph, which phones turn into an emoji. */
+      #pause { position: fixed; top: 14px; right: 14px; z-index: 6; width: 44px; height: 44px; padding: 0; display: flex; gap: 5px; justify-content: center; align-items: center; background: var(--panel); backdrop-filter: blur(6px); }
+      #pause span { width: 5px; height: 16px; border-radius: 1px; background: var(--ink); }
+      #pause.hidden { display: none; }
+      .quit { width: 100%; margin-top: 8px; padding: 10px; font-size: 16px; }
       #replay-tag { position: fixed; right: 14px; bottom: 30px; color: var(--red); font-weight: 900; letter-spacing: 0.2em; }
       #replay-tag::before { content: "● "; }
       #meter { position: fixed; left: calc(50% + min(22vw, 260px)); top: 50%; transform: translateY(-50%); width: 18px; height: min(50vh, 380px); border-radius: 9px; background: rgba(10, 22, 18, 0.55); border: 1px solid rgba(255,255,255,0.35); }
@@ -82,6 +87,7 @@
       <div id="level"></div>
     </div>
     <div id="about" class="panel hidden"></div>
+    <button id="pause" class="hidden" aria-label="Pause" title="Pause (Esc)"><span></span><span></span></button>
     <div id="nudge" class="hidden"></div>
     <div id="banner" class="hidden"></div>
     <div id="verdict" class="panel hidden"></div>
@@ -98,6 +104,7 @@
       <span>press as the marker crosses the band</span>
       <span><kbd>⇧</kbd> soft</span>
       <span><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> stance</span>
+      <span><kbd>Esc</kbd> pause</span>
     </div>
     <div id="pad" class="hidden">
       <button class="zone" data-key="left">◀ Left</button>
@@ -144,6 +151,12 @@
         <dt>Timing</dt><dd>The marker slides down as the ball comes. Try to hit the greenest part of the band.</dd>
       </dl>
       <button id="play" class="go">Play <kbd>Space</kbd></button>
+    </div>
+    <div id="paused" class="card panel hidden">
+      <h1>Paused</h1>
+      <p>The ball waits where it was.</p>
+      <button id="resume" class="go">Resume <kbd>Space</kbd></button>
+      <button id="quit" class="quit">Quit to menu <kbd>Q</kbd></button>
     </div>
     <div id="over" class="card panel hidden">
       <h1>Stumps</h1>

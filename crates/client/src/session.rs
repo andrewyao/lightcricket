@@ -25,7 +25,7 @@ pub enum Input {
     Nudge(i32, i32),
     /// Space or Enter: start, skip the replay, carry on.
     Go,
-    /// Escape: back to the menu.
+    /// Quit to the menu.
     Back,
     Difficulty(Difficulty),
     Hand(Hand),
