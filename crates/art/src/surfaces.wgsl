@@ -1,4 +1,4 @@
-// The ground's surfaces (art::surface). Written against lightrender's
+// Ground and kit surfaces (art::surface). Written against lightrender's
 // custom.wgsl. Every name here starts `custom_`.
 
 // Halfway down the pitch: the pitch and outfield instances are centred
@@ -49,11 +49,16 @@ fn custom_pitch(s: CustomIn) -> CustomOut {
     let grass = custom_noise(vec2<f32>(x * 3.0, z * 0.7) + vec2<f32>(9.0, 2.0));
     col = mix(col, vec3<f32>(0.2, 0.26, 0.1), 0.25 * grass * s.detail);
     // Worn where the bowlers land and the batters stand.
-    let ends = exp(-pow((z - 1.6) / 1.2, 2.0)) + exp(-pow((z - 18.5) / 1.4, 2.0));
-    let footmarks = ends * exp(-pow(x / 0.9, 2.0));
-    col = mix(col, vec3<f32>(0.32, 0.24, 0.15), clamp(footmarks * (0.45 + 0.3 * grain), 0.0, 0.7));
+    let end = min(abs(z - 1.6), abs(z - 18.52));
+    let wear = exp(-0.54 * end * end - 1.35 * x * x);
+    let grit = custom_noise(s.p.xz * 65.0);
+    let scuff = custom_noise(s.p.xz * vec2<f32>(18.0, 7.0));
+    let flecks = mix(0.5, grit, 1.0 - smoothstep(0.006, 0.024, fw));
+    let dust = clamp(wear * (0.2 + 0.65 * scuff + 0.4 * (grain - 0.5)), 0.0, 0.88);
+    col = mix(col, vec3<f32>(0.25, 0.16, 0.085), dust);
+    col *= 0.74 + 0.52 * flecks + 0.25 * (scuff - 0.5) * s.detail;
     let lines = max(custom_creases(x, z, 0.0, 1.0, fw), custom_creases(x, z, CUSTOM_LENGTH, -1.0, fw));
-    col = mix(col, CUSTOM_WHITE, lines * select(1.0, 0.0, s.n.y < 0.5));
+    col = mix(col, CUSTOM_WHITE * (0.77 + 0.4 * flecks), lines * select(1.0, 0.0, s.n.y < 0.5));
     return CustomOut(col, vec3<f32>(0.0), 0.0);
 }
 
@@ -64,13 +69,15 @@ fn custom_outfield(s: CustomIn) -> CustomOut {
     // edges soften over a pixel or two, so they never crawl.
     let k = 6.2831853 / 7.0;
     let mown = clamp(sin(z * k) / max(s.fw * k * 1.5, 1e-4), -1.0, 1.0);
-    let stripe = mix(0.95, 1.04, 0.5 + 0.5 * mown);
+    let stripe = mix(0.91, 1.09, 0.5 + 0.5 * mown);
     let square = 1.0 - smoothstep(10.0, 13.0, length(vec2<f32>(x * 1.1, (z - CUSTOM_MID) * 0.62)));
     // Patchy turf, the finer patches fading out before they would shimmer.
     let fine = 1.0 - smoothstep(0.15, 0.5, s.fw);
     let turf = custom_noise(vec2<f32>(x, z) * 0.15) * 0.7
         + (custom_noise(vec2<f32>(x, z) * 0.9) - 0.5) * 0.3 * fine + 0.15;
-    var col = s.base * mix(stripe, 1.05, square) * (0.94 + 0.1 * turf);
+    var col = s.base * mix(stripe, 1.05, square) * (0.76 + 0.46 * turf);
+    let blades = custom_noise(s.p.xz * vec2<f32>(52.0, 26.0));
+    col *= 1.0 + 0.6 * (blades - 0.5) * s.detail;
     // The rope's ring of trodden grass, and paler turf toward the edge.
     let r = length(vec2<f32>(x, z - CUSTOM_MID));
     col = mix(col, col * vec3<f32>(1.05, 1.0, 0.85), smoothstep(55.0, 70.0, r) * 0.6);
@@ -123,12 +130,61 @@ fn custom_crowd(s: CustomIn) -> CustomOut {
     let skin = mix(vec3<f32>(0.6, 0.4, 0.28), vec3<f32>(0.15, 0.08, 0.05), custom_hash(id + vec2<i32>(5, 5)));
     var near = s.base;
     if custom_hash(id) > 0.08 {
-        near = mix(near, shirt * shirt * 0.75 + 0.04, body);
+        near = mix(near, shirt * shirt * 0.52 + 0.04, body);
         near = mix(near, skin, head);
     }
-    let blur = custom_noise(s.p.xz * 0.4 + s.seed.xz);
+    let blur = custom_noise(s.p.xz * 1.8 + s.seed.xz);
     let far = mix(vec3<f32>(0.2, 0.18, 0.2), vec3<f32>(0.34, 0.27, 0.24), blur);
-    let col = mix(near, far, smoothstep(0.05, 0.16, s.fw));
+    let col = mix(near, far, smoothstep(0.16, 0.62, s.fw));
+    let aisle = custom_line(s.p.x, 0.54, s.fw);
+    let rail = custom_line(abs(s.p.z) - 5.0, 0.47, s.fw);
+    let seats = mix(col, vec3<f32>(0.24, 0.26, 0.29), max(aisle,rail));
+    return CustomOut(seats, seats * 0.06, 0.0);
+}
+
+// All the grain and stitching use local metres so the pattern stays
+// registered to the kit through the entire swing.
+fn custom_willow(s: CustomIn) -> CustomOut {
+    let warp = custom_noise(s.p.xy * vec2<f32>(24.0, 5.0));
+    let u = s.p.x * 94.0 + 0.33 * warp + s.p.z * 8.0;
+    let grain = custom_noise(vec2<f32>(u * 3.0, s.p.y * 3.0));
+    let ray = custom_line(fract(u) - 0.5, 0.045, s.fw * 94.0);
+    let detail = 1.0 - smoothstep(0.002, 0.01, s.fw);
+    let wood = s.base * (0.88 + 0.21 * warp + detail * (0.34 * (grain - 0.5) - 0.28 * ray));
+    return CustomOut(wood, vec3<f32>(0.0), 0.0);
+}
+
+fn custom_decal(s: CustomIn) -> CustomOut {
+    let d = s.p.y - 0.75 * abs(s.p.x);
+    let blue = custom_line(d + 0.036, 0.026, s.fw);
+    let white = custom_line(d + 0.012, 0.006, s.fw);
+    let gold = custom_line(d - 0.018, 0.009, s.fw);
+    var col = mix(s.base, vec3<f32>(0.035, 0.38, 0.95), blue);
+    col = mix(col, vec3<f32>(0.96), white);
+    col = mix(col, vec3<f32>(0.98, 0.52, 0.04), gold);
+    return CustomOut(col, vec3<f32>(0.0), 0.0);
+}
+
+fn custom_padding(s: CustomIn) -> CustomOut {
+    let edge = s.size.xy * 0.5 - abs(s.p.xy);
+    let seam = custom_line(min(edge.x, edge.y) - 0.004, 0.0009, s.fw);
+    let leather = custom_noise((s.p.xy + s.p.z) * 395.0);
+    var col = s.base * (1.0 + (leather - 0.5) * 0.21 * s.detail - 0.24 * seam);
+    if s.slot == 7u {
+        let rib = fract(s.p.y / 0.027);
+        let crease = custom_line(rib - 0.5, 0.064, s.fw / 0.027);
+        let band = custom_line(s.p.z + 0.031, 0.013, s.fw);
+        col = mix(col, vec3<f32>(0.035, 0.16, 0.48), band);
+        col *= 1.0 - 0.48 * crease * s.detail;
+    }
+    return CustomOut(col, vec3<f32>(0.0), 0.0);
+}
+
+fn custom_ball(s: CustomIn) -> CustomOut {
+    let d = abs(dot(s.p, vec3<f32>(0.8, 0.6, 0.0)));
+    let seam = custom_line(d - 0.0028, 0.0011, s.fw);
+    let thread = smoothstep(-0.8, 0.1, sin(32.0 * atan2(s.p.z, s.p.x * 0.6 - s.p.y * 0.8)));
+    let col = mix(s.base, vec3<f32>(0.88, 0.76, 0.58), seam * thread * s.detail);
     return CustomOut(col, vec3<f32>(0.0), 0.0);
 }
 
@@ -138,6 +194,10 @@ fn custom_surface(s: CustomIn) -> CustomOut {
         case 1u: { return custom_outfield(s); }
         case 2u: { return custom_boards(s); }
         case 3u: { return custom_crowd(s); }
+        case 4u: { return custom_willow(s); }
+        case 5u: { return custom_decal(s); }
+        case 6u, 7u: { return custom_padding(s); }
+        case 8u: { return custom_ball(s); }
         default: { return CustomOut(s.base, vec3<f32>(0.0), 0.0); }
     }
 }

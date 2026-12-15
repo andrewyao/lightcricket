@@ -55,9 +55,9 @@ fn main() {
     let stance = Stance::new(hand);
     for (stroke, x, z, kmh, key) in SUITED {
         let key = match (key, hand) {
-            (k, Hand::Right) => k,
             (Key::Left, Hand::Left) => Key::Right,
             (Key::Right, Hand::Left) => Key::Left,
+            (k, _) => k,
         };
         let bowler = if kmh < 100.0 {
             Bowler::Spin
@@ -118,6 +118,7 @@ fn main() {
                     shot: Some((press, chosen)),
                     t: hit + dt,
                     first_person: false,
+                    sides: client::nation::Sides::drawn(Default::default(), 0),
                 };
                 let rgba = off.render(
                     &lens(*eye, *look, aspect, *fov),

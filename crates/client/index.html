@@ -55,11 +55,19 @@
       .check input { width: 18px; height: 18px; accent-color: var(--gold); }
       button { font: inherit; color: var(--ink); background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.28); border-radius: 9px; padding: 6px 14px; cursor: pointer; }
       button:hover { background: rgba(255,255,255,0.2); }
+      .chip { display: inline-block; width: 12px; height: 12px; margin-right: 7px; vertical-align: -1px; border-radius: 3px; border: 1px solid rgba(255,255,255,0.4); background: linear-gradient(var(--shirt) 55%, var(--trousers) 55%); }
       button.on { border-color: var(--gold); background: rgba(242,193,78,0.25); }
       .go { width: 100%; margin-top: 10px; padding: 11px; font-size: 18px; font-weight: 800; background: var(--gold); color: #1b1606; border: none; }
       .help { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin-top: 14px; font-size: 14px; }
       .help dt { text-align: right; white-space: nowrap; }
       .help dd { margin: 0; color: var(--muted); }
+      select { font: inherit; color: var(--ink); background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.28); border-radius: 9px; padding: 6px 10px; cursor: pointer; }
+      select option { color: #111; background: #fff; }
+      .controls { display: grid; grid-template-columns: auto repeat(3, 1fr); gap: 4px 14px; margin-top: 14px; font-size: 14px; }
+      .controls.easy { grid-template-columns: auto 1fr; }
+      .controls .head { font-weight: 700; }
+      .controls .what { color: var(--muted); }
+      #pad.easy .zone[data-key="left"], #pad.easy .zone[data-key="right"], #pad:not(.easy) .zone[data-key="any"] { display: none; }
       #result { font-size: 26px; font-weight: 800; margin: 4px 0 8px; }
     </style>
   </head>
@@ -85,14 +93,14 @@
       <div id="meter-mark"></div>
     </div>
     <div id="keys" class="panel hidden">
-      <span><kbd>Q</kbd><kbd>E</kbd> or click left · right</span>
+      <span id="keys-hit"></span>
       <span>press as the marker crosses the band</span>
       <span><kbd>⇧</kbd> soft</span>
       <span><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> stance</span>
-      <span><kbd>Space</kbd> skip replay</span>
     </div>
     <div id="pad" class="hidden">
       <button class="zone" data-key="left">◀ Left</button>
+      <button class="zone" data-key="any">Hit</button>
       <button class="zone" data-key="right">Right ▶</button>
     </div>
     <div id="nudges" class="hidden">
@@ -101,7 +109,19 @@
     </div>
     <div id="menu" class="card panel hidden">
       <h1>Light Cricket</h1>
-      <p>You're at the crease, chasing a target. Five bowlers share the overs: an opening quick, a swing bowler, a seamer, an off-spinner and a leg-spinner. Ten wickets in ten overs, five in five, three in two.</p>
+      <p>Pick your side and you're at the crease, chasing a target set by a rival drawn at random. Five bowlers share the overs: an opening quick, a swing bowler, a seamer, an off-spinner and a leg-spinner. Ten wickets in ten overs, five in five, three in two.</p>
+      <div class="row"><span class="label">Your side</span>
+        <select id="nation">
+          <option value="australia">Australia</option>
+          <option value="england">England</option>
+          <option value="india">India</option>
+          <option value="new-zealand">New Zealand</option>
+          <option value="pakistan">Pakistan</option>
+          <option value="south-africa">South Africa</option>
+          <option value="sri-lanka">Sri Lanka</option>
+          <option value="west-indies">West Indies</option>
+        </select>
+      </div>
       <div class="row"><span class="label">Level</span>
         <button data-difficulty="easy">Easy <kbd>1</kbd></button>
         <button data-difficulty="medium">Medium <kbd>2</kbd></button>
@@ -116,13 +136,11 @@
         <button data-overs="5">5</button>
         <button data-overs="10">10</button>
       </div>
+      <div id="controls" class="controls"></div>
       <dl class="help">
-        <dt><kbd>Q</kbd> <kbd>E</kbd></dt><dd>Hit to the left or to the right. The ball and your timing pick the stroke: press early to drive, late to cut, pull, hook or sweep. Sweeps only to slow balls.</dd>
-        <dt>Mouse</dt><dd>Left click hits left, right click right.</dd>
-        <dt>Touch</dt><dd>Tap the left or right half of the pad at the bottom. Tap it again to skip the replay.</dd>
-        <dt><kbd>⇧ Shift</kbd> + key</dt><dd>Play it softly: more room for error, little power</dd>
-        <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Nudge your stance across, or down the pitch, to get in line</dd>
-        <dt>Timing</dt><dd>A marker slides down the slider on the right as the ball comes. Press as it crosses the white line three quarters down, the greenest part of the band. Right on the line, on the right side, and it's six. Too early or late and you'll edge it or miss.</dd>
+        <dt><kbd>⇧ Shift</kbd> + click</dt><dd>Play it softly (desktop only)</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Nudge your stance across</dd>
+        <dt>Timing</dt><dd>The marker slides down as the ball comes. Try to hit the greenest part of the band.</dd>
       </dl>
       <button id="play" class="go">Play <kbd>Space</kbd></button>
     </div>

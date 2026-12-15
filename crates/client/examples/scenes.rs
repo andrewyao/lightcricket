@@ -10,6 +10,7 @@ use lightrender::{Offscreen, write_png};
 
 use client::camera::{self, Angle, Eyes, lens};
 use client::frame::{Moment, Scene, ground, head_moved, scene, track};
+use client::nation::{Nation, Sides};
 use client::stadium;
 use game::ball::Flight;
 use game::delivery::{Bowler, Delivery, KEEPER_Z, Length, Line, Style, aim, release};
@@ -21,6 +22,12 @@ use game::rand::Rng;
 use game::shot::{self, Key, Shot, Stroke};
 use game::stance::{Hand, Stance};
 use game::umpire::Dismissal;
+
+/// Who wears what in the stills.
+const SIDES: Sides = Sides {
+    batting: Nation::Australia,
+    fielding: Nation::WestIndies,
+};
 
 fn delivery(bowler: Bowler, x: f32, z: f32, kmh: f32) -> Delivery {
     let ball = aim(release(bowler), Vec2::new(x, z), kmh / 3.6, 0.6, 0.1);
@@ -63,6 +70,7 @@ fn main() {
         shot,
         t,
         first_person: fp,
+        sides: SIDES,
     };
 
     // The ground from the menu's orbit.
@@ -158,6 +166,7 @@ fn main() {
             shot: None,
             t: ts + 0.15,
             first_person: false,
+            sides: SIDES,
         };
         shoot(
             "replay-bowled",
@@ -217,6 +226,7 @@ fn main() {
                 shot: Some((press, stroke)),
                 t,
                 first_person: false,
+                sides: SIDES,
             };
             let view = lens(
                 Vec3::new(ball.x, 1.3, ball.z) + across * 5.5,

@@ -4,6 +4,7 @@
 use glam::{Mat4, Quat, Vec3};
 use lightrender::{Instance, Material, Shape};
 
+use art::surface;
 use game::ball::RADIUS;
 use game::ground::{STUMP_HEIGHT, WICKET_HALF};
 
@@ -63,7 +64,120 @@ impl BatPose {
 const WILLOW: [f32; 3] = [0.86, 0.73, 0.52];
 const GRIP: [f32; 3] = [0.1, 0.1, 0.12];
 const GLOVE: [f32; 3] = [0.94, 0.94, 0.92];
-const GLOVE_TRIM: [f32; 3] = [0.1, 0.25, 0.6];
+const NAVY: [f32; 3] = [0.035, 0.085, 0.22];
+const BLUE: [f32; 3] = [0.06, 0.31, 0.78];
+
+/// A leg guard in the shin's frame, from the instep to the knee roll.
+/// The padded canes curve round the leg and flare at the top.
+pub fn pad(out: &mut Vec<Instance>, ankle: Vec3, knee: Vec3, forward: Vec3) {
+    let up = (knee - ankle).normalize_or(Vec3::Y);
+    let across = up.cross(forward).normalize_or(up.any_orthonormal_vector());
+    let front = across.cross(up);
+    let length = knee.distance(ankle);
+    let mut piece = |x, y, z, w, h, d, color| {
+        out.push(
+            oriented(
+                Shape::Rounded,
+                ankle + across * x + up * y + front * z,
+                [across, up, front],
+                Vec3::new(w, h, d),
+                color,
+                Material::Fabric,
+            )
+            .with_surface(surface::PADDING),
+        );
+    };
+    // Straps, binding and quilted shin.
+    for y in [0.25, 0.77] {
+        piece(0., length * y, 0., 0.146, 0.04, 0.147, NAVY);
+    }
+    piece(
+        0.,
+        length * 0.5,
+        0.057,
+        0.178,
+        length,
+        0.052,
+        [0.59, 0.65, 0.71],
+    );
+    for i in -3..=3 {
+        let x = i as f32;
+        piece(
+            x * 0.024,
+            length * 0.46,
+            0.094 - x * x * 0.003,
+            0.024,
+            length * 0.89,
+            0.043,
+            GLOVE,
+        );
+    }
+    piece(0., 0.025, 0.087, 0.18, 0.053, 0.085, GLOVE);
+    piece(0., 0.052, 0.105, 0.166, 0.012, 0.028, BLUE);
+    piece(0., length, 0.07, 0.192, 0.18, 0.075, NAVY);
+    for i in -1..=1 {
+        piece(
+            0.,
+            length + i as f32 * 0.05,
+            0.097,
+            0.184,
+            0.049,
+            0.07,
+            GLOVE,
+        );
+    }
+    piece(0., length, 0.132, 0.058, 0.033, 0.006, BLUE);
+    piece(0., length + 0.087, 0.069, 0.18, 0.028, 0.074, GLOVE);
+}
+
+/// Helmet with a short peak, ear guards and an open steel grille.
+pub fn helmet(out: &mut Vec<Instance>, head: Vec3, yaw: f32, colour: [f32; 3]) {
+    let turn = Quat::from_rotation_y(yaw);
+    let at = |x, y, z| head + turn * Vec3::new(x, y, z);
+    let mut shell = |shape, p, size| out.push(Instance::new(shape, p, size, yaw, colour));
+    shell(
+        Shape::Sphere,
+        at(0., 0.135, -0.01),
+        Vec3::new(0.28, 0.24, 0.30),
+    );
+    shell(
+        Shape::Rounded,
+        at(0., 0.122, 0.135),
+        Vec3::new(0.235, 0.019, 0.15),
+    );
+    for side in [-1., 1.] {
+        shell(
+            Shape::Rounded,
+            at(side * 0.12, 0.043, -0.018),
+            Vec3::new(0.039, 0.15, 0.12),
+        );
+    }
+    let mut bar = |a, b| {
+        out.push(lightrender::scene::along(
+            Shape::Cylinder,
+            a,
+            b,
+            0.008,
+            [0.32, 0.36, 0.4],
+            Material::Metal,
+        ))
+    };
+    for y in [-0.034, 0.005] {
+        bar(at(-0.085, y, 0.172), at(0.085, y, 0.172));
+        for side in [-1., 1.] {
+            bar(
+                at(side * 0.085, y, 0.172),
+                at(side * 0.136, y + 0.04, 0.015),
+            );
+        }
+    }
+    for side in [-1., 1.] {
+        bar(
+            at(side * 0.085, -0.034, 0.172),
+            at(side * 0.115, 0.12, 0.073),
+        );
+    }
+}
 
 /// A bat, and the gloves on it if `gloves`.
 pub fn bat(pose: &BatPose, gloves: bool) -> Vec<Instance> {
@@ -85,8 +199,9 @@ pub fn bat(pose: &BatPose, gloves: bool) -> Vec<Instance> {
             f,
             Vec3::new(0.108, 0.56, 0.04),
             WILLOW,
-            Material::Wood,
-        ),
+            Material::Plain,
+        )
+        .with_surface(surface::WILLOW),
         // The spine down the back.
         oriented(
             Shape::Rounded,
@@ -94,37 +209,53 @@ pub fn bat(pose: &BatPose, gloves: bool) -> Vec<Instance> {
             f,
             Vec3::new(0.055, 0.42, 0.03),
             WILLOW,
-            Material::Wood,
-        ),
+            Material::Plain,
+        )
+        .with_surface(surface::WILLOW),
         // A maker's sticker on the face.
         oriented(
             Shape::Box,
             at(0.33, -0.021),
             f,
             Vec3::new(0.09, 0.16, 0.002),
-            [0.1, 0.18, 0.55],
+            NAVY,
+            Material::Plain,
+        )
+        .with_surface(surface::DECAL),
+        oriented(
+            Shape::Rounded,
+            at(0.687, 0.),
+            f,
+            Vec3::new(0.108, 0.014, 0.041),
+            NAVY,
             Material::Plain,
         ),
     ];
     if gloves {
         let (top, bottom) = pose.hands();
-        for p in [top, bottom] {
-            out.push(oriented(
-                Shape::Rounded,
-                p,
-                f,
-                Vec3::new(0.105, 0.1, 0.12),
-                GLOVE,
-                Material::Fabric,
-            ));
-            out.push(oriented(
-                Shape::Rounded,
-                p - along * 0.065,
-                f,
-                Vec3::new(0.1, 0.035, 0.11),
-                GLOVE_TRIM,
-                Material::Fabric,
-            ));
+        for (p, side) in [(top, -1.), (bottom, 1.)] {
+            out.push(
+                oriented(
+                    Shape::Rounded,
+                    p,
+                    f,
+                    Vec3::new(0.12, 0.108, 0.125),
+                    GLOVE,
+                    Material::Fabric,
+                )
+                .with_surface(surface::GLOVE),
+            );
+            out.push(
+                oriented(
+                    Shape::Rounded,
+                    p + f[0] * side * 0.052 - face * 0.035,
+                    f,
+                    Vec3::new(0.054, 0.088, 0.071),
+                    GLOVE,
+                    Material::Fabric,
+                )
+                .with_surface(surface::PADDING),
+            );
         }
     }
     out
@@ -137,8 +268,9 @@ pub fn ball(p: Vec3) -> Instance {
         p,
         Vec3::splat(RADIUS * 2.0 * 1.2),
         0.0,
-        [0.66, 0.05, 0.04],
+        [0.66, 0.025, 0.018],
     )
+    .with_surface(surface::BALL)
 }
 
 const STUMP: [f32; 3] = [0.93, 0.89, 0.78];

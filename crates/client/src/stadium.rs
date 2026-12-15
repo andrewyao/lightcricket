@@ -13,8 +13,8 @@ use game::ground::{MID, PITCH, PITCH_HALF_WIDTH, ROPE};
 
 use crate::kit::wicket;
 
-const GRASS: [f32; 3] = [0.33, 0.55, 0.22];
-const CLAY: [f32; 3] = [0.7, 0.62, 0.45];
+const GRASS: [f32; 3] = [0.22, 0.44, 0.23];
+const CLAY: [f32; 3] = [0.65, 0.54, 0.37];
 const CONCRETE: [f32; 3] = [0.62, 0.62, 0.6];
 const SEAT_BACK: [f32; 3] = [0.15, 0.17, 0.22];
 
@@ -248,21 +248,21 @@ fn floodlights(out: &mut Vec<Instance>) {
     }
 }
 
-/// A clear afternoon, the sun high behind the striker's shoulder.
+/// A clear afternoon, the sun high on the off side.
 pub fn environment() -> Environment {
     Environment {
         sky: [0.5, 0.7, 0.93],
         ground: [0.3, 0.46, 0.22],
         // High, and a little to the side: the stands' and roofs' shadows
         // stay by them, off the field.
-        sun: Vec3::new(0.32, 0.92, -0.2),
+        sun: Vec3::new(-0.38, 0.86, 0.34),
         sun_color: [1.05, 0.98, 0.9],
         haze: [0.92, 0.95, 1.0, 0.35],
         ground_material: Material::Grass,
         fog: [260.0, 700.0],
         grade: Grade {
             contrast: 1.06,
-            saturation: 1.05,
+            saturation: 0.94,
             vignette: 0.18,
             ..Grade::NONE
         },

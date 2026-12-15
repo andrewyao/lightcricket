@@ -10,8 +10,9 @@ use game::play::Played;
 use game::shot::{Shot, Stroke};
 use game::stance::Stance;
 
-use crate::camera::{self, Angle, Eyes};
+use crate::camera::{self, Angle, Eyes, Focus};
 use crate::kit::{ball, bat, wicket};
+use crate::nation::Sides;
 use crate::people;
 use crate::session::{Phase, Session};
 use crate::stadium;
@@ -52,6 +53,7 @@ pub struct Moment<'a> {
     pub t: f32,
     /// Seen through the batter's eyes: no batter drawn.
     pub first_person: bool,
+    pub sides: Sides,
 }
 
 /// Everything at `m`, the ground included.
@@ -88,10 +90,22 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     instances.extend(bat(&pose, true));
 
     let field = m.delivery.field;
-    let mut figures = people::others(&field, m.delivery.bowler, m.played, m.t);
+    let mut figures = people::others(&field, m.delivery.bowler, m.played, m.sides, m.t);
     instances.extend(people::carried(&figures, Some(0)));
+    let striker = people::dressed(
+        people::batter(&m.stance, &pose, &body),
+        m.sides.batting.strip(),
+    );
+    people::cuffs(&mut instances, &striker, &pose, m.first_person);
     if !m.first_person {
-        figures.push(people::batter(&m.stance, &pose, &body));
+        let side = m.stance.hand.side();
+        people::batting_kit(
+            &mut instances,
+            &striker,
+            side * body.hips,
+            side * std::f32::consts::FRAC_PI_2,
+        );
+        figures.push(striker);
     }
     Scene {
         instances,
@@ -133,43 +147,47 @@ fn trail(at: impl Fn(f32) -> Vec3, t: f32) -> Vec<Instance> {
         .collect()
 }
 
-/// How fast the eyes turn to the bowler, per second: a steady watch.
-const ON_THE_BOWLER: f32 = 8.0;
-/// And to the ball once it is bowled, keeping up with it.
-const ON_THE_BALL: f32 = 30.0;
 /// From this long before release, the eyes leave the bowler's head for the
 /// hand that holds the ball.
 const TO_THE_HAND: f32 = 0.45;
+/// Stay on the point of contact for a beat before following the shot.
+const AT_THE_BAT: f32 = 0.05;
 
-/// What the batter's eyes follow at `t`, and how fast they turn to it: the
-/// bowler while the bowler has the ball, the ball once it is bowled.
-/// What they keep up with as it moves, if anything: the ball before the
-/// bat, 0, or after it, 1.
-pub fn watching(m: &Moment) -> (Vec3, f32, Option<u8>) {
+/// What the batter watches, from the run-up through the shot.
+pub fn watching(m: &Moment) -> (Vec3, Focus) {
     let kind = m.delivery.bowler;
     if m.t < 0.0 {
         let hand = people::ball_in_hand(kind, m.t);
         let head = figure::joint(&people::bowler(kind, m.t), Joint::Head)
             .map_or(hand, |a| a.translation.into());
         let to_hand = ((m.t + TO_THE_HAND) / TO_THE_HAND).clamp(0.0, 1.0);
-        return (head.lerp(hand, to_hand), ON_THE_BOWLER, None);
+        return (head.lerp(hand, to_hand), Focus::Bowler);
+    }
+    if let Some(p) = m.played
+        && let Some(bat) = p.bat
+        && m.t >= bat
+    {
+        if m.t < bat + AT_THE_BAT {
+            return (m.delivery.flight.at(bat), Focus::Delivery);
+        }
+        let ball = people::held(p, m.t).unwrap_or_else(|| p.path.at(m.t));
+        return (ball, Focus::Shot);
     }
     let path = m.played.map_or(&m.delivery.flight, |p| &p.path);
     let ball = path.at(m.t);
-    // Once it has gone by, the head comes back up to the bowler's end.
+    // Once it has gone by untouched, the head comes back up to the bowler's end.
     let eye = m.stance.eyes();
     if ball.z < eye.z + 0.3 {
-        (Vec3::new(eye.x, 1.0, 14.0), ON_THE_BOWLER, None)
+        (Vec3::new(eye.x, 1.0, 14.0), Focus::Bowler)
     } else {
-        let hit = m.played.and_then(|p| p.bat).is_some_and(|b| m.t >= b);
-        (ball, ON_THE_BALL, Some(u8::from(hit)))
+        (ball, Focus::Delivery)
     }
 }
 
 /// Turns `eyes` to what they watch at `m`, `dt` seconds on.
 pub fn track(eyes: &mut Eyes, m: &Moment, dt: f32) {
-    let (at, rate, keep_up) = watching(m);
-    eyes.follow(m.stance.eyes() + head_moved(m), at, rate, keep_up, dt);
+    let (at, focus) = watching(m);
+    eyes.follow(m.stance.eyes() + head_moved(m), at, focus, dt);
 }
 
 /// How far the batter's head has moved from the stance at `m`: the eye
@@ -181,7 +199,20 @@ pub fn head_moved(m: &Moment) -> Vec3 {
         .and_then(|s| s.hit)
         .map(|h| (h.point, h.at));
     let (pose, body) = swing::play(&m.stance, m.shot, met, m.t);
-    people::head_moved(&m.stance, &pose, &body)
+    let moved = people::head_moved(&m.stance, &pose, &body);
+    // Look around the gloves as the hands rise in a drive's follow-through.
+    let Some(bat) = m.played.and_then(|p| p.bat) else {
+        return moved;
+    };
+    let lean = match m.shot.map(|(_, stroke)| stroke) {
+        Some(Stroke::StraightDrive | Stroke::OnDrive) => Vec3::X,
+        Some(Stroke::OffDrive | Stroke::CoverDrive) => Vec3::NEG_X,
+        Some(Stroke::SquareDrive) => Vec3::NEG_Z,
+        _ => return moved,
+    };
+    let rise = (pose.grip.y - (m.stance.eyes().y + moved.y) + 0.45) / 0.35;
+    let u = rise.min((m.t - bat - AT_THE_BAT) / 0.2).clamp(0.0, 1.0);
+    moved + m.stance.hand.mirror(lean) * (0.16 * u * u * (3.0 - 2.0 * u))
 }
 
 /// The session's frame at `now`, `dt` seconds after the last.
@@ -213,6 +244,7 @@ pub fn build(
                 shot: None,
                 t: -3.5 + (seconds % 1.0) * 0.0,
                 first_person: false,
+                sides: session.sides,
             };
             (camera::orbit(seconds, aspect), scene(ground, &m, seconds))
         }
@@ -226,6 +258,7 @@ pub fn build(
                 shot,
                 t,
                 first_person: fp,
+                sides: session.sides,
             };
             track(&mut session.eyes, &m, dt);
             (
@@ -248,6 +281,7 @@ pub fn build(
                 shot,
                 t,
                 first_person: false,
+                sides: session.sides,
             };
             let mut s = scene(ground, &m, seconds);
             let mut env = stadium::environment();
@@ -270,15 +304,74 @@ pub fn ground() -> Vec<Instance> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game::delivery::Delivery;
+    use game::delivery::{Bowler, Delivery};
     use game::difficulty::Difficulty;
+    use game::play::play;
     use game::rand::Rng;
+    use game::shot::{self, Key};
     use game::stance::Hand;
 
     /// Degrees between where `eyes` look from the stance and `at`.
     fn off(eyes: &Eyes, m: &Moment, at: Vec3) -> f32 {
         let eye = m.stance.eyes() + head_moved(m);
         eyes.look.angle_between(at - eye).to_degrees()
+    }
+
+    #[test]
+    fn the_view_follows_the_shot_only_after_contact() {
+        art::installed();
+        for (seed, hand, key, expected) in [
+            (0, Hand::Right, Key::Right, Stroke::SquareCut),
+            (4, Hand::Right, Key::Right, Stroke::StraightDrive),
+            (76, Hand::Right, Key::Left, Stroke::Pull),
+            (0, Hand::Left, Key::Left, Stroke::SquareCut),
+            (47, Hand::Left, Key::Right, Stroke::Pull),
+        ] {
+            let mut rng = Rng::new(seed);
+            let d = Delivery::bowl(&mut rng, Difficulty::Medium, Bowler::Pace, hand);
+            let stance = Stance::new(hand);
+            let (pressed, stroke) = shot::ideal(&d.flight, &stance).unwrap();
+            assert_eq!(stroke, expected);
+            let shot = Shot {
+                key,
+                pressed,
+                soft: false,
+            };
+            let p = play(&d, stance, Some(shot), Difficulty::Medium, &mut Rng::new(7));
+            let bat = p.bat.unwrap();
+            let mut m = Moment {
+                delivery: &d,
+                played: Some(&p),
+                stance,
+                shot: Some((shot, stroke)),
+                t: pressed,
+                first_person: true,
+                sides: Sides::drawn(Default::default(), 0),
+            };
+            let mut eyes = Eyes::new();
+            let dt = 1.0 / 60.0;
+            while m.t < bat + 0.8 {
+                track(&mut eyes, &m, dt);
+                if m.t < bat + AT_THE_BAT {
+                    assert_ne!(watching(&m).1, Focus::Shot);
+                } else if m.t > bat + 0.35 {
+                    // Check the rendered view, including its limits on turning.
+                    let view = eyes.view(&stance, head_moved(&m), 16.0 / 9.0);
+                    let [x, y] = view.project(p.path.at(m.t), [1280, 720]).unwrap();
+                    assert!((x - 640.0).hypot(y - 360.0) < 24.0, "{hand:?} {stroke:?}");
+                }
+                m.t += dt;
+            }
+            let early = Shot {
+                pressed: -0.29,
+                ..shot
+            };
+            let miss = play(&d, stance, Some(early), Difficulty::Medium, &mut rng);
+            assert!(miss.bat.is_none());
+            m.played = Some(&miss);
+            m.shot = Some((early, miss.stroked.unwrap().stroke));
+            assert_ne!(watching(&m).1, Focus::Shot);
+        }
     }
 
     #[test]
@@ -305,6 +398,7 @@ mod tests {
                     shot: None,
                     t,
                     first_person: true,
+                    sides: Sides::drawn(Default::default(), 0),
                 };
                 track(&mut eyes, &m, dt);
                 if (-1.2..-TO_THE_HAND).contains(&t) {

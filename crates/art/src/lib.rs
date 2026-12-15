@@ -18,7 +18,7 @@ pub const URLS: Files<&str> = Files {
     beasts: env!("CRICKET_URL_BEASTS"),
 };
 
-/// The ground's surfaces, by `Instance::with_surface` slot.
+/// Ground and equipment surfaces, by `Instance::with_surface` slot.
 pub mod surface {
     /// The pitch strip: creases, wear, and grain. Its instance is centred
     /// halfway down the pitch.
@@ -29,6 +29,11 @@ pub mod surface {
     pub const BOARDS: u8 = 2;
     /// The stands: rows of seated spectators.
     pub const CROWD: u8 = 3;
+    pub const WILLOW: u8 = 4;
+    pub const DECAL: u8 = 5;
+    pub const PADDING: u8 = 6;
+    pub const GLOVE: u8 = 7;
+    pub const BALL: u8 = 8;
 }
 
 /// WGSL for `surface`'s slots.

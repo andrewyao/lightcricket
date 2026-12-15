@@ -1,7 +1,7 @@
 //! The batter's strokes, and how one meets the ball.
 //!
-//! Two keys: one to the screen's left, one to its right. The key picks the
-//! side; the ball and the moment of the press pick the stroke. Of the
+//! Keys to the screen's left, its right, straight back, or (on Easy) any
+//! way at all. The key picks the side; the ball and the moment of the press pick the stroke. Of the
 //! strokes that side offers whose bat line the ball comes near, the one
 //! whose own moment the press is nearest is played: early, a drive in
 //! front of square; late, a stroke square or behind it. Shift plays it
@@ -26,6 +26,10 @@ pub enum Key {
     Left,
     /// Toward its right: a right-hander's off side.
     Right,
+    /// Back past the bowler: the drives either side of straight.
+    Straight,
+    /// Whichever way suits the ball: the one key Easy has.
+    Any,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -53,24 +57,26 @@ pub enum Stroke {
 impl Key {
     pub const ALL: [Key; 2] = [Key::Left, Key::Right];
 
-    /// + for the screen's left.
-    fn way(self) -> f32 {
-        match self {
-            Key::Left => 1.0,
-            Key::Right => -1.0,
-        }
-    }
-
-    /// The strokes a press might become, for a `hand`ed batter: the
-    /// straight drive, and every stroke that goes this key's way on
-    /// screen. A left-hander's left key is his off side.
+    /// The strokes a press might become, for a `hand`ed batter: for a
+    /// side key, the straight drive and every stroke that goes this key's
+    /// way on screen (a left-hander's left key is his off side); for the
+    /// straight key, the drives near straight; for any, every stroke.
     pub fn strokes(self, hand: Hand) -> Vec<Stroke> {
+        let yaw = |s: &Stroke| s.spec().yaw * hand.side();
         Stroke::ALL
             .into_iter()
-            .filter(|s| s.spec().yaw * hand.side() * self.way() >= 0.0)
+            .filter(|s| match self {
+                Key::Left => yaw(s) >= 0.0,
+                Key::Right => yaw(s) <= 0.0,
+                Key::Straight => yaw(s).abs() <= STRAIGHT,
+                Key::Any => true,
+            })
             .collect()
     }
 }
+
+/// Radians off straight the straight key's strokes go, at most.
+const STRAIGHT: f32 = 0.5;
 
 /// A stroke as a right-hander plays it, from an unmoved stance.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -1219,9 +1225,9 @@ pub(crate) mod tests {
 
     fn mirrored(key: Key, hand: Hand) -> Key {
         match (key, hand) {
-            (k, Hand::Right) => k,
             (Key::Left, Hand::Left) => Key::Right,
             (Key::Right, Hand::Left) => Key::Left,
+            (k, _) => k,
         }
     }
 

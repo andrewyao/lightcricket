@@ -4,6 +4,7 @@
 pub mod camera;
 pub mod frame;
 pub mod kit;
+pub mod nation;
 pub mod people;
 pub mod session;
 pub mod stadium;

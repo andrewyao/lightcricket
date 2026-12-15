@@ -1,7 +1,7 @@
 //! The batter's eyes, and the broadcast cameras the replay cuts between.
 
 use glam::camera::rh::proj::directx;
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use lightrender::View;
 use lightrender::camera::NEAR;
 
@@ -16,57 +16,93 @@ pub fn lens(eye: Vec3, target: Vec3, aspect: f32, fov: f32) -> View {
     v
 }
 
-/// Where the batter is looking: a direction from the eyes, turned toward
-/// what they watch at a rate, as eyes track rather than jump.
+/// What the batter is watching.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Focus {
+    Bowler,
+    Delivery,
+    Shot,
+}
+
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Eyes {
     pub look: Vec3,
-    /// What they kept up with last, and the way to it.
-    kept: Option<(u8, Vec3)>,
+    /// The last target and the direction to it.
+    last: (Focus, Vec3),
 }
 
 /// The batter's field of view, degrees.
 const EYES_FOV: f32 = 58.0;
 /// The furthest the batter looks down, radians below level: enough to
 /// see the bat meet the ball low in the picture.
-const LOOK_DOWN: f32 = 0.5;
+const LOOK_DOWN: f32 = 0.96;
+/// Far enough over the shoulder to see an edge behind us on a wide screen.
+const LOOK_ASIDE: f32 = 140.0_f32.to_radians();
+/// Fastest turn off the bat, radians per second.
+const TURN_SPEED: f32 = 10.0;
+
 impl Eyes {
     pub fn new() -> Eyes {
         Eyes {
-            look: Vec3::new(0.0, 0.0, 1.0),
-            kept: None,
+            look: Vec3::Z,
+            last: (Focus::Bowler, Vec3::Z),
         }
     }
 
-    /// From `eye`, turns toward `at`, `dt` seconds on, closing at `rate`
-    /// a second. Keeping up with the same thing as last call, `keep_up`,
-    /// they also turn as far as it has moved, so they stay on it however
-    /// fast it goes; a new thing they turn to.
-    pub fn follow(&mut self, eye: Vec3, at: Vec3, rate: f32, keep_up: Option<u8>, dt: f32) {
+    /// Watch the bowler steadily, then match the incoming ball's movement
+    /// frame for frame. At contact start the turn from the visible direction.
+    pub fn follow(&mut self, eye: Vec3, at: Vec3, focus: Focus, dt: f32) {
         let want = (at - eye).normalize_or(self.look);
-        if let (Some(now), Some((then, kept))) = (keep_up, self.kept)
-            && now == then
-        {
-            self.look = Quat::from_rotation_arc(kept, want) * self.look;
+        if focus == Focus::Shot {
+            self.look = turn_to_shot(self.direction(), want, dt);
+        } else {
+            let (previous, kept) = self.last;
+            if focus == Focus::Delivery && previous == focus {
+                self.look = Quat::from_rotation_arc(kept, want) * self.look;
+            }
+            let rate = if focus == Focus::Delivery { 30.0 } else { 8.0 };
+            self.look = self
+                .look
+                .lerp(want, 1.0 - (-rate * dt).exp())
+                .normalize_or(want);
         }
-        self.kept = keep_up.map(|k| (k, want));
-        self.look = self
-            .look
-            .lerp(want, 1.0 - (-rate * dt).exp())
-            .normalize_or(want);
+        self.last = (focus, want);
+    }
+
+    fn direction(&self) -> Vec3 {
+        if self.last.0 == Focus::Shot {
+            return self.look;
+        }
+        // Keep the pitch in sight until the ball comes off the bat.
+        let mut dir = self.look;
+        dir.z = dir.z.max(0.6);
+        let level = Vec3::new(dir.x, 0.0, dir.z).length();
+        dir.y = dir.y.max(-level * LOOK_DOWN.tan());
+        dir
     }
 
     /// Through the batter's eyes, `moved` from where they are in the
     /// stance as the body strides, crouches and leans.
     pub fn view(&self, stance: &Stance, moved: Vec3, aspect: f32) -> View {
         let eye = stance.eyes() + moved;
-        // Never behind the head, nor steeper than `LOOK_DOWN`.
-        let mut dir = self.look;
-        dir.z = dir.z.max(0.6);
-        let level = Vec3::new(dir.x, 0.0, dir.z).length();
-        dir.y = dir.y.max(-level * LOOK_DOWN.tan());
-        lens(eye, eye + dir, aspect, EYES_FOV)
+        lens(eye, eye + self.direction(), aspect, EYES_FOV)
     }
+}
+
+/// Pan and tilt separately so a ball passing close by can't flip the view.
+fn turn_to_shot(from: Vec3, to: Vec3, dt: f32) -> Vec3 {
+    let angles = |v: Vec3| Vec2::new(v.x.atan2(v.z), v.y.atan2(v.x.hypot(v.z)));
+    let start = angles(from);
+    let mut target = angles(to);
+    // Stay over the same shoulder if an edge crosses directly behind us.
+    if target.x.abs() > LOOK_ASIDE && from.z < 0.0 {
+        target.x = LOOK_ASIDE.copysign(from.x);
+    }
+    target.x = target.x.clamp(-LOOK_ASIDE, LOOK_ASIDE);
+    target.y = target.y.clamp(-LOOK_DOWN, 1.2);
+    let step = (target - start) * (1.0 - (-22.0 * dt).exp());
+    let end = start + step.clamp_length_max(TURN_SPEED * dt);
+    Quat::from_rotation_y(end.x) * Quat::from_rotation_x(-end.y) * Vec3::Z
 }
 
 impl Default for Eyes {
@@ -197,6 +233,24 @@ pub fn orbit(seconds: f32, aspect: f32) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edge_crossing_behind_stays_over_one_shoulder() {
+        let stance = Stance::default();
+        let eye = stance.eyes();
+        let mut eyes = Eyes::new();
+        for x in [1.0, -0.1] {
+            let ball = eye + Vec3::new(x, -0.5, -10.0);
+            for _ in 0..30 {
+                let previous = eyes.look;
+                eyes.follow(eye, ball, Focus::Shot, 1.0 / 60.0);
+                assert!(previous.angle_between(eyes.look) <= TURN_SPEED / 60.0 + 1e-5);
+            }
+            let view = eyes.view(&stance, Vec3::ZERO, 16.0 / 9.0);
+            let [u, v] = view.project(ball, [1280, 720]).unwrap();
+            assert!(eyes.look.x > 0.0 && (0.0..1280.0).contains(&u) && (0.0..720.0).contains(&v));
+        }
+    }
 
     #[test]
     fn the_replay_plays_its_cuts_in_order_then_ends() {

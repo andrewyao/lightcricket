@@ -307,6 +307,9 @@ pub fn field(
             arrive,
         })
     };
+    // Whoever comes nearest to cutting it off, and where, should it beat
+    // them all: they run for it anyway.
+    let mut nearest: Option<(f32, usize, Vec3)> = None;
     let first = ((hit - flight.start) / crate::ball::DT).ceil() as usize;
     for i in first..flight.samples.len() {
         let t = flight.time(i);
@@ -319,8 +322,14 @@ pub fn field(
                     six: !landed,
                     at: t,
                 },
-                None,
+                nearest.and_then(|(_, k, p)| chase(k, p, hit + need(&fielders[k], p, 0.8))),
             );
+        }
+        for (k, f) in fielders.iter().enumerate() {
+            let late = need(f, p, 0.8) - since;
+            if nearest.is_none_or(|(l, ..)| late < l) {
+                nearest = Some((late, k, p));
+            }
         }
         if !landed {
             for (k, f) in fielders.iter().enumerate() {
@@ -420,6 +429,35 @@ mod tests {
             field(&low, 1.0, &[], Skill::BEST, &mut rng, |_| {}).0,
             Fate::Boundary { six: false, .. }
         ));
+    }
+
+    #[test]
+    fn someone_runs_after_a_boundary_they_cannot_stop() {
+        let field_ = placings(Bowler::Pace, Hand::Right);
+        for vel in [
+            Vec3::new(0.0, 1.0, 34.0),
+            Vec3::new(-24.0, 1.0, 24.0),
+            Vec3::new(10.0, 22.0, 28.0),
+        ] {
+            let flight = off_the_bat(vel);
+            let (fate, chase) = field(&flight, 1.0, &field_, Skill::BEST, &mut Rng::new(1), |_| {});
+            assert!(matches!(fate, Fate::Boundary { .. }), "{vel}: {fate:?}");
+            let c = chase.expect("someone chases a boundary");
+            // Toward the ball's line, nearer it than where they stood.
+            let way = Vec2::new(vel.x, vel.z).normalize();
+            let line = |p: Vec3| {
+                let p = Vec2::new(p.x, p.z);
+                (p - way * p.dot(way)).length()
+            };
+            assert!(
+                line(c.to) < line(c.from),
+                "{vel}: {} ran {} to {}",
+                field_[c.by].name,
+                c.from,
+                c.to
+            );
+            assert!(c.arrive > c.start, "{c:?}");
+        }
     }
 
     #[test]

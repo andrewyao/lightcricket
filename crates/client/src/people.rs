@@ -8,7 +8,7 @@ use glam::{Quat, Vec3};
 use lightrender::figure::{
     self, Act, Acting, Character, Cut, Figure, Hands, Joint, Outfit, Paint, Pose, Reach,
 };
-use lightrender::{Instance, Material, Shape};
+use lightrender::{Instance, Material, Shape, scene::along};
 
 use game::delivery::{Bowler, release};
 use game::fielding::{Chase, Fielder, Role};
@@ -16,6 +16,7 @@ use game::play::{Outcome, Played};
 use game::stance::Stance;
 
 use crate::kit::{BatPose, bat, oriented};
+use crate::nation::{Sides, Strip};
 use crate::swing::Body;
 
 pub const SCALE: f32 = 1.85;
@@ -36,36 +37,13 @@ const HAIRS: [[f32; 3]; 4] = [
     [0.15, 0.1, 0.08],
 ];
 
-/// Who someone plays for, which sets what they wear.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum Team {
-    /// The striker and the non-striker: navy.
-    Batting,
-    /// The bowler, the keeper and the field: maroon.
-    Fielding,
-    /// The umpire: a white shirt, dark trousers.
-    Umpire,
-}
-
-impl Team {
-    /// Shirt, then trousers.
-    fn colours(self) -> ([f32; 3], [f32; 3]) {
-        match self {
-            Team::Batting => ([0.07, 0.14, 0.42], [0.05, 0.09, 0.26]),
-            Team::Fielding => ([0.5, 0.06, 0.1], [0.3, 0.05, 0.07]),
-            Team::Umpire => (WHITE, [0.1, 0.1, 0.12]),
-        }
-    }
-}
-
-/// Player `n`'s kit for `team`.
-fn kit(n: usize, team: Team) -> Paint {
-    let (top, bottom) = team.colours();
+/// Player `n`, in whites until `dressed` for a side.
+fn kit(n: usize) -> Paint {
     Paint {
         skin: SKINS[n % SKINS.len()],
         hair: HAIRS[n % HAIRS.len()],
-        top,
-        bottom,
+        top: WHITE,
+        bottom: WHITE,
         shoes: [0.92, 0.92, 0.9],
         cut: Cut {
             sleeve: 0.6,
@@ -79,13 +57,20 @@ fn kit(n: usize, team: Team) -> Paint {
     }
 }
 
-fn person(n: usize, team: Team, feet: Vec3, yaw: f32, pose: Pose) -> Figure {
+/// `f` in `strip`'s colours.
+pub fn dressed(mut f: Figure, strip: Strip) -> Figure {
+    f.paint.top = strip.shirt;
+    f.paint.bottom = strip.trousers;
+    f
+}
+
+fn person(n: usize, feet: Vec3, yaw: f32, pose: Pose) -> Figure {
     Figure {
         character: Character::Man,
         outfit: Outfit::Bare,
         feet,
         yaw,
-        paint: kit(n, team),
+        paint: kit(n),
         pose,
         scale: SCALE,
     }
@@ -187,7 +172,6 @@ pub fn bowler(kind: Bowler, t: f32) -> Figure {
     let feet = Vec3::new(STRIDE_X + veer, 0.0, STRIDE_Z + to_go);
     let mut f = person(
         1,
-        Team::Fielding,
         feet,
         PI,
         Pose {
@@ -235,13 +219,7 @@ pub fn batter(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
     let yaw = -FRAC_PI_2 * side;
     let world = |p: Vec3| stance.hand.mirror(p);
     let shift = world(body.shift);
-    let mut f = person(
-        0,
-        Team::Batting,
-        stance.feet() + shift,
-        yaw,
-        Pose::default(),
-    );
+    let mut f = person(0, stance.feet() + shift, yaw, Pose::default());
     let (top, bottom) = pose.hands();
     // A right-hander's top hand is the left, and the left foot the front.
     let (left, right) = if side > 0.0 {
@@ -258,13 +236,16 @@ pub fn batter(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
     // Each foot from where it stood, in the figure's frame and leg lengths.
     let leg = leg_length(&f);
     let local = |d: Vec3| Quat::from_rotation_y(-yaw) * d / leg;
+    // Keep the leading elbow up on the drive, the bottom arm tucked.
+    let lead = Vec3::new(side, -0.16, 0.32);
+    let rear = Vec3::new(-0.7 * side, -1.0, -0.15);
     f.pose.hands = reaching(
         &f,
         Some(left),
         Some(right),
         Reach {
-            left_elbow: Vec3::new(0.6, -1.0, 0.2),
-            right_elbow: Vec3::new(-0.6, -1.0, 0.2),
+            left_elbow: if side > 0.0 { lead } else { rear },
+            right_elbow: if side > 0.0 { rear } else { lead },
             twist: body.twist * side,
             hips: body.hips * side,
             lean: body.lean,
@@ -301,7 +282,14 @@ fn leg_length(f: &Figure) -> f32 {
 
 /// The field, the bowler among them, then the umpire and the non-striker,
 /// `t` seconds from release.
-pub fn others(field: &[Fielder], bowler: Bowler, played: Option<&Played>, t: f32) -> Vec<Figure> {
+pub fn others(
+    field: &[Fielder],
+    bowler: Bowler,
+    played: Option<&Played>,
+    sides: Sides,
+    t: f32,
+) -> Vec<Figure> {
+    let fielding = sides.fielding.strip();
     let mut out = Vec::new();
     let celebrate = played.and_then(|p| match p.outcome {
         Outcome::Out(_) => Some(p.bat.or(p.pads).or(p.stumps).unwrap_or(p.dead) + 0.5),
@@ -309,18 +297,32 @@ pub fn others(field: &[Fielder], bowler: Bowler, played: Option<&Played>, t: f32
     });
     let chase = played.and_then(|p| p.chase);
     let striker = Vec3::new(0.0, 0.0, 1.0);
+    // Off the bat, every eye goes to the ball.
+    let watched = played.and_then(|p| {
+        let hit = p.bat?;
+        let ball = held(p, t).unwrap_or_else(|| p.path.at(t));
+        Some((ball, smooth((t - hit - 0.1) / 0.35)))
+    });
     for (k, f) in field.iter().enumerate() {
         let at = Vec3::new(f.at.x, 0.0, f.at.y);
         let from = Vec3::new(f.from.x, 0.0, f.from.y);
         let chaser = chase.filter(|c| c.by == k);
         let fig = match (chaser, played) {
-            (Some(c), Some(p)) if t > c.start => chasing(k, &c, p, t),
+            (Some(c), Some(p)) if t > c.start => match p.outcome {
+                Outcome::Four | Outcome::Six => after(k, &c, p, t),
+                _ => chasing(k, &c, p, t),
+            },
             _ if f.keeper() => keeper(k, at, t),
             // Running in, bowling, following through, until a ball comes
             // back to them.
             _ if f.role == Role::Bowler => self::bowler(bowler, t),
             _ => walking_in(k, from, at, striker, t),
         };
+        let fig = match watched {
+            Some((ball, turn)) if !chaser.is_some_and(|c| t > c.start) => watching(fig, ball, turn),
+            _ => fig,
+        };
+        let fig = dressed(fig, fielding);
         out.push(match celebrate {
             // The catcher holds the ball up instead.
             Some(c) if t > c && fig.pose.speed < 0.1 && chaser.is_none() => cheer(fig, t - c),
@@ -328,7 +330,7 @@ pub fn others(field: &[Fielder], bowler: Bowler, played: Option<&Played>, t: f32
         });
     }
     out.push(umpire(t));
-    out.push(non_striker(t));
+    out.push(dressed(non_striker(t), sides.batting.strip()));
     out
 }
 
@@ -364,7 +366,6 @@ fn walking_in(n: usize, from: Vec3, at: Vec3, striker: Vec3, t: f32) -> Figure {
     };
     let mut f = person(
         n + 2,
-        Team::Fielding,
         feet,
         facing,
         Pose {
@@ -392,7 +393,6 @@ fn walking_in(n: usize, from: Vec3, at: Vec3, striker: Vec3, t: f32) -> Figure {
 fn keeper(n: usize, at: Vec3, t: f32) -> Figure {
     let mut f = person(
         n + 2,
-        Team::Fielding,
         at,
         0.0,
         Pose {
@@ -481,7 +481,6 @@ fn chasing(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
     let yaw = facing_to(Vec3::ZERO, way);
     let mut f = person(
         n + 2,
-        Team::Fielding,
         feet,
         yaw,
         Pose {
@@ -510,6 +509,43 @@ fn chasing(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
     f
 }
 
+/// `f` turned `turn` of the way round to face `ball`; less while still
+/// running, so no one slides sideways.
+fn watching(mut f: Figure, ball: Vec3, turn: f32) -> Figure {
+    let flat = Vec3::new(ball.x, 0.0, ball.z);
+    if flat.distance(Vec3::new(f.feet.x, 0.0, f.feet.z)) < 0.5 {
+        return f;
+    }
+    let turn = turn * (1.0 - smooth((f.pose.speed - 0.5) / 2.0));
+    let to = facing_to(f.feet, flat);
+    let d = (to - f.yaw + PI).rem_euclid(2.0 * PI) - PI;
+    f.yaw += d * turn;
+    f
+}
+
+/// A fielder sprinting after a ball that beats them to the rope: along
+/// their line to cut it off, then pulling up to watch it go.
+fn after(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
+    let time = (c.arrive - c.start).max(0.05);
+    let run = ((t - c.start) / time).clamp(0.0, 1.0);
+    let dist = c.from.distance(c.to);
+    let running = t < c.arrive && dist > 0.1;
+    let speed = if running { dist / time } else { 0.0 };
+    let f = person(
+        n + 2,
+        c.from.lerp(c.to, run),
+        facing_to(c.from, c.to),
+        Pose {
+            phase: (run * dist * strides(speed.max(1.0))).rem_euclid(1.0),
+            speed,
+            clock: t,
+            ..Pose::default()
+        },
+    );
+    let since = (t - c.arrive).max(0.0);
+    watching(f, played.path.at(t), smooth(since / 0.4))
+}
+
 fn cheer(mut f: Figure, since: f32) -> Figure {
     f.pose.hands = Hands::Free;
     f.pose.act = Some(Acting {
@@ -526,7 +562,6 @@ const NON_STRIKER_AT: Vec3 = Vec3::new(1.1, 0.0, 18.4);
 fn umpire(t: f32) -> Figure {
     let mut f = person(
         4,
-        Team::Umpire,
         UMPIRE_AT,
         PI,
         Pose {
@@ -546,7 +581,6 @@ fn non_striker(t: f32) -> Figure {
     let step = smooth((t + 0.5) / 0.6) * 1.2;
     person(
         5,
-        Team::Batting,
         NON_STRIKER_AT - Vec3::Z * step,
         PI,
         Pose {
@@ -558,6 +592,116 @@ fn non_striker(t: f32) -> Figure {
     )
 }
 
+/// The glove cuffs bridge the wrist joints to the palms on the handle.
+/// In first person the head and torso would hide the view. Draw just
+/// the arms, bending towards the same elbow targets as the full figure.
+pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose, first_person: bool) {
+    let Hands::Reach(reach) = f.pose.hands else {
+        return;
+    };
+    let (top, bottom) = pose.hands();
+    let (left, right) = if f.yaw < 0.0 {
+        (top, bottom)
+    } else {
+        (bottom, top)
+    };
+    for (shoulder, palm, pole) in [
+        (Joint::LeftShoulder, left, reach.left_elbow),
+        (Joint::RightShoulder, right, reach.right_elbow),
+    ] {
+        let Some(joint) = figure::joint(f, shoulder) else {
+            continue;
+        };
+        let start = Vec3::from(joint.translation);
+        let axis = (palm - start).normalize_or(Vec3::NEG_Y);
+        let bend = (Quat::from_rotation_y(f.yaw) * pole)
+            .reject_from_normalized(axis)
+            .normalize_or_zero();
+        let half = start.distance(palm) * 0.5;
+        let elbow = start.lerp(palm, 0.5) + bend * (0.285 * 0.285 - half * half).max(0.).sqrt();
+        let back = (elbow - palm).normalize_or(-axis);
+        if first_person {
+            out.push(along(
+                Shape::Cylinder,
+                elbow,
+                palm,
+                0.081,
+                f.paint.skin,
+                Material::Plain,
+            ));
+            out.push(along(
+                Shape::Sphere,
+                elbow + back * 0.046,
+                palm,
+                0.098,
+                f.paint.skin,
+                Material::Plain,
+            ));
+            let sleeve = start.lerp(elbow, 0.62);
+            out.push(along(
+                Shape::Cylinder,
+                start,
+                sleeve,
+                0.103,
+                f.paint.top,
+                Material::Fabric,
+            ));
+            out.push(along(
+                Shape::Cylinder,
+                sleeve,
+                elbow,
+                0.092,
+                f.paint.skin,
+                Material::Plain,
+            ));
+            out.push(Instance::new(
+                Shape::Sphere,
+                elbow,
+                Vec3::splat(0.094),
+                0.,
+                f.paint.skin,
+            ));
+        }
+        let wrist = palm + back * (start.distance(palm) - 0.44).clamp(0.088, 0.18);
+        out.push(along(
+            Shape::Cylinder,
+            palm,
+            wrist,
+            0.108,
+            WHITE,
+            Material::Fabric,
+        ));
+        out.push(along(
+            Shape::Cylinder,
+            wrist - back * 0.033,
+            wrist + back * 0.005,
+            0.11,
+            f.paint.top,
+            Material::Fabric,
+        ));
+    }
+}
+
+/// Attach the pads to the posed legs so they follow even a kneeling sweep.
+pub fn batting_kit(out: &mut Vec<Instance>, f: &Figure, hips: f32, look: f32) {
+    let at = |j| figure::joint(f, j).map(|a| Vec3::from(a.translation));
+    let front = Quat::from_rotation_y(f.yaw + hips) * Vec3::Z;
+    for (ankle, knee) in [
+        (Joint::LeftFoot, Joint::LeftKnee),
+        (Joint::RightFoot, Joint::RightKnee),
+    ] {
+        if let (Some(a), Some(k)) = (at(ankle), at(knee)) {
+            // A trailing shin rolls outwards as it approaches the turf.
+            let low = smooth((0.40 - (k.y - a.y)) / 0.24);
+            let face = front.lerp(Quat::from_rotation_y(f.yaw) * Vec3::Z - Vec3::Z * 0.6, low);
+            crate::kit::pad(out, a, k, face);
+        }
+    }
+    if let Some(head) = at(Joint::Head) {
+        crate::kit::helmet(out, head, f.yaw + look, f.paint.bottom);
+    }
+}
+
 /// What the figures carry: the non-striker's bat, the keeper's gloves,
 /// the umpire's hat.
 pub fn carried(figures: &[Figure], keeper: Option<usize>) -> Vec<Instance> {
@@ -566,13 +710,14 @@ pub fn carried(figures: &[Figure], keeper: Option<usize>) -> Vec<Instance> {
     if let Some(ns) = figures.last()
         && let Some(hand) = at(ns, Joint::RightHand)
     {
+        batting_kit(&mut out, ns, 0., 0.);
         out.extend(bat(
             &BatPose {
                 grip: hand,
                 along: Vec3::new(0.25, -0.9, -0.3),
                 face: Vec3::NEG_Z,
             },
-            true,
+            false,
         ));
     }
     if let Some(ump) = figures.get(figures.len().wrapping_sub(2))
@@ -746,6 +891,31 @@ mod tests {
     }
 
     #[test]
+    fn off_the_bat_the_field_turns_to_the_ball() {
+        art::installed();
+        let sides = Sides::drawn(Default::default(), 0);
+        for p in catches() {
+            let hit = p.bat.expect("hit");
+            let c = p.chase.expect("someone ran to it");
+            let t = hit + 0.5;
+            let ball = held(&p, t).unwrap_or_else(|| p.path.at(t));
+            let figures = others(&p.delivery.field, p.delivery.bowler, Some(&p), sides, t);
+            for (k, f) in figures.iter().take(p.delivery.field.len()).enumerate() {
+                if k == c.by || f.pose.speed > 0.5 {
+                    continue;
+                }
+                let to = facing_to(f.feet, Vec3::new(ball.x, 0.0, ball.z));
+                let off = (to - f.yaw + PI).rem_euclid(2.0 * PI) - PI;
+                assert!(
+                    off.abs() < 0.1,
+                    "{} faces {off} off the ball",
+                    p.delivery.field[k].name
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_catcher_has_the_ball_in_both_hands() {
         art::installed();
         let caught = catches();
@@ -754,7 +924,8 @@ mod tests {
             let c = p.chase.expect("someone ran to it");
             let field = p.delivery.field;
             for t in [c.arrive, c.arrive + 0.2, c.arrive + 1.2] {
-                let figures = others(&field, p.delivery.bowler, Some(p), t);
+                let sides = Sides::drawn(Default::default(), 0);
+                let figures = others(&field, p.delivery.bowler, Some(p), sides, t);
                 let catcher = &figures[c.by];
                 let ball = held(p, t).expect("in hand");
                 for hand in [Joint::LeftHand, Joint::RightHand] {

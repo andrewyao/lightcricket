@@ -13,6 +13,7 @@ use wasm_bindgen::prelude::*;
 use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
 
 use client::frame;
+use client::nation::Nation;
 use client::session::{CENTRE, Hint, Input, Phase, Session, Sound};
 use game::difficulty::Difficulty;
 use game::innings::{Format, Status};
@@ -85,13 +86,43 @@ async fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// The input a key means, if any.
-fn input(e: &KeyboardEvent) -> Option<Input> {
-    let soft = e.shift_key();
-    let shot = |key| Some(Input::Shot { key, soft });
-    match e.code().as_str() {
-        "KeyQ" => shot(Key::Left),
-        "KeyE" => shot(Key::Right),
+/// The way a key hits at `level`, if it hits. Space hits on every
+/// level: any way on Easy, straight on the others.
+fn hit_key(code: &str, level: Difficulty) -> Option<Key> {
+    Some(match (level, code) {
+        (Difficulty::Easy, "Space") => Key::Any,
+        (_, "Space") => Key::Straight,
+        (Difficulty::Medium, "KeyQ" | "KeyW") => Key::Left,
+        (Difficulty::Hard, "KeyQ") => Key::Left,
+        (Difficulty::Hard, "KeyW") => Key::Straight,
+        (Difficulty::Medium | Difficulty::Hard, "KeyE") => Key::Right,
+        _ => return None,
+    })
+}
+
+/// The way a mouse `button` hits at `level`: either button any way on
+/// Easy, left and right on the others.
+fn mouse_key(button: i16, level: Difficulty) -> Option<Key> {
+    match (level, button) {
+        (Difficulty::Easy, 0 | 2) => Some(Key::Any),
+        (_, 0) => Some(Key::Left),
+        (_, 2) => Some(Key::Right),
+        _ => None,
+    }
+}
+
+/// The input a key means while the session is in `phase` at `level`.
+fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase) -> Option<Input> {
+    let code = e.code();
+    if *phase == Phase::Ball
+        && let Some(key) = hit_key(&code, level)
+    {
+        return Some(Input::Shot {
+            key,
+            soft: e.shift_key(),
+        });
+    }
+    match code.as_str() {
         "ArrowLeft" => Some(Input::Nudge(1, 0)),
         "ArrowRight" => Some(Input::Nudge(-1, 0)),
         "ArrowUp" => Some(Input::Nudge(0, 1)),
@@ -104,6 +135,57 @@ fn input(e: &KeyboardEvent) -> Option<Input> {
         "KeyL" => Some(Input::Hand(Hand::Left)),
         "KeyR" => Some(Input::Hand(Hand::Right)),
         _ => None,
+    }
+}
+
+/// The menu's table of how to hit at `level`.
+fn controls(level: Difficulty) -> String {
+    let rows: &[[&str; 4]] = match level {
+        Difficulty::Easy => &[
+            ["", "Hit: the ball picks the way", "", ""],
+            ["Keyboard", "<kbd>Space</kbd>", "", ""],
+            ["Mouse", "Either button", "", ""],
+            ["Mobile", "The Hit button", "", ""],
+        ],
+        Difficulty::Medium => &[
+            ["", "Hit towards left", "Straight", "Hit towards right"],
+            ["Keyboard", "<kbd>W</kbd>", "<kbd>Space</kbd>", "<kbd>E</kbd>"],
+            ["Mouse", "Left", "", "Right"],
+            ["Mobile", "Left button", "", "Right button"],
+        ],
+        Difficulty::Hard => &[
+            ["", "Hit towards left", "Straight", "Hit towards right"],
+            [
+                "Keyboard",
+                "<kbd>Q</kbd>",
+                "<kbd>W</kbd> or <kbd>Space</kbd>",
+                "<kbd>E</kbd>",
+            ],
+            ["Mouse", "Left", "", "Right"],
+            ["Mobile", "Left button", "", "Right button"],
+        ],
+    };
+    let cols = if level == Difficulty::Easy { 2 } else { 4 };
+    let mut html = String::new();
+    for (i, row) in rows.iter().enumerate() {
+        for (j, cell) in row[..cols].iter().enumerate() {
+            let class = match (i, j) {
+                (0, _) => "head",
+                (_, 0) => "what",
+                _ => "",
+            };
+            html.push_str(&format!("<span class=\"{class}\">{cell}</span>"));
+        }
+    }
+    html
+}
+
+/// The reminder of how to hit, under the play.
+fn keys_hint(level: Difficulty) -> &'static str {
+    match level {
+        Difficulty::Easy => "<kbd>Space</kbd> or click to hit",
+        Difficulty::Medium => "<kbd>W</kbd> left · <kbd>Space</kbd> straight · <kbd>E</kbd> right, or click left · right",
+        Difficulty::Hard => "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or click left · right",
     }
 }
 
@@ -140,6 +222,10 @@ fn listen(app: &Rc<RefCell<App>>) {
                 key: Key::Right,
                 soft: false,
             },
+            (Some("any"), _) => Input::Shot {
+                key: Key::Any,
+                soft: false,
+            },
             _ => return,
         };
         app.session.input(i, now());
@@ -151,12 +237,22 @@ fn listen(app: &Rc<RefCell<App>>) {
 
     let a = app.clone();
     let keys = Closure::<dyn FnMut(KeyboardEvent)>::new(move |e: KeyboardEvent| {
-        let Some(i) = input(&e) else { return };
+        let mut app = a.borrow_mut();
+        let Some(i) = input(&e, app.session.difficulty, &app.session.phase) else {
+            return;
+        };
+        // Keys go to the page, not to the country list.
+        if e.target()
+            .and_then(|t| t.dyn_into::<web_sys::HtmlSelectElement>().ok())
+            .is_some()
+            && matches!(i, Input::Nudge(..))
+        {
+            return;
+        }
         e.prevent_default();
         if e.repeat() && !matches!(i, Input::Nudge(..)) {
             return;
         }
-        let mut app = a.borrow_mut();
         app.mixer.wake();
         app.session.input(i, now());
     });
@@ -165,8 +261,9 @@ fn listen(app: &Rc<RefCell<App>>) {
         .expect("keys can be heard");
     keys.forget();
 
-    // The mouse on the field: the left button hits left, the right button
-    // right; in a replay either moves on. Any other button does nothing.
+    // The mouse on the field: on Easy either button hits; above it the left
+    // button hits left, the right button right, Shift softly. In a replay
+    // either moves on. Any other button does nothing.
     let on_stage = |e: &web_sys::Event| {
         e.target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
@@ -174,19 +271,20 @@ fn listen(app: &Rc<RefCell<App>>) {
     };
     let a = app.clone();
     let buttons = Closure::<dyn FnMut(MouseEvent)>::new(move |e: MouseEvent| {
-        let key = match e.button() {
-            0 => Key::Left,
-            2 => Key::Right,
-            _ => return,
-        };
         if !on_stage(&e) {
             return;
         }
-        e.prevent_default();
         let mut app = a.borrow_mut();
+        let Some(key) = mouse_key(e.button(), app.session.difficulty) else {
+            return;
+        };
+        e.prevent_default();
         app.mixer.wake();
         let i = if app.session.phase == Phase::Ball {
-            Input::Shot { key, soft: false }
+            Input::Shot {
+                key,
+                soft: e.shift_key(),
+            }
         } else if matches!(app.session.phase, Phase::Replay { .. }) {
             Input::Go
         } else {
@@ -208,6 +306,23 @@ fn listen(app: &Rc<RefCell<App>>) {
         .add_event_listener_with_callback("contextmenu", menu.as_ref().unchecked_ref())
         .expect("the menu can be held back");
     menu.forget();
+
+    let a = app.clone();
+    let picked = Closure::<dyn FnMut(web_sys::Event)>::new(move |e: web_sys::Event| {
+        let Some(n) = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::HtmlSelectElement>().ok())
+            .filter(|s| s.id() == "nation")
+            .and_then(|s| Nation::from_slug(&s.value()))
+        else {
+            return;
+        };
+        a.borrow_mut().session.input(Input::Nation(n), now());
+    });
+    document()
+        .add_event_listener_with_callback("change", picked.as_ref().unchecked_ref())
+        .expect("the country list can be heard");
+    picked.forget();
 
     let a = app.clone();
     let clicks = Closure::<dyn FnMut(MouseEvent)>::new(move |e: MouseEvent| {
@@ -474,6 +589,19 @@ fn put(app: &mut App, id: &str, text: String) {
     show(id, !text.is_empty());
 }
 
+/// Writes `html` into `id` unless it is there already.
+fn put_html(app: &mut App, id: &str, html: String) {
+    let key = format!("{id}#html");
+    if app.shown.iter().any(|(k, v)| *k == key && *v == html) {
+        return;
+    }
+    app.shown.retain(|(k, _)| *k != key);
+    if let Some(e) = element(id) {
+        e.set_inner_html(&html);
+    }
+    app.shown.push((key, html));
+}
+
 fn hud(app: &mut App, now: f64) {
     let s = &app.session;
     let phase = s.phase.clone();
@@ -548,8 +676,14 @@ fn hud(app: &mut App, now: f64) {
         } else {
             String::new()
         };
-    let level = format!("{} · {}", s.difficulty.name(), s.hand.name());
-    let (difficulty, hand, format) = (s.difficulty, s.hand, s.format);
+    let level = format!(
+        "{} v {} · {} · {}",
+        s.sides.batting.name(),
+        s.sides.fielding.name(),
+        s.difficulty.name(),
+        s.hand.name()
+    );
+    let (difficulty, hand, format, ours) = (s.difficulty, s.hand, s.format, s.sides.batting);
     meter(s.hint(now));
     show("menu", menu);
     show("over", over);
@@ -577,6 +711,22 @@ fn hud(app: &mut App, now: f64) {
     for (h, name) in [(Hand::Right, "right"), (Hand::Left, "left")] {
         mark("data-hand", name, h == hand);
     }
+    if let Some(list) = document()
+        .get_element_by_id("nation")
+        .and_then(|e| e.dyn_into::<web_sys::HtmlSelectElement>().ok())
+        && list.value() != ours.slug()
+    {
+        list.set_value(ours.slug());
+    }
+    for id in ["pad", "controls"] {
+        if let Some(e) = element(id) {
+            let _ = e
+                .class_list()
+                .toggle_with_force("easy", difficulty == Difficulty::Easy);
+        }
+    }
+    put_html(app, "controls", controls(difficulty));
+    put_html(app, "keys-hit", keys_hint(difficulty).to_owned());
     for n in Format::OVERS {
         mark("data-overs", &n.to_string(), n == format.overs);
     }

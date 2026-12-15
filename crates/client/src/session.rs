@@ -11,6 +11,7 @@ use game::stance::{Hand, Stance};
 use game::umpire::Dismissal;
 
 use crate::camera::{self, Cut, Eyes};
+use crate::nation::{Nation, Sides};
 use crate::people::run_up;
 
 /// What the player did.
@@ -28,6 +29,8 @@ pub enum Input {
     Back,
     Difficulty(Difficulty),
     Hand(Hand),
+    /// The side you bat for.
+    Nation(Nation),
     /// How many overs the next game lasts.
     Overs(u8),
     /// Whether the batters run between the wickets next game.
@@ -87,6 +90,8 @@ pub struct Session {
     pub difficulty: Difficulty,
     pub hand: Hand,
     pub format: Format,
+    /// You bat; a rival drawn each game bowls.
+    pub sides: Sides,
     pub innings: Innings,
     pub stance: Stance,
     pub delivery: Delivery,
@@ -102,15 +107,19 @@ pub struct Session {
 
 impl Session {
     pub fn new(seed: u64) -> Session {
-        let difficulty = Difficulty::default();
+        let difficulty = Difficulty::Easy;
         let hand = Hand::default();
-        let format = Format::default();
+        let format = Format {
+            overs: 2,
+            ..Format::default()
+        };
         let mut innings = Innings::of(format, difficulty, hand, seed);
         let delivery = innings.bowl();
         Session {
             difficulty,
             hand,
             format,
+            sides: Sides::drawn(Nation::default(), seed),
             innings,
             stance: Stance::new(hand),
             delivery,
@@ -157,9 +166,13 @@ impl Session {
     pub fn input(&mut self, input: Input, now: f64) {
         let t = self.ball_time(now);
         match (&self.phase, input) {
-            (_, Input::Back) => self.phase = Phase::Menu,
+            (_, Input::Back) => {
+                self.sides = Sides::drawn(self.sides.batting, self.seed);
+                self.phase = Phase::Menu;
+            }
             (Phase::Menu, Input::Difficulty(d)) => self.difficulty = d,
             (Phase::Menu, Input::Hand(h)) => self.hand = h,
+            (Phase::Menu, Input::Nation(n)) => self.sides = Sides::drawn(n, self.seed),
             (Phase::Menu | Phase::Over, Input::Overs(n)) if Format::OVERS.contains(&n) => {
                 self.format.overs = n;
             }
@@ -189,16 +202,12 @@ impl Session {
                 if self.played.is_none() && t > self.unplayed_by() {
                     self.played = Some(self.innings.play(&self.delivery, self.stance, None));
                 }
-                if let Some(p) = &self.played
-                    && t > p.dead + BANNER
-                {
-                    self.phase = Phase::Replay {
-                        start: now,
-                        cuts: camera::cuts(p),
-                    };
-                }
                 let sounds = self.sounds(t);
                 self.heard = t;
+                // No replay for now: the result shows, then the next ball.
+                if self.played.as_ref().is_some_and(|p| t > p.dead + BANNER) {
+                    self.next_ball(now);
+                }
                 sounds
             }
             Phase::Replay { start, cuts } => {
@@ -370,19 +379,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_ball_left_alone_runs_from_run_up_to_replay_to_the_next_ball() {
+    fn a_ball_left_alone_runs_from_run_up_to_the_next_ball() {
         let mut s = Session::new(3);
         s.input(Input::Go, 0.0);
         assert_eq!(s.phase, Phase::Ball);
         let first = s.delivery.clone();
         let mut now = 0.0;
-        while matches!(s.phase, Phase::Ball) {
+        while s.phase == Phase::Ball && s.delivery == first {
             now += 1.0 / 60.0;
             s.tick(now);
             assert!(now < 30.0, "the ball ends");
         }
-        assert!(s.played.is_some() && matches!(s.phase, Phase::Replay { .. }));
-        s.input(Input::Go, now);
         assert!(s.phase == Phase::Ball || s.phase == Phase::Over);
         assert!(s.delivery != first || s.phase == Phase::Over);
         assert_eq!(s.innings.balls, 1);
@@ -421,6 +428,17 @@ mod tests {
         );
         assert_eq!(s.shot, first);
         assert_eq!(s.innings.balls, 1);
+    }
+
+    #[test]
+    fn the_rival_in_the_menu_is_the_one_you_play() {
+        for seed in 0..20 {
+            let mut s = Session::new(seed);
+            s.input(Input::Nation(Nation::WestIndies), 0.0);
+            let shown = s.sides;
+            s.input(Input::Go, 0.0);
+            assert_eq!(s.sides, shown, "seed {seed}");
+        }
     }
 
     #[test]

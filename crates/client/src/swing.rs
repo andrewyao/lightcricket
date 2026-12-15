@@ -5,9 +5,7 @@
 //! right-hander's, about an unmoved stance (see `game::stance`), and
 //! placed in the world for the batter who plays them.
 
-use std::f32::consts::FRAC_PI_2;
-
-use glam::Vec3;
+use glam::{Quat, Vec3};
 
 use game::shot::{self, Shot, Stroke};
 use game::stance::Stance;
@@ -44,63 +42,66 @@ const MIDDLE: f32 = 0.6;
 
 /// Ready to strike: the bat lifted behind, as the bowler gathers to
 /// bowl, so a press only brings it down.
-const READY: Key = key([0.12, 1.15, 0.85], [-0.25, 0.65, -0.72]);
+const READY: Key = key([-0.09, 1.11, 0.95], [-0.28, 0.65, -0.72]);
 /// Seconds before the release the lift begins, and ends.
 const LIFT: (f32, f32) = (-0.9, -0.3);
 
 /// How the bat points as it meets the ball.
 fn through(stroke: Stroke) -> Vec3 {
     match stroke {
-        Stroke::StraightDrive => Vec3::new(0.0, -0.93, 0.36),
-        Stroke::OffDrive => Vec3::new(-0.08, -0.93, 0.35),
-        Stroke::CoverDrive => Vec3::new(-0.18, -0.92, 0.34),
-        Stroke::OnDrive => Vec3::new(0.15, -0.92, 0.36),
+        Stroke::StraightDrive => Vec3::new(-0.08, -0.86, 0.51),
+        Stroke::OffDrive => Vec3::new(-0.17, -0.86, 0.49),
+        Stroke::CoverDrive => Vec3::new(-0.30, -0.86, 0.42),
+        Stroke::OnDrive => Vec3::new(0.06, -0.86, 0.51),
         Stroke::SquareDrive => Vec3::new(-0.6, -0.7, 0.38),
-        Stroke::SquareCut => Vec3::new(-0.8, -0.45, 0.4),
-        Stroke::Pull => Vec3::new(-0.9, -0.1, 0.42),
-        Stroke::Hook => Vec3::new(-0.85, 0.2, 0.45),
-        Stroke::Sweep => Vec3::new(-0.85, -0.45, 0.1),
+        Stroke::SquareCut => Vec3::new(-0.88, -0.45, 0.15),
+        Stroke::Pull => Vec3::new(-0.42, -0.18, 0.89),
+        Stroke::Hook => Vec3::new(-0.72, 0.13, 0.68),
+        Stroke::Sweep => Vec3::new(0.05, -0.45, 0.89),
     }
 }
 
-/// Where the swing carries it after.
-fn finish(stroke: Stroke) -> Key {
+/// The wrists lead, the blade trailing behind. For a cross-bat stroke
+/// the blade comes round from outside off instead of dropping vertically.
+fn approach(stroke: Stroke, contact: Key) -> Key {
     match stroke {
-        // Round past the front of the body and over the leg-side shoulder.
-        Stroke::Pull => key([0.6, 1.35, 1.3], [0.5, 0.5, -0.7]),
-        Stroke::Hook => key([0.65, 1.5, 1.0], [0.5, 0.6, -0.65]),
-        // Low, round to leg, the bat coming up behind.
-        Stroke::Sweep => key([0.6, 0.7, 1.2], [0.5, 0.6, -0.6]),
-        // The wrists rolled, the bat over the front shoulder.
-        Stroke::SquareCut => key([-0.15, 1.3, 1.25], [0.35, 0.7, -0.6]),
-        // High, the bat up over the front shoulder.
-        _ => key([-0.05, 1.5, 1.4], [0.15, 0.85, -0.5]),
+        Stroke::Pull => key([-0.06, 1.26, 1.24], [-0.95, 0.25, 0.2]),
+        Stroke::Hook => key([-0.06, 1.44, 1.23], [-0.9, 0.43, 0.16]),
+        Stroke::SquareCut => key([-0.23, 1.36, 0.94], [-0.52, 0.24, -0.82]),
+        Stroke::Sweep => key([-0.05, 0.77, 1.38], [-0.9, -0.24, 0.35]),
+        _ => Key {
+            grip: Vec3::new(-0.18, 1.08, 1.1).lerp(contact.grip, 0.57),
+            along: Vec3::new(-0.36, -0.32, -0.88),
+        },
     }
 }
 
-/// On the way down, for a stroke across the line: the bat up and out to
-/// the side it comes from, clear of the body.
-fn approach(stroke: Stroke) -> Option<Key> {
+/// Extension and finish, relative to the moving hips.
+fn follow(stroke: Stroke) -> (Key, Key) {
     match stroke {
-        Stroke::Pull => Some(key([0.45, 1.55, 1.0], [-0.1, 0.85, -0.5])),
-        Stroke::Hook => Some(key([0.4, 1.8, 0.9], [-0.1, 0.9, -0.4])),
-        Stroke::SquareCut => Some(key([-0.3, 1.5, 0.9], [-0.3, 0.8, -0.5])),
-        // Up and out over the off side, then down and across, low.
-        Stroke::Sweep => Some(key([-0.25, 1.2, 1.35], [-0.6, 0.5, -0.2])),
-        _ => None,
-    }
-}
-
-/// Just after the ball: the bat carried on through, out in front, before
-/// it comes round to the finish.
-fn follow(stroke: Stroke) -> Key {
-    match stroke {
-        Stroke::Pull => key([0.3, 1.2, 1.55], [0.3, 0.15, 0.94]),
-        Stroke::Hook => key([0.35, 1.45, 1.5], [0.3, 0.3, 0.9]),
-        Stroke::Sweep => key([0.5, 0.4, 1.7], [0.7, 0.0, 0.7]),
-        Stroke::SquareDrive => key([-0.4, 1.0, 1.6], [-0.3, 0.3, 0.9]),
-        Stroke::SquareCut => key([-0.55, 1.0, 1.45], [-0.6, 0.2, 0.75]),
-        _ => key([0.0, 1.25, 1.65], [0.1, 0.35, 0.93]),
+        Stroke::Pull | Stroke::Hook => {
+            let h = if stroke == Stroke::Hook { 1.42 } else { 1.19 };
+            (
+                key([0.42, h, 1.26], [0.88, 0.12, 0.45]),
+                key([0.57, h + 0.15, 1.06], [0.44, 0.48, -0.76]),
+            )
+        }
+        Stroke::Sweep => (
+            key([0.40, 0.67, 1.23], [0.88, -0.17, 0.44]),
+            key([0.55, 0.89, 1.12], [0.56, 0.46, -0.69]),
+        ),
+        Stroke::SquareCut => (
+            key([-0.07, 1.12, 1.21], [-0.69, -0.05, 0.72]),
+            key([0.06, 1.37, 1.24], [0.35, 0.87, 0.32]),
+        ),
+        Stroke::SquareDrive => (
+            key([-0.05, 1.05, 1.25], [-0.47, 0.08, 0.88]),
+            key([0.12, 1.41, 1.19], [0.1, 0.98, -0.18]),
+        ),
+        _ => (
+            key([0.10, 1.02, 1.31], [0.01, 0.23, 0.97]),
+            key([0.26, 1.47, 1.32], [0.36, 0.86, -0.36]),
+        ),
     }
 }
 
@@ -149,14 +150,19 @@ impl Body {
 
 /// Side-on at the crease, the chest opened toward the bowler, bent over
 /// the bat, knees flexed.
-pub const STANCE: Body = Body::new([0.0; 3], [0.0; 3], [0.0; 3], [0.0, 1.1, 0.35, 0.25]);
+pub const STANCE: Body = Body::new(
+    [0.0; 3],
+    [-0.21, 0.0, 0.0],
+    [0.0; 3],
+    [0.0, 1.1, 0.35, 0.25],
+);
 /// As the ball is bowled: a small step back and across, weight on the
 /// balls of the feet.
 const TRIGGER: Body = Body::new(
     [-0.04, 0.0, 0.0],
-    [-0.08, 0.0, -0.05],
+    [-0.27, 0.0, -0.05],
     [-0.04, 0.0, -0.02],
-    [0.0, 1.05, 0.38, 0.27],
+    [0.04, 0.63, 0.42, 0.21],
 );
 
 /// The body as the bat meets the ball.
@@ -166,9 +172,9 @@ fn at_contact(stroke: Stroke) -> Body {
     let drive = |across: f32, reach: f32, hips: f32, twist: f32| {
         Body::new(
             [across, 0.0, reach],
-            [0.0, 0.0, 0.05],
-            [across * 0.45, 0.0, reach * 0.55],
-            [hips, twist, 0.55, 0.3],
+            [-0.23, 0.0, 0.09],
+            [across * 0.72 - 0.04, 0.0, reach * 0.86],
+            [hips + 0.34, twist + 0.19, 0.72, 0.38],
         )
     };
     match stroke {
@@ -187,23 +193,23 @@ fn at_contact(stroke: Stroke) -> Body {
         // Back and across, then pivoting, the front leg swung round to leg.
         Stroke::Pull => Body::new(
             [0.25, 0.0, -0.05],
-            [-0.3, 0.0, -0.18],
+            [-0.40, 0.0, -0.18],
             [-0.08, 0.0, -0.1],
             [0.6, 0.9, 0.25, 0.15],
         ),
         Stroke::Hook => Body::new(
             [0.2, 0.0, -0.1],
-            [-0.25, 0.0, -0.2],
-            [-0.1, 0.0, -0.12],
+            [-0.40, 0.0, -0.2],
+            [-0.1, 0.0, -0.18],
             [0.7, 0.9, 0.05, 0.1],
         ),
         // A long stride, the back knee down to the turf, head over the
         // front knee.
         Stroke::Sweep => Body::new(
             [0.05, 0.0, 0.55],
-            [0.0, 0.0, -0.2],
-            [0.02, -0.15, 0.25],
-            [0.2, 0.8, 0.7, 0.6],
+            [-0.19, 0.0, -0.2],
+            [0.02, -0.15, 0.32],
+            [0.45, 0.95, 0.7, 0.6],
         ),
     }
 }
@@ -215,12 +221,17 @@ fn at_finish(stroke: Stroke) -> Body {
         Stroke::Pull | Stroke::Hook => (0.9, 1.2, c.lean),
         Stroke::Sweep => (0.3, 1.1, c.lean),
         Stroke::SquareCut => (0.05, 0.95, 0.35),
-        _ => (c.hips + 0.3, c.twist + 0.3, 0.4),
+        _ => (c.hips + 0.25, c.twist + 0.24, 0.32),
     };
     Body {
         hips,
         twist,
         lean,
+        crouch: if stroke == Stroke::Sweep {
+            c.crouch
+        } else {
+            c.crouch.min(0.24)
+        },
         ..c
     }
 }
@@ -253,6 +264,58 @@ fn moved(k: Key, by: Vec3) -> Key {
     }
 }
 
+/// A cubic through each pair of keys. Both segments at a knot use the
+/// same velocity in metres per second, even on a shortened downswing.
+/// Normalize the blade direction only after evaluating the curve.
+fn curve<const N: usize>(keys: [(f32, Key); N], t: f32) -> Key {
+    let i = keys.partition_point(|&(time, _)| time < t).clamp(1, N - 1);
+    let dt = keys[i].0 - keys[i - 1].0;
+    let u = ((t - keys[i - 1].0) / dt).clamp(0.0, 1.0);
+    let sample = |value: fn(Key) -> Vec3, blade: bool| {
+        let at = |j: usize| value(keys[j].1);
+        let speed = |j: usize| {
+            if j == 0 || j == N - 1 || keys[j].1 == keys[j + 1].1 || keys[j].1 == keys[j - 1].1 {
+                Vec3::ZERO
+            } else {
+                let velocity = (at(j + 1) - at(j - 1)) / (keys[j + 1].0 - keys[j - 1].0);
+                // The hands lead, then the wrists release fastest through
+                // impact. Use the tangent to the blade's rotation sphere.
+                if blade && keys[j].0 == 0.0 {
+                    velocity.reject_from_normalized(at(j)) * 2.7
+                } else {
+                    velocity
+                }
+            }
+        };
+        at(i - 1).lerp(at(i), smooth(u))
+            + (speed(i - 1) * (1.0 - u) - speed(i) * u) * (u * (1.0 - u) * dt)
+    };
+    Key {
+        grip: sample(|k| k.grip, false),
+        along: sample(|k| k.along.normalize(), true).normalize(),
+    }
+}
+
+/// Carry the hitting face around with the blade, including when the toe
+/// points straight down the pitch. Projecting a fixed face there flips it.
+fn carry(from: Key, to: Key, face: Vec3) -> Vec3 {
+    Quat::from_rotation_arc(from.along.normalize(), to.along.normalize()) * face
+}
+
+/// Lift the moving foot and plant it before the shoulders unwind.
+fn stride(from: Body, to: Body, u: f32) -> Body {
+    let mut b = from.mix(to, smooth(u));
+    let step = |a: Vec3, z: Vec3| {
+        let v = smooth(u / 0.77);
+        a.lerp(z, v) + Vec3::Y * (a.distance(z) * 0.16).min(0.08) * (4.0 * v * (1.0 - v))
+    };
+    b.front = step(from.front, to.front);
+    b.back = step(from.back, to.back);
+    b.hips = from.hips + (to.hips - from.hips) * smooth(u / 0.88);
+    b.twist = from.twist + (to.twist - from.twist) * smooth((u - 0.26) / 0.74);
+    b
+}
+
 /// The bat, as in `play`.
 pub fn bat(
     stance: &Stance,
@@ -276,8 +339,8 @@ pub fn play(
     met: Option<(Vec3, f32)>,
     t: f32,
 ) -> (BatPose, Body) {
-    let (local, body) = match shot {
-        None => (idle(t), waiting(t)),
+    let (local, body, face_way) = match shot {
+        None => (idle(t), waiting(t), carry(GUARD, idle(t), Vec3::Z)),
         Some((shot, stroke)) => {
             let lead = shot::lead(stroke);
             let point = met.map_or(sweet(stroke), |(p, _)| stance.local(p));
@@ -287,83 +350,91 @@ pub fn play(
             let off = (at - DOWNSWING.max(lead))
                 .max(shot.pressed)
                 .min(at - shot::QUICKEST);
-            let through = through(stroke).normalize();
+            // Reach out to a wide ball with both arms and blade, keeping
+            // the grip closer to the body than the point of contact.
+            let line = point.x - sweet(stroke).x;
+            let through = (through(stroke) + Vec3::X * line * 1.3).normalize();
             let contact = Key {
                 grip: point - through * MIDDLE,
                 along: through,
             };
-            let (hit, done) = if shot.soft {
-                let c = at_contact(stroke);
-                (c, c)
+            let mut hit = at_contact(stroke);
+            // Stay taller on a rising ball. Keep the legs loaded for
+            // a low drive and the back knee down through a sweep.
+            if hit.crouch > 0.3 && stroke != Stroke::Sweep {
+                hit.crouch -= 0.10 * smooth((point.y - 0.16) / 0.65);
+            }
+            let done = if shot.soft { hit } else { at_finish(stroke) };
+            let (extension, high) = follow(stroke);
+            let extension = moved(extension, hit.shift);
+            let (extension, high) = if shot.soft {
+                let block = mix(contact, extension, 0.24);
+                (block, block)
             } else {
-                (at_contact(stroke), at_finish(stroke))
+                (extension, moved(high, done.shift))
             };
-            let (follow, finish) = if shot.soft {
-                let held = mix(contact, follow(stroke), 0.5);
-                (held, held)
-            } else {
-                (
-                    moved(follow(stroke), hit.shift),
-                    moved(finish(stroke), done.shift),
-                )
-            };
-            // The feet go as the press comes, landing just before the bat
-            // meets the ball.
             let step = shot.pressed.min(at - shot::QUICKEST);
-            let land = (at - 0.08).max(step + 0.04);
             let s = t - at;
             let body = if t < step {
                 waiting(t)
             } else if s < 0.0 {
-                waiting(step).mix(hit, smooth((t - step) / (land - step)))
-            } else if s < 0.4 {
-                hit.mix(done, smooth(s / 0.4))
-            } else if s < 1.3 {
-                done
+                stride(waiting(step), hit, (t - step) / (at - step))
+            } else if s < 0.42 {
+                hit.mix(done, smooth(s / 0.42))
             } else {
-                done.mix(STANCE, smooth((s - 1.3) / 0.6))
+                stride(done, STANCE, (s - 0.92) / 0.74)
             };
-            let bat = if t < off {
+            let start = idle(off);
+            let load = approach(stroke, contact);
+            let release = -((at - off) * 0.40).min(0.105);
+            let extend = if shot.soft { 0.06 } else { 0.10 };
+            let mut bat = if t < off {
                 idle(t)
-            } else if s < 0.0 {
-                // From wherever it waited, gathering speed down into the
-                // ball, fastest as it meets it.
-                let u = (t - off) / (at - off);
-                let e = 1.0 - (u * FRAC_PI_2).cos();
-                match approach(stroke) {
-                    Some(via) if e < 0.5 => mix(idle(off), via, e * 2.0),
-                    Some(via) => mix(via, contact, e * 2.0 - 1.0),
-                    // The hands lead down; the wrists stay cocked, the
-                    // bat up behind them, and uncock late through the ball.
-                    None => {
-                        let from = idle(off);
-                        Key {
-                            grip: from.grip.lerp(contact.grip, e),
-                            along: from
-                                .along
-                                .lerp(contact.along, e.powf(2.5))
-                                .normalize_or(contact.along),
-                        }
-                    }
-                }
-            } else if s < 0.12 {
-                mix(contact, follow, smooth(s / 0.12).sqrt())
-            } else if s < 0.4 {
-                mix(follow, finish, smooth((s - 0.12) / 0.28))
-            } else if s < 1.3 {
-                finish
+            } else if s < 0.92 {
+                curve(
+                    [
+                        (off - at, start),
+                        (release, load),
+                        (0.0, contact),
+                        (extend, extension),
+                        (0.42, high),
+                    ],
+                    s,
+                )
             } else {
-                mix(finish, GUARD, smooth((s - 1.3) / 0.6))
+                curve([(0.92, high), (1.26, extension), (1.66, GUARD)], s)
             };
-            (bat, body)
+            // As the blade passes vertical its toe must still clear the
+            // turf. Let the high hands drop the last few inches late.
+            if s < 0.0 && s >= release && through.y < -0.8 {
+                let u = (s - release) / -release;
+                bat.grip.y += 0.13 * (4.0 * u * (1.0 - u)).powi(2);
+            }
+            // Square up before impact, then let the wrists roll over.
+            let yaw = stroke.spec().yaw * 0.65;
+            let face = Vec3::new(yaw.sin(), 0.0, yaw.cos())
+                .reject_from_normalized(through)
+                .normalize();
+            let lifted = carry(GUARD, start, Vec3::Z);
+            let loaded = carry(contact, load, face);
+            let out = carry(contact, extension, face);
+            let face = if t < off {
+                carry(GUARD, bat, Vec3::Z)
+            } else if s < release {
+                carry(start, bat, lifted).slerp(
+                    carry(load, bat, loaded),
+                    smooth((t - off) / (at + release - off)),
+                )
+            } else if s < extend {
+                carry(contact, bat, face)
+            } else if s < 1.26 {
+                carry(extension, bat, out)
+            } else {
+                carry(extension, bat, out)
+                    .slerp(carry(GUARD, bat, Vec3::Z), smooth((s - 1.26) / 0.4))
+            };
+            (bat, body, face)
         }
-    };
-    let face_way = match shot {
-        Some((_, stroke)) => {
-            let spec = stroke.spec();
-            Vec3::new(spec.yaw.sin(), 0.0, spec.yaw.cos())
-        }
-        None => Vec3::Z,
     };
     let pose = BatPose {
         grip: stance.place(local.grip),
@@ -424,6 +495,50 @@ mod tests {
                     "{hand:?} {stroke:?}: {middle} vs {met}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_blade_keeps_moving_smoothly_through_impact() {
+        let stance = Stance::new(Hand::Right);
+        for stroke in Stroke::ALL {
+            for soft in [false, true] {
+                let shot = Shot {
+                    pressed: 0.,
+                    key: Press::Right,
+                    soft,
+                };
+                let at = shot::lead(stroke);
+                let middle = |t| {
+                    let p = bat(&stance, Some((shot, stroke)), None, t);
+                    p.grip + p.along.normalize() * MIDDLE
+                };
+                let dt = 0.0001;
+                let before = (middle(at) - middle(at - dt)) / dt;
+                let after = (middle(at + dt) - middle(at)) / dt;
+                assert!(
+                    before.length() > 1.0 && before.distance(after) < 0.5,
+                    "{stroke:?} soft={soft}: {before} to {after}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_feet_lift_then_plant_before_contact() {
+        let stance = Stance::new(Hand::Right);
+        let shot = Shot {
+            pressed: 0.,
+            key: Press::Right,
+            soft: false,
+        };
+        for stroke in Stroke::ALL {
+            let body = |u| play(&stance, Some((shot, stroke)), None, shot::lead(stroke) * u).1;
+            let mid = body(0.4);
+            assert!(mid.front.y.max(mid.back.y) > 0.02, "{stroke:?}");
+            let planted = body(0.8);
+            assert_eq!(planted.front, body(1.0).front);
+            assert_eq!(planted.back, body(1.0).back);
         }
     }
 

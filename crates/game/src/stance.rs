@@ -46,8 +46,8 @@ pub const FORWARD_RANGE: (f32, f32) = (-0.25, 1.0);
 /// The batter's feet, a right-hander's, before any nudge: beside the line
 /// of the stumps on the leg side, just inside the crease.
 const FEET: Vec3 = Vec3::new(0.24, 0.0, 0.95);
-/// The eyes, leaning out over the line of the stumps.
-const EYES: Vec3 = Vec3::new(0.1, 1.5, 0.75);
+/// The eye above the front shoulder, looking past the handle at contact.
+const EYES: Vec3 = Vec3::new(0.32, 1.5, 1.05);
 
 /// The batter's place at the crease.
 #[derive(Copy, Clone, Debug, PartialEq, Default)]
