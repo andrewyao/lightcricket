@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Light Cricket</title>
+    <link data-trunk rel="rust" data-bin="client" data-wasm-opt="0" />
+    <link data-trunk rel="copy-dir" href="../art/assets" />
+    <style>
+      :root { --panel: rgba(10, 22, 18, 0.78); --ink: #f3f1e8; --muted: rgba(243, 241, 232, 0.7); --gold: #f2c14e; --red: #ff6b5b; }
+      html, body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1a14; color: var(--ink); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+      #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+      .hidden { display: none !important; }
+      .panel { background: var(--panel); border-radius: 12px; padding: 10px 14px; backdrop-filter: blur(6px); }
+      #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; color: var(--muted); }
+      #scoreboard { position: fixed; top: 14px; left: 14px; display: grid; gap: 2px; min-width: 260px; }
+      #score { font-size: 34px; font-weight: 800; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
+      #chase, #overs, #level { color: var(--muted); font-size: 13px; }
+      #about { position: fixed; top: 14px; right: 14px; font-weight: 700; }
+      #nudge { position: fixed; top: 58px; right: 14px; font-size: 13px; color: var(--muted); }
+      #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); white-space: nowrap; }
+      #verdict { position: fixed; left: 50%; bottom: 86px; transform: translateX(-50%); white-space: nowrap; }
+      /* Frames a second and triangles a frame, as in every light app. */
+      #perf { position: fixed; right: 10px; bottom: 8px; z-index: 5; font-size: 11px; opacity: 0.5; color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
+      #replay-tag { position: fixed; right: 14px; bottom: 30px; color: var(--red); font-weight: 900; letter-spacing: 0.2em; }
+      #replay-tag::before { content: "● "; }
+      #meter { position: fixed; left: calc(50% + min(22vw, 260px)); top: 50%; transform: translateY(-50%); width: 18px; height: min(50vh, 380px); border-radius: 9px; background: rgba(10, 22, 18, 0.55); border: 1px solid rgba(255,255,255,0.35); }
+      #meter-band { position: absolute; left: 0; right: 0; border-radius: 4px; }
+      #meter-centre { position: absolute; left: -6px; right: -6px; top: 75%; height: 2px; margin-top: -1px; background: #fff; opacity: 0.7; }
+      #meter-mark, #meter-press { position: absolute; left: -9px; right: -9px; height: 6px; margin-top: -3px; border-radius: 3px; }
+      #meter-mark { background: #fff; box-shadow: 0 0 8px rgba(255,255,255,0.8); }
+      #meter-press { background: var(--red); height: 4px; margin-top: -2px; }
+      #meter-press.good { background: var(--gold); }
+      #keys { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 14px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+      kbd { display: inline-block; min-width: 18px; text-align: center; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.25); color: var(--ink); font: 700 12px system-ui, sans-serif; }
+      .card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; padding: 22px 26px; }
+      /* The touch pad: two wide zones along the bottom, a tap in each a
+         stroke that way. Shown on touch screens, keys elsewhere. */
+      #pad { position: fixed; left: 0; right: 0; bottom: 0; height: 30vh; display: none; padding: 0 8px calc(8px + env(safe-area-inset-bottom)); gap: 8px; box-sizing: border-box; }
+      #pad .zone { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.25); background: rgba(10, 22, 18, 0.18); color: var(--ink); font: 800 18px system-ui, sans-serif; touch-action: none; }
+      #pad .zone:active { background: rgba(242, 193, 78, 0.3); }
+      #nudges { position: fixed; left: 0; right: 0; bottom: calc(30vh + 8px); display: none; justify-content: space-between; padding: 0 10px; pointer-events: none; }
+      #nudges button { pointer-events: auto; font-size: 20px; padding: 8px 16px; }
+      @media (pointer: coarse) { #pad:not(.hidden), #nudges:not(.hidden) { display: flex; } #keys { display: none !important; } }
+      body.touch #pad:not(.hidden), body.touch #nudges:not(.hidden) { display: flex; }
+      body.touch #keys { display: none !important; }
+      @media (max-width: 600px) { #scoreboard { min-width: 0; } #score { font-size: 26px; } #about { top: auto; bottom: calc(30vh + 60px); right: 10px; } }
+      .card h1 { margin: 0 0 4px; font-size: 38px; color: var(--gold); }
+      .card p { margin: 6px 0; color: var(--muted); }
+      .row { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
+      .row .label { min-width: 90px; color: var(--muted); }
+      .check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+      .check input { width: 18px; height: 18px; accent-color: var(--gold); }
+      button { font: inherit; color: var(--ink); background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.28); border-radius: 9px; padding: 6px 14px; cursor: pointer; }
+      button:hover { background: rgba(255,255,255,0.2); }
+      button.on { border-color: var(--gold); background: rgba(242,193,78,0.25); }
+      .go { width: 100%; margin-top: 10px; padding: 11px; font-size: 18px; font-weight: 800; background: var(--gold); color: #1b1606; border: none; }
+      .help { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin-top: 14px; font-size: 14px; }
+      .help dt { text-align: right; white-space: nowrap; }
+      .help dd { margin: 0; color: var(--muted); }
+      #result { font-size: 26px; font-weight: 800; margin: 4px 0 8px; }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="loading">Rolling the pitch…</div>
+    <div id="scoreboard" class="panel hidden">
+      <div id="score"></div>
+      <div id="chase"></div>
+      <div id="overs"></div>
+      <div id="level"></div>
+    </div>
+    <div id="about" class="panel hidden"></div>
+    <div id="nudge" class="hidden"></div>
+    <div id="banner" class="hidden"></div>
+    <div id="verdict" class="panel hidden"></div>
+    <div id="replay-tag" class="hidden">REPLAY</div>
+    <div id="perf"></div>
+    <div id="meter" class="hidden">
+      <div id="meter-band"></div>
+      <div id="meter-centre"></div>
+      <div id="meter-press" class="hidden"></div>
+      <div id="meter-mark"></div>
+    </div>
+    <div id="keys" class="panel hidden">
+      <span><kbd>Q</kbd><kbd>E</kbd> or click left · right</span>
+      <span>press as the marker crosses the band</span>
+      <span><kbd>⇧</kbd> soft</span>
+      <span><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> stance</span>
+      <span><kbd>Space</kbd> skip replay</span>
+    </div>
+    <div id="pad" class="hidden">
+      <button class="zone" data-key="left">◀ Left</button>
+      <button class="zone" data-key="right">Right ▶</button>
+    </div>
+    <div id="nudges" class="hidden">
+      <button data-nudge="left">◀ step</button>
+      <button data-nudge="right">step ▶</button>
+    </div>
+    <div id="menu" class="card panel hidden">
+      <h1>Light Cricket</h1>
+      <p>You're at the crease, chasing a target. Five bowlers share the overs: an opening quick, a swing bowler, a seamer, an off-spinner and a leg-spinner. Ten wickets in ten overs, five in five, three in two. Without running, only fours and sixes score.</p>
+      <div class="row"><span class="label">Level</span>
+        <button data-difficulty="easy">Easy <kbd>1</kbd></button>
+        <button data-difficulty="medium">Medium <kbd>2</kbd></button>
+        <button data-difficulty="hard">Hard <kbd>3</kbd></button>
+      </div>
+      <div class="row"><span class="label">Batting</span>
+        <button data-hand="right">Right-handed <kbd>R</kbd></button>
+        <button data-hand="left">Left-handed <kbd>L</kbd></button>
+      </div>
+      <div class="row"><span class="label">Overs</span>
+        <button data-overs="2">2</button>
+        <button data-overs="5">5</button>
+        <button data-overs="10">10</button>
+      </div>
+      <div class="row"><span class="label">Running</span>
+        <label class="check"><input type="checkbox" id="running" checked> Run between the wickets</label>
+      </div>
+      <dl class="help">
+        <dt><kbd>Q</kbd> <kbd>E</kbd></dt><dd>Hit to the left or to the right. The ball and your timing pick the stroke: press early to drive, late to cut, pull, hook or sweep. Sweeps only to slow balls.</dd>
+        <dt>Mouse</dt><dd>Left click hits left, right click right.</dd>
+        <dt>Touch</dt><dd>Tap the left or right half of the pad at the bottom. Tap it again to skip the replay.</dd>
+        <dt><kbd>⇧ Shift</kbd> + key</dt><dd>Play it softly: more room for error, little power</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Nudge your stance across, or down the pitch, to get in line</dd>
+        <dt>Timing</dt><dd>A marker slides down the slider on the right as the ball comes. Press as it crosses the white line three quarters down, the greenest part of the band. Right on the line, on the right side, and it's six. Too early or late and you'll edge it or miss.</dd>
+      </dl>
+      <button id="play" class="go">Play <kbd>Space</kbd></button>
+    </div>
+    <div id="over" class="card panel hidden">
+      <h1>Stumps</h1>
+      <div id="result"></div>
+      <div class="row">
+        <button data-difficulty="easy">Easy <kbd>1</kbd></button>
+        <button data-difficulty="medium">Medium <kbd>2</kbd></button>
+        <button data-difficulty="hard">Hard <kbd>3</kbd></button>
+      </div>
+      <button id="again" class="go">Play again <kbd>Space</kbd></button>
+    </div>
+  </body>
+</html>

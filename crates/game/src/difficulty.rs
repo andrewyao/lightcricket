@@ -1,0 +1,154 @@
+//! How much room the batter gets, and how hard the bowling is, at each
+//! level. Every number a level changes lives here.
+
+/// The game's levels.
+use crate::fielding::Skill;
+use crate::innings::Format;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Difficulty {
+    Easy,
+    #[default]
+    Medium,
+    Hard,
+}
+
+/// The room around a stroke: within it the game finds the best contact it
+/// allows, then varies it by chance.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Tolerance {
+    /// Seconds either side of the moment the keys meant.
+    pub window: f32,
+    /// Metres the ball may miss the middle of the bat by and still be
+    /// middled.
+    pub reach: f32,
+    /// The spread of chance over the result, as a share of it.
+    pub sigma: f32,
+    /// Metres the ball moves late, after the batter has committed: the
+    /// spread of where the bat goes from where the ball is.
+    pub misread: f32,
+    /// Seconds either side of the moment inside which the ball is hit
+    /// with all the bat has: past it, inside the window, it is pushed.
+    pub sweet: f32,
+    /// How readily the ball beats the bat.
+    pub beaten: f32,
+    /// Seconds either side of the moment that count as perfect: on the
+    /// right side, a six.
+    pub perfect: f32,
+}
+
+impl Difficulty {
+    pub const ALL: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard];
+
+    pub fn tolerance(self) -> Tolerance {
+        match self {
+            Difficulty::Easy => Tolerance {
+                window: 0.300,
+                reach: 0.30,
+                sigma: 0.03,
+                misread: 0.014,
+                sweet: 0.1,
+                beaten: 0.02,
+                perfect: 0.014,
+            },
+            Difficulty::Medium => Tolerance {
+                window: 0.200,
+                reach: 0.20,
+                sigma: 0.06,
+                misread: 0.022,
+                sweet: 0.07,
+                beaten: 0.05,
+                perfect: 0.008,
+            },
+            Difficulty::Hard => Tolerance {
+                window: 0.120,
+                reach: 0.12,
+                sigma: 0.10,
+                misread: 0.028,
+                sweet: 0.05,
+                beaten: 0.07,
+                perfect: 0.004,
+            },
+        }
+    }
+
+    /// The runs to chase in `format`: about what a good club batter makes
+    /// an over, so the chase is close.
+    pub fn target(self, format: Format) -> u16 {
+        // Runs an over with running, and without: boundaries only.
+        let (running, boundaries) = match self {
+            Difficulty::Easy => (13.0, 10.0),
+            Difficulty::Medium => (10.4, 7.2),
+            Difficulty::Hard => (8.2, 5.0),
+        };
+        let per_over = if format.running { running } else { boundaries };
+        (per_over * f32::from(format.overs)).round() as u16
+    }
+
+    /// The share of their real pace the bowlers bowl at.
+    pub fn pace_share(self) -> f32 {
+        match self {
+            Difficulty::Easy => 0.8,
+            Difficulty::Medium => 0.9,
+            Difficulty::Hard => 1.0,
+        }
+    }
+
+    /// How well the other side fields.
+    pub fn fielding(self) -> Skill {
+        match self {
+            Difficulty::Easy => Skill {
+                pace: 0.85,
+                hands: 0.75,
+            },
+            Difficulty::Medium => Skill {
+                pace: 0.93,
+                hands: 0.88,
+            },
+            Difficulty::Hard => Skill::BEST,
+        }
+    }
+
+    /// The share of balls that are bad ones, there to be hit.
+    pub fn loose(self) -> f32 {
+        match self {
+            Difficulty::Easy => 0.35,
+            Difficulty::Medium => 0.2,
+            Difficulty::Hard => 0.1,
+        }
+    }
+
+    /// How much the ball swings and seams, as a multiple of the usual.
+    pub fn movement(self) -> f32 {
+        match self {
+            Difficulty::Easy => 0.4,
+            Difficulty::Medium => 0.8,
+            Difficulty::Hard => 1.2,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Difficulty::Easy => "Easy",
+            Difficulty::Medium => "Medium",
+            Difficulty::Hard => "Hard",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn harder_levels_give_less_room_and_more_chance() {
+        for pair in Difficulty::ALL.windows(2) {
+            let (a, b) = (pair[0].tolerance(), pair[1].tolerance());
+            assert!(
+                b.window < a.window && b.reach < a.reach && b.sigma > a.sigma,
+                "{pair:?}"
+            );
+            assert!(pair[1].pace_share() > pair[0].pace_share());
+        }
+    }
+}

@@ -1,0 +1,230 @@
+//! The game's things, built from lightrender's shapes: bat, gloves, ball,
+//! and stumps.
+
+use glam::{Mat4, Quat, Vec3};
+use lightrender::{Instance, Material, Shape};
+
+use game::ball::RADIUS;
+use game::ground::{STUMP_HEIGHT, WICKET_HALF};
+
+/// `shape` sized `size` along the frame `x`, `y`, `z` (orthonormal and
+/// right-handed), centred on `centre`.
+pub fn oriented(
+    shape: Shape,
+    centre: Vec3,
+    [x, y, z]: [Vec3; 3],
+    size: Vec3,
+    color: [f32; 3],
+    material: Material,
+) -> Instance {
+    Instance {
+        shape,
+        model: Mat4::from_cols(
+            (x * size.x).extend(0.0),
+            (y * size.y).extend(0.0),
+            (z * size.z).extend(0.0),
+            centre.extend(1.0),
+        ),
+        color,
+        material,
+        surface: None,
+    }
+}
+
+/// How a bat is held, in the world.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct BatPose {
+    /// Between the hands on the handle.
+    pub grip: Vec3,
+    /// From the handle toward the toe.
+    pub along: Vec3,
+    /// The way the hitting face looks.
+    pub face: Vec3,
+}
+
+impl BatPose {
+    /// The frame (across, along, face): right-handed and orthonormal.
+    fn frame(&self) -> [Vec3; 3] {
+        let along = self.along.normalize_or(Vec3::NEG_Y);
+        let face = self
+            .face
+            .reject_from_normalized(along)
+            .normalize_or(along.any_orthonormal_vector());
+        [along.cross(face), along, face]
+    }
+
+    /// Where the top and bottom hands hold it.
+    pub fn hands(&self) -> (Vec3, Vec3) {
+        let along = self.along.normalize_or(Vec3::NEG_Y);
+        (self.grip - along * 0.06, self.grip + along * 0.06)
+    }
+}
+
+const WILLOW: [f32; 3] = [0.86, 0.73, 0.52];
+const GRIP: [f32; 3] = [0.1, 0.1, 0.12];
+const GLOVE: [f32; 3] = [0.94, 0.94, 0.92];
+const GLOVE_TRIM: [f32; 3] = [0.1, 0.25, 0.6];
+
+/// A bat, and the gloves on it if `gloves`.
+pub fn bat(pose: &BatPose, gloves: bool) -> Vec<Instance> {
+    let f = pose.frame();
+    let [_, along, face] = f;
+    let at = |u: f32, back: f32| pose.grip + along * u - face * back;
+    let mut out = vec![
+        oriented(
+            Shape::Cylinder,
+            at(-0.02, 0.0),
+            f,
+            Vec3::new(0.036, 0.3, 0.036),
+            GRIP,
+            Material::Fabric,
+        ),
+        oriented(
+            Shape::Rounded,
+            at(0.41, 0.0),
+            f,
+            Vec3::new(0.108, 0.56, 0.04),
+            WILLOW,
+            Material::Wood,
+        ),
+        // The spine down the back.
+        oriented(
+            Shape::Rounded,
+            at(0.44, 0.025),
+            f,
+            Vec3::new(0.055, 0.42, 0.03),
+            WILLOW,
+            Material::Wood,
+        ),
+        // A maker's sticker on the face.
+        oriented(
+            Shape::Box,
+            at(0.33, -0.021),
+            f,
+            Vec3::new(0.09, 0.16, 0.002),
+            [0.1, 0.18, 0.55],
+            Material::Plain,
+        ),
+    ];
+    if gloves {
+        let (top, bottom) = pose.hands();
+        for p in [top, bottom] {
+            out.push(oriented(
+                Shape::Rounded,
+                p,
+                f,
+                Vec3::new(0.105, 0.1, 0.12),
+                GLOVE,
+                Material::Fabric,
+            ));
+            out.push(oriented(
+                Shape::Rounded,
+                p - along * 0.065,
+                f,
+                Vec3::new(0.1, 0.035, 0.11),
+                GLOVE_TRIM,
+                Material::Fabric,
+            ));
+        }
+    }
+    out
+}
+
+/// The ball at `p`, a touch larger than life so it reads at 20 metres.
+pub fn ball(p: Vec3) -> Instance {
+    Instance::new(
+        Shape::Sphere,
+        p,
+        Vec3::splat(RADIUS * 2.0 * 1.2),
+        0.0,
+        [0.66, 0.05, 0.04],
+    )
+}
+
+const STUMP: [f32; 3] = [0.93, 0.89, 0.78];
+const STUMP_RADIUS: f32 = 0.018;
+
+/// The wicket at `z`. `broken` is how long since the ball hit it, and at
+/// what x: the stumps it struck lean back, and the bails fly.
+pub fn wicket(z: f32, broken: Option<(f32, f32)>) -> Vec<Instance> {
+    let gap = WICKET_HALF - STUMP_RADIUS;
+    let mut out = Vec::with_capacity(5);
+    for (i, x) in [-gap, 0.0, gap].into_iter().enumerate() {
+        let lean = match broken {
+            Some((since, hit)) if (x - hit).abs() < 0.09 => {
+                (since * 7.0).min(0.9 + 0.2 * i as f32) * if i == 1 { 1.0 } else { 0.7 }
+            }
+            _ => 0.0,
+        };
+        let model = Mat4::from_translation(Vec3::new(x, 0.0, z))
+            * Mat4::from_quat(Quat::from_rotation_x(-lean))
+            * Mat4::from_scale_rotation_translation(
+                Vec3::new(STUMP_RADIUS * 2.0, STUMP_HEIGHT, STUMP_RADIUS * 2.0),
+                Quat::IDENTITY,
+                Vec3::Y * STUMP_HEIGHT / 2.0,
+            );
+        out.push(
+            Instance {
+                model,
+                ..Instance::new(Shape::Cylinder, Vec3::ZERO, Vec3::ONE, 0.0, STUMP)
+            }
+            .with_material(Material::Wood),
+        );
+    }
+    for (i, x) in [-gap / 2.0, gap / 2.0].into_iter().enumerate() {
+        let rest = Vec3::new(x, STUMP_HEIGHT + 0.012, z);
+        let (p, spin) = match broken {
+            Some((since, _)) => {
+                let s = since.max(0.0);
+                let v = Vec3::new(if i == 0 { -1.4 } else { 1.1 }, 3.2 - 0.6 * i as f32, -2.4);
+                let mut p = rest + v * s + Vec3::Y * (-4.9 * s * s);
+                p.y = p.y.max(0.012);
+                (p, s * 14.0)
+            }
+            None => (rest, 0.0),
+        };
+        out.push(
+            Instance {
+                model: Mat4::from_scale_rotation_translation(
+                    Vec3::new(0.022, 0.11, 0.022),
+                    Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)
+                        * Quat::from_rotation_x(spin),
+                    p,
+                ),
+                ..Instance::new(Shape::Cylinder, Vec3::ZERO, Vec3::ONE, 0.0, STUMP)
+            }
+            .with_material(Material::Wood),
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bat_frame_is_right_handed_whatever_the_face() {
+        let pose = BatPose {
+            grip: Vec3::new(0.0, 0.8, 1.0),
+            along: Vec3::new(0.1, -0.9, 0.3),
+            face: Vec3::new(0.2, 0.3, 1.0),
+        };
+        let [x, y, z] = pose.frame();
+        assert!(x.cross(y).abs_diff_eq(z, 1e-5));
+        assert!(y.dot(z).abs() < 1e-5);
+        // The toe ends about 0.7 below the grip along it.
+        let blade = bat(&pose, false)[1];
+        let toe = blade.model.transform_point3(Vec3::new(0.0, 0.5, 0.0));
+        assert!((toe.distance(pose.grip) - 0.69).abs() < 0.02, "{toe}");
+    }
+
+    #[test]
+    fn a_struck_wicket_leans_back_and_loses_its_bails() {
+        let standing = wicket(0.0, None);
+        let broken = wicket(0.0, Some((0.3, 0.0)));
+        let top = |i: &Instance| i.model.transform_point3(Vec3::Y * 0.5);
+        assert!(top(&broken[1]).z < top(&standing[1]).z - 0.2);
+        assert!(top(&broken[3]).distance(top(&standing[3])) > 0.3);
+    }
+}

@@ -1,0 +1,240 @@
+//! How the game plays out over many balls: what the strokes score, how
+//! often the ball goes in the air, where the edges go and who catches
+//! them. A batter who picks the right key and presses near the moment,
+//! `JITTER` seconds either way.
+//!
+//! cargo run --release -p game --example tally -- [balls] [easy|medium|hard]
+
+use std::collections::BTreeMap;
+
+use game::difficulty::Difficulty;
+use game::innings::{Format, Innings};
+use game::play::Outcome;
+use game::rand::{Rng, normal};
+use game::shot::{Contact, Key, Shot, ideal};
+use game::stance::{Hand, Stance};
+use game::umpire::Dismissal;
+
+/// A good club batter's spread on the moment, seconds.
+const JITTER: f32 = 0.07;
+/// Off the bat, landing farther than this is in the air.
+const AERIAL: f32 = 12.0;
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let balls: usize = args.next().and_then(|n| n.parse().ok()).unwrap_or(3000);
+    let difficulty = match args.next().as_deref() {
+        Some("easy") => Difficulty::Easy,
+        Some("hard") => Difficulty::Hard,
+        _ => Difficulty::Medium,
+    };
+    let jitter: f32 = args.next().and_then(|n| n.parse().ok()).unwrap_or(JITTER);
+    let format = Format {
+        overs: std::env::var("TALLY_OVERS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(10),
+        running: std::env::var_os("TALLY_NO_RUNNING").is_none(),
+    };
+    let mut bowlers: BTreeMap<&str, (u32, u32, u32)> = BTreeMap::new();
+    let mut how: BTreeMap<String, u32> = BTreeMap::new();
+    let hand = Hand::Right;
+    let stance = Stance::new(hand);
+    let mut rng = Rng::new(99);
+    let mut outcomes: BTreeMap<String, u32> = BTreeMap::new();
+    let mut strokes: BTreeMap<String, u32> = BTreeMap::new();
+    let (mut middled, mut aerial, mut edges, mut slipward, mut runs) = (0, 0, 0, 0, 0u32);
+    let mut inn = Innings::new(difficulty, hand, 7);
+    let mut by_stroke: BTreeMap<String, (u32, f32, f32, f32, f32)> = BTreeMap::new();
+    let mut catches: BTreeMap<String, u32> = BTreeMap::new();
+    // Sixes off a press on the line (the sure six), and the rest.
+    let mut sixes = [0u32; 2];
+    for n in 0..balls {
+        if n % 60 == 0 {
+            inn = Innings::new(difficulty, hand, n as u64);
+        }
+        let d = inn.bowl();
+        let shot = ideal(&d.flight, &stance).map(|(at, stroke)| Shot {
+            key: *Key::ALL
+                .iter()
+                .find(|k| k.strokes(hand).contains(&stroke))
+                .expect("every stroke has a key"),
+            soft: false,
+            pressed: at + normal(&mut rng) * jitter,
+        });
+        let p = inn.play(&d, stance, shot);
+        if p.outcome == Outcome::Six {
+            sixes[usize::from(!p.stroked.is_some_and(|s| s.perfect))] += 1;
+        }
+        runs += u32::from(p.outcome.runs());
+        let b = bowlers.entry(d.style.name).or_default();
+        b.0 += 1;
+        b.1 += u32::from(p.outcome.runs());
+        b.2 += u32::from(matches!(p.outcome, Outcome::Out(_)));
+        if let Outcome::Out(o) = p.outcome {
+            let stroke = p.stroked.map_or("left".to_owned(), |s| {
+                let contact = match s.hit.map(|h| h.contact) {
+                    None => "beaten",
+                    Some(Contact::Middled { .. }) => "middled",
+                    Some(Contact::Edged { .. }) => "edged",
+                };
+                format!("{:?} {contact}", s.stroke)
+            });
+            let o = match o {
+                Dismissal::Caught { by } => format!("caught {}", d.field[by].name),
+                o => format!("{o:?}"),
+            };
+            *how.entry(format!("{:14} {o:22} {stroke}", d.style.name))
+                .or_default() += 1;
+        }
+        let name = match p.outcome {
+            Outcome::Out(Dismissal::Caught { by }) => {
+                format!("caught {}", d.field[by].name)
+            }
+            o => format!("{o:?}"),
+        };
+        *outcomes.entry(name).or_default() += 1;
+        let Some(s) = p.stroked else { continue };
+        let Some(hit) = s.hit else { continue };
+        *strokes.entry(format!("{:?}", s.stroke)).or_default() += 1;
+        let row = by_stroke
+            .entry(format!(
+                "{:?} {}",
+                s.stroke,
+                match hit.contact {
+                    Contact::Middled { .. } => "mid",
+                    _ => "edge",
+                }
+            ))
+            .or_default();
+        row.0 += 1;
+        row.1 += f32::from(p.outcome.runs() as u8);
+        row.2 += hit.vel.length();
+        row.3 += p.path.first_bounce(hit.at).map_or(99.0, |(_, at)| {
+            glam::Vec2::new(at.x - hit.point.x, at.z - hit.point.z).length()
+        });
+        if matches!(p.outcome, Outcome::Out(_)) {
+            row.4 += 1.0;
+        }
+        if let Outcome::Out(Dismissal::Caught { by }) = p.outcome {
+            *catches
+                .entry(format!(
+                    "{:?} {} {}",
+                    s.stroke,
+                    match hit.contact {
+                        Contact::Middled { .. } => "mid",
+                        Contact::Edged { outside: true } => "outside",
+                        _ => "inside",
+                    },
+                    d.field[by].name
+                ))
+                .or_default() += 1;
+        }
+        match hit.contact {
+            Contact::Middled { .. } => {
+                middled += 1;
+                let landed = p.path.first_bounce(hit.at).map(|(_, at)| at);
+                let gone = landed.map_or(f32::INFINITY, |at| {
+                    glam::Vec2::new(at.x - hit.point.x, at.z - hit.point.z).length()
+                });
+                if gone > AERIAL {
+                    aerial += 1;
+                }
+            }
+            Contact::Edged { .. } => {
+                edges += 1;
+                // Behind square on the off side: toward the keeper and slips.
+                if hit.vel.z < 0.0 && hit.vel.x * hand.side() < 0.0 {
+                    slipward += 1;
+                }
+            }
+        }
+    }
+    println!(
+        "{balls} balls, {difficulty:?}: {runs} runs, {:.2} an over",
+        runs as f32 * 6.0 / balls as f32
+    );
+    let pc = |n: u32, of: u32| 100.0 * n as f32 / of.max(1) as f32;
+    let mut v: Vec<_> = outcomes.into_iter().collect();
+    v.sort_by_key(|e| std::cmp::Reverse(e.1));
+    for (k, c) in v {
+        println!("  {c:5}  {:5.1}%  {k}", pc(c, balls as u32));
+    }
+    println!(
+        "middled {middled}: {:.0}% in the air past {AERIAL} m; edged {edges}: {:.0}% toward the slips",
+        pc(aerial, middled),
+        pc(slipward, edges)
+    );
+    for (k, (n, r, v, l, o)) in &by_stroke {
+        let n_ = *n as f32;
+        println!(
+            "  {k:22} {n:5}  {:.2} runs  {:4.1} m/s  lands {:5.1} m  out {:.0}%",
+            r / n_,
+            v / n_,
+            l / n_,
+            100.0 * o / n_
+        );
+    }
+    let mut c: Vec<_> = catches.into_iter().collect();
+    c.sort_by_key(|e| std::cmp::Reverse(e.1));
+    for (k, n) in c.iter().take(12) {
+        println!("  caught: {n:4} {k}");
+    }
+    for (name, (balls, runs, outs)) in &bowlers {
+        println!(
+            "  {name:14} {:.2} an over, a wicket every {:.0} balls",
+            *runs as f32 * 6.0 / *balls as f32,
+            *balls as f32 / (*outs).max(1) as f32
+        );
+    }
+    if std::env::var_os("TALLY_OUTS").is_some() {
+        let mut h: Vec<_> = how.into_iter().collect();
+        h.sort_by_key(|e| std::cmp::Reverse(e.1));
+        for (k, n) in h.iter().take(25) {
+            println!("  out {n:4} {k}");
+        }
+    }
+    // Whole chases: how often this batter gets there.
+    let chases = 400;
+    println!("sixes: {} on the line, {} otherwise", sixes[0], sixes[1]);
+    let mut won = 0;
+    let mut scores = Vec::new();
+    for seed in 0..chases {
+        let mut inn = Innings::of(format, difficulty, hand, 10_000 + seed);
+        let target = inn.target;
+        // Batting on regardless, to see the whole innings.
+        inn.target = u16::MAX;
+        while inn.status() == game::innings::Status::Batting {
+            let d = inn.bowl();
+            let shot = ideal(&d.flight, &stance).map(|(at, stroke)| Shot {
+                key: *Key::ALL
+                    .iter()
+                    .find(|k| k.strokes(hand).contains(&stroke))
+                    .expect("every stroke has a key"),
+                soft: false,
+                pressed: at + normal(&mut rng) * jitter,
+            });
+            inn.play(&d, stance, shot);
+        }
+        won += u32::from(inn.runs >= target);
+        scores.push(inn.runs);
+    }
+    scores.sort_unstable();
+    println!(
+        "{} overs{}, chasing {}: won {:.0}%; the innings makes {} / {} / {} / {} (10th, 30th, 50th, 70th centile)",
+        format.overs,
+        if format.running {
+            ""
+        } else {
+            " without running"
+        },
+        Innings::of(format, difficulty, hand, 0).target,
+        100.0 * won as f32 / chases as f32,
+        scores[scores.len() / 10],
+        scores[scores.len() * 3 / 10],
+        scores[scores.len() / 2],
+        scores[scores.len() * 7 / 10],
+    );
+    let line: Vec<String> = strokes.iter().map(|(k, c)| format!("{k} {c}")).collect();
+    println!("strokes: {}", line.join(", "));
+}

@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["crates/game", "crates/art", "crates/client"]
+
+[workspace.dependencies]
+# The shared renderer, geometry, and audio. `just link` builds against a
+# sibling checkout of ../lightrender instead.
+lightrender = { git = "https://github.com/andrewyao/lightrender", rev = "fd8b13ce7e9e8059d5c64305084294bd317ca244" }
+lightmath = { git = "https://github.com/andrewyao/lightrender", rev = "fd8b13ce7e9e8059d5c64305084294bd317ca244" }
+lightaudio = { git = "https://github.com/andrewyao/lightrender", rev = "fd8b13ce7e9e8059d5c64305084294bd317ca244" }
+glam = "0.34"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[profile.dev.package."*"]
+opt-level = 2

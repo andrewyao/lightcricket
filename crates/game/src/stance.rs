@@ -1,0 +1,116 @@
+//! Where the batter stands, and which way round.
+//!
+//! Strokes and field placings are written once for a right-hander, whose
+//! off side is -X, and mirrored across the pitch for a left-hander: a
+//! right-hander's x times `Hand::side` is the world's.
+
+use glam::Vec3;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Hand {
+    #[default]
+    Right,
+    Left,
+}
+
+impl Hand {
+    /// +1 for a right-hander, -1 for a left: multiplies a right-hander's x
+    /// into the world's, and back.
+    pub fn side(self) -> f32 {
+        match self {
+            Hand::Right => 1.0,
+            Hand::Left => -1.0,
+        }
+    }
+
+    /// `p`, written for a right-hander, for this batter.
+    pub fn mirror(self, p: Vec3) -> Vec3 {
+        Vec3::new(p.x * self.side(), p.y, p.z)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Hand::Right => "Right-handed",
+            Hand::Left => "Left-handed",
+        }
+    }
+}
+
+/// One press of an arrow key moves the stance this far across.
+pub const ACROSS_STEP: f32 = 0.1;
+pub const ACROSS_MOST: f32 = 0.6;
+/// And this far down the pitch or back.
+pub const FORWARD_STEP: f32 = 0.25;
+pub const FORWARD_RANGE: (f32, f32) = (-0.25, 1.0);
+
+/// The batter's feet, a right-hander's, before any nudge: beside the line
+/// of the stumps on the leg side, just inside the crease.
+const FEET: Vec3 = Vec3::new(0.24, 0.0, 0.95);
+/// The eyes, leaning out over the line of the stumps.
+const EYES: Vec3 = Vec3::new(0.1, 1.5, 0.75);
+
+/// The batter's place at the crease.
+#[derive(Copy, Clone, Debug, PartialEq, Default)]
+pub struct Stance {
+    pub hand: Hand,
+    /// The world's x the batter has moved across: + toward the screen left.
+    pub across: f32,
+    /// How far down the pitch the batter has stepped: + toward the bowler.
+    pub forward: f32,
+}
+
+impl Stance {
+    pub fn new(hand: Hand) -> Stance {
+        Stance {
+            hand,
+            ..Stance::default()
+        }
+    }
+
+    /// Steps `x` across (+ to the screen left) and `z` down the pitch.
+    pub fn nudge(&mut self, x: i32, z: i32) {
+        self.across = (self.across + x as f32 * ACROSS_STEP).clamp(-ACROSS_MOST, ACROSS_MOST);
+        let (lo, hi) = FORWARD_RANGE;
+        self.forward = (self.forward + z as f32 * FORWARD_STEP).clamp(lo, hi);
+    }
+
+    /// `p`, a right-hander's point relative to an unmoved stance, in the
+    /// world for this batter where they now stand.
+    pub fn place(&self, p: Vec3) -> Vec3 {
+        self.hand.mirror(p) + Vec3::new(self.across, 0.0, self.forward)
+    }
+
+    /// The world's `p` as a right-hander's, relative to an unmoved stance:
+    /// `place` undone.
+    pub fn local(&self, p: Vec3) -> Vec3 {
+        self.hand
+            .mirror(p - Vec3::new(self.across, 0.0, self.forward))
+    }
+
+    pub fn feet(&self) -> Vec3 {
+        self.place(FEET)
+    }
+
+    pub fn eyes(&self) -> Vec3 {
+        self.place(EYES)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_left_hander_stands_on_the_other_side_and_nudges_stay_in_range() {
+        let r = Stance::new(Hand::Right);
+        let l = Stance::new(Hand::Left);
+        assert!(r.feet().x > 0.0 && l.feet().x < 0.0);
+        let mut s = r;
+        for _ in 0..20 {
+            s.nudge(1, 1);
+        }
+        assert_eq!((s.across, s.forward), (ACROSS_MOST, FORWARD_RANGE.1));
+        let p = Vec3::new(0.3, 1.0, 2.0);
+        assert!(l.local(l.place(p)).abs_diff_eq(p, 1e-6));
+    }
+}

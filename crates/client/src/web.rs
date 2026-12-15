@@ -1,0 +1,590 @@
+//! The browser: the canvas, keys and clicks, the frame loop, the HUD, and
+//! sound.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use lightaudio::web::Mixer;
+use lightaudio::{Tone, Wave, tone};
+use lightrender::{Gpu, Instance};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
+use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
+
+use client::frame;
+use client::session::{CENTRE, Hint, Input, Phase, Session, Sound};
+use game::difficulty::Difficulty;
+use game::innings::{Format, Status};
+use game::shot::Key;
+use game::stance::Hand;
+
+/// The frame callback, which asks for itself again.
+type Frame = Closure<dyn FnMut()>;
+
+struct App {
+    gpu: Gpu,
+    session: Session,
+    ground: Vec<Instance>,
+    last: f64,
+    mixer: Mixer,
+    shown: Vec<(String, String)>,
+    /// When each frame of the last second was drawn, for the corner readout.
+    frames: VecDeque<f64>,
+    /// When the readout last changed.
+    perf_at: f64,
+}
+
+fn window() -> web_sys::Window {
+    web_sys::window().expect("a page has a window")
+}
+
+fn document() -> Document {
+    window().document().expect("a window has a document")
+}
+
+fn now() -> f64 {
+    window().performance().map_or(0.0, |p| p.now()) / 1000.0
+}
+
+pub fn start() {
+    console_error_panic_hook::set_once();
+    art::fetch();
+    wasm_bindgen_futures::spawn_local(async {
+        if let Err(e) = run().await {
+            set_text("loading", &format!("Could not start: {e}"));
+        }
+    });
+}
+
+async fn run() -> Result<(), String> {
+    let canvas: HtmlCanvasElement = document()
+        .get_element_by_id("stage")
+        .ok_or("no canvas")?
+        .dyn_into()
+        .map_err(|_| "the stage is not a canvas")?;
+    fit(&canvas);
+    let installed = art::ready().await.map_err(|e| format!("{e:?}"))?;
+    let gpu = Gpu::from_canvas(canvas.clone(), installed)
+        .await
+        .map_err(|e| e.to_string())?;
+    show("loading", false);
+    let seed = (js_sys::Math::random() * 1e15) as u64;
+    let app = Rc::new(RefCell::new(App {
+        gpu,
+        session: Session::new(seed),
+        ground: frame::ground(),
+        last: now(),
+        mixer: Mixer::new("lightcricket"),
+        shown: Vec::new(),
+        frames: VecDeque::new(),
+        perf_at: f64::NEG_INFINITY,
+    }));
+    listen(&app);
+    animate(app, canvas);
+    Ok(())
+}
+
+/// The input a key means, if any.
+fn input(e: &KeyboardEvent) -> Option<Input> {
+    let soft = e.shift_key();
+    let shot = |key| Some(Input::Shot { key, soft });
+    match e.code().as_str() {
+        "KeyQ" => shot(Key::Left),
+        "KeyE" => shot(Key::Right),
+        "ArrowLeft" => Some(Input::Nudge(1, 0)),
+        "ArrowRight" => Some(Input::Nudge(-1, 0)),
+        "ArrowUp" => Some(Input::Nudge(0, 1)),
+        "ArrowDown" => Some(Input::Nudge(0, -1)),
+        "Space" | "Enter" => Some(Input::Go),
+        "Escape" => Some(Input::Back),
+        "Digit1" => Some(Input::Difficulty(Difficulty::Easy)),
+        "Digit2" => Some(Input::Difficulty(Difficulty::Medium)),
+        "Digit3" => Some(Input::Difficulty(Difficulty::Hard)),
+        "KeyL" => Some(Input::Hand(Hand::Left)),
+        "KeyR" => Some(Input::Hand(Hand::Right)),
+        _ => None,
+    }
+}
+
+fn listen(app: &Rc<RefCell<App>>) {
+    // The touch pad: where a finger lands picks the way to hit, and in a
+    // replay a tap moves on. The arrows beside it step across.
+    let a = app.clone();
+    let taps = Closure::<dyn FnMut(PointerEvent)>::new(move |e: PointerEvent| {
+        if e.pointer_type() == "touch" {
+            let _ = document().body().map(|b| b.class_list().add_1("touch"));
+        }
+        let Some(el) = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|t| t.closest("[data-key], [data-nudge]").ok().flatten())
+        else {
+            return;
+        };
+        e.prevent_default();
+        let mut app = a.borrow_mut();
+        app.mixer.wake();
+        let i = match (
+            el.get_attribute("data-key").as_deref(),
+            el.get_attribute("data-nudge").as_deref(),
+        ) {
+            (_, Some("left")) => Input::Nudge(1, 0),
+            (_, Some("right")) => Input::Nudge(-1, 0),
+            (Some(_), _) if app.session.phase != Phase::Ball => Input::Go,
+            (Some("left"), _) => Input::Shot {
+                key: Key::Left,
+                soft: false,
+            },
+            (Some("right"), _) => Input::Shot {
+                key: Key::Right,
+                soft: false,
+            },
+            _ => return,
+        };
+        app.session.input(i, now());
+    });
+    document()
+        .add_event_listener_with_callback("pointerdown", taps.as_ref().unchecked_ref())
+        .expect("taps can be felt");
+    taps.forget();
+
+    let a = app.clone();
+    let keys = Closure::<dyn FnMut(KeyboardEvent)>::new(move |e: KeyboardEvent| {
+        let Some(i) = input(&e) else { return };
+        e.prevent_default();
+        if e.repeat() && !matches!(i, Input::Nudge(..)) {
+            return;
+        }
+        let mut app = a.borrow_mut();
+        app.mixer.wake();
+        app.session.input(i, now());
+    });
+    window()
+        .add_event_listener_with_callback("keydown", keys.as_ref().unchecked_ref())
+        .expect("keys can be heard");
+    keys.forget();
+
+    // The mouse on the field: the left button hits left, the right button
+    // right; in a replay either moves on. Any other button does nothing.
+    let on_stage = |e: &web_sys::Event| {
+        e.target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|t| t.id() == "stage")
+    };
+    let a = app.clone();
+    let buttons = Closure::<dyn FnMut(MouseEvent)>::new(move |e: MouseEvent| {
+        let key = match e.button() {
+            0 => Key::Left,
+            2 => Key::Right,
+            _ => return,
+        };
+        if !on_stage(&e) {
+            return;
+        }
+        e.prevent_default();
+        let mut app = a.borrow_mut();
+        app.mixer.wake();
+        let i = if app.session.phase == Phase::Ball {
+            Input::Shot { key, soft: false }
+        } else if matches!(app.session.phase, Phase::Replay { .. }) {
+            Input::Go
+        } else {
+            return;
+        };
+        app.session.input(i, now());
+    });
+    document()
+        .add_event_listener_with_callback("mousedown", buttons.as_ref().unchecked_ref())
+        .expect("the mouse can be heard");
+    buttons.forget();
+    // The right button is a stroke, not a menu.
+    let menu = Closure::<dyn FnMut(MouseEvent)>::new(move |e: MouseEvent| {
+        if on_stage(&e) {
+            e.prevent_default();
+        }
+    });
+    document()
+        .add_event_listener_with_callback("contextmenu", menu.as_ref().unchecked_ref())
+        .expect("the menu can be held back");
+    menu.forget();
+
+    let a = app.clone();
+    let clicks = Closure::<dyn FnMut(MouseEvent)>::new(move |e: MouseEvent| {
+        if let Some(input) = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+            .filter(|i| i.id() == "running")
+        {
+            let mut app = a.borrow_mut();
+            app.session.input(Input::Running(input.checked()), now());
+            return;
+        }
+        // A click on a key cap inside a button is the button's.
+        let Some(el) = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|t| t.closest("button").ok().flatten())
+        else {
+            return;
+        };
+        if let Some(n) = el.get_attribute("data-overs").and_then(|n| n.parse().ok()) {
+            let mut app = a.borrow_mut();
+            app.session.input(Input::Overs(n), now());
+            return;
+        }
+        let i = match (
+            el.get_attribute("data-difficulty").as_deref(),
+            el.get_attribute("data-hand").as_deref(),
+            el.id().as_str(),
+        ) {
+            (Some("easy"), _, _) => Input::Difficulty(Difficulty::Easy),
+            (Some("medium"), _, _) => Input::Difficulty(Difficulty::Medium),
+            (Some("hard"), _, _) => Input::Difficulty(Difficulty::Hard),
+            (_, Some("right"), _) => Input::Hand(Hand::Right),
+            (_, Some("left"), _) => Input::Hand(Hand::Left),
+            (_, _, "play" | "again") => Input::Go,
+            (_, _, "menu-button") => Input::Back,
+            _ => return,
+        };
+        let mut app = a.borrow_mut();
+        app.mixer.wake();
+        app.session.input(i, now());
+    });
+    document()
+        .add_event_listener_with_callback("click", clicks.as_ref().unchecked_ref())
+        .expect("clicks can be heard");
+    clicks.forget();
+}
+
+/// The canvas's backing store sized to its box at the screen's density.
+fn fit(canvas: &HtmlCanvasElement) -> bool {
+    let dpr = window().device_pixel_ratio().min(2.0);
+    let w = (f64::from(canvas.client_width()) * dpr) as u32;
+    let h = (f64::from(canvas.client_height()) * dpr) as u32;
+    if w > 0 && h > 0 && (canvas.width() != w || canvas.height() != h) {
+        canvas.set_width(w);
+        canvas.set_height(h);
+        return true;
+    }
+    false
+}
+
+fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
+    let tick: Rc<RefCell<Option<Frame>>> = Rc::new(RefCell::new(None));
+    let again = tick.clone();
+    *tick.borrow_mut() = Some(Closure::new(move || {
+        {
+            let mut app = app.borrow_mut();
+            if fit(&canvas) {
+                app.gpu.resize(canvas.width(), canvas.height());
+            }
+            let t = now();
+            let dt = ((t - app.last) as f32).clamp(0.0, 0.1);
+            app.last = t;
+            let sounds = app.session.tick(t);
+            for s in sounds {
+                play(&app.mixer, s);
+            }
+            let aspect = app.gpu.aspect();
+            let App {
+                session,
+                ground,
+                gpu,
+                ..
+            } = &mut *app;
+            let (view, scene) = frame::build(session, ground, t, dt, aspect);
+            gpu.draw(&view, &scene.draw());
+            perf(&mut app, t);
+            hud(&mut app, t);
+        }
+        if let Some(f) = again.borrow().as_ref() {
+            let _ = window().request_animation_frame(f.as_ref().unchecked_ref());
+        }
+    }));
+    if let Some(f) = tick.borrow().as_ref() {
+        let _ = window().request_animation_frame(f.as_ref().unchecked_ref());
+    }
+}
+
+fn play(mixer: &Mixer, sound: Sound) {
+    let tones: Vec<Tone> = match sound {
+        // Leather on willow: a sharp crack, a short dull knock, and two
+        // fixed resonances of the blade that are not a chord, all gone in
+        // a few hundredths of a second. Off the middle it is thinner and
+        // higher, with no knock.
+        Sound::Bat(sweet) => {
+            let thin = 1.0 - sweet;
+            vec![
+                tone(Wave::Noise, 0.0, 0.0, 0.0, 0.012, 0.9)
+                    .attack(0.0005)
+                    .lowpass(5000.0 + 2500.0 * thin),
+                tone(Wave::Noise, 0.0, 0.0, 0.0, 0.04, 0.65 * sweet)
+                    .attack(0.001)
+                    .lowpass(1700.0),
+                tone(
+                    Wave::Sine,
+                    1050.0 + 600.0 * thin,
+                    1050.0 + 600.0 * thin,
+                    0.0,
+                    0.045,
+                    0.4,
+                )
+                .attack(0.001),
+                tone(
+                    Wave::Sine,
+                    2700.0 + 900.0 * thin,
+                    2700.0 + 900.0 * thin,
+                    0.0,
+                    0.025,
+                    0.18,
+                )
+                .attack(0.001),
+                tone(Wave::Sine, 320.0, 320.0, 0.0, 0.05, 0.3 * sweet).attack(0.002),
+            ]
+        }
+        Sound::Pads => vec![tone(Wave::Noise, 0.0, 0.0, 0.0, 0.1, 0.5).lowpass(700.0)],
+        Sound::Stumps => vec![
+            tone(Wave::Noise, 0.0, 0.0, 0.0, 0.08, 0.6).lowpass(3000.0),
+            tone(Wave::Triangle, 980.0, 760.0, 0.0, 0.18, 0.35),
+            tone(Wave::Triangle, 1300.0, 1100.0, 0.06, 0.14, 0.25),
+        ],
+        // A distant murmur, swelling and gone: never a hiss.
+        Sound::Crowd(loud) => vec![
+            tone(Wave::Noise, 0.0, 0.0, 0.0, 1.3, 0.1 * loud)
+                .lowpass(500.0)
+                .attack(0.4),
+        ],
+    };
+    mixer.play(&tones, 1.0);
+}
+
+/// Seconds between changes to the readout.
+const PERF_EVERY: f64 = 0.25;
+
+/// Counts the frame drawn at `now` and, now and then, shows frames a
+/// second and the triangles a frame in the corner.
+fn perf(app: &mut App, now: f64) {
+    app.frames.push_back(now);
+    while app.frames.front().is_some_and(|t| now - t > 1.0) {
+        app.frames.pop_front();
+    }
+    if now - app.perf_at >= PERF_EVERY {
+        app.perf_at = now;
+        set_text("perf", &perf_line(app.frames.len(), app.gpu.triangles()));
+    }
+}
+
+/// `fps` frames a second, drawing `triangles` each, as the corner shows it.
+fn perf_line(fps: usize, triangles: u64) -> String {
+    let tris = match triangles {
+        0..1_000 => triangles.to_string(),
+        1_000..1_000_000 => format!("{:.1}k", triangles as f64 / 1e3),
+        _ => format!("{:.2}M", triangles as f64 / 1e6),
+    };
+    format!("{fps} fps · {tris} triangles")
+}
+
+fn element(id: &str) -> Option<HtmlElement> {
+    document()
+        .get_element_by_id(id)
+        .and_then(|e| e.dyn_into().ok())
+}
+
+fn set_text(id: &str, text: &str) {
+    if let Some(e) = element(id) {
+        e.set_text_content(Some(text));
+    }
+}
+
+fn show(id: &str, on: bool) {
+    if let Some(e) = element(id) {
+        let _ = e.class_list().toggle_with_force("hidden", !on);
+    }
+}
+
+fn place(id: &str, top: f32, height: Option<f32>) {
+    if let Some(e) = element(id) {
+        let style = e.style();
+        let _ = style.set_property("top", &format!("{:.2}%", top * 100.0));
+        if let Some(h) = height {
+            let _ = style.set_property("height", &format!("{:.2}%", h * 100.0));
+        }
+    }
+}
+
+const YELLOW: &str = "rgba(242, 200, 60, 0.85)";
+const GREEN: &str = "rgba(60, 220, 100, 0.95)";
+
+/// The timing slider: the band to press in, the marker running down to
+/// it, and where the press came.
+fn meter(hint: Option<Hint>) {
+    show("meter", hint.is_some());
+    let Some(h) = hint else { return };
+    // The band, cut off at the slider's ends.
+    let top = (CENTRE - h.early).max(0.0);
+    let bottom = (CENTRE + h.late).min(1.0);
+    place("meter-band", top, Some(bottom - top));
+    place("meter-centre", CENTRE, None);
+    // Yellow at its edges, green on the centre line, which need not be
+    // the band's middle: it forgives more early than late.
+    if let Some(e) = element("meter-band") {
+        let centre = 100.0 * (CENTRE - top) / (bottom - top).max(1e-4);
+        let _ = e.style().set_property(
+            "background",
+            &format!(
+                "linear-gradient(to bottom, {YELLOW} 0%, {GREEN} {centre:.1}%, {YELLOW} 100%)"
+            ),
+        );
+    }
+    place("meter-mark", h.marker, None);
+    show("meter-press", h.pressed.is_some());
+    if let Some((at, good)) = h.pressed {
+        place("meter-press", at, None);
+        if let Some(e) = element("meter-press") {
+            let _ = e.class_list().toggle_with_force("good", good);
+        }
+    }
+}
+
+fn mark(selector_attr: &str, value: &str, on: bool) {
+    if let Ok(list) = document().query_selector_all(&format!("[{selector_attr}=\"{value}\"]")) {
+        for i in 0..list.length() {
+            if let Some(e) = list
+                .item(i)
+                .and_then(|n| n.dyn_into::<web_sys::Element>().ok())
+            {
+                let _ = e.class_list().toggle_with_force("on", on);
+            }
+        }
+    }
+}
+
+/// Writes `text` into `id` unless it is there already.
+fn put(app: &mut App, id: &str, text: String) {
+    if let Some(slot) = app.shown.iter_mut().find(|(k, _)| k == id) {
+        if slot.1 == text {
+            return;
+        }
+        slot.1 = text.clone();
+    } else {
+        app.shown.push((id.to_owned(), text.clone()));
+    }
+    set_text(id, &text);
+    show(id, !text.is_empty());
+}
+
+fn hud(app: &mut App, now: f64) {
+    let s = &app.session;
+    let phase = s.phase.clone();
+    let menu = matches!(phase, Phase::Menu);
+    let over = matches!(phase, Phase::Over);
+    let replay = matches!(phase, Phase::Replay { .. });
+    let i = &s.innings;
+    let score = format!("{} / {}", i.runs, i.wickets);
+    let chase = if menu {
+        String::new()
+    } else {
+        format!(
+            "Target {} · need {} off {} · {} wicket{} left",
+            i.target,
+            i.needed(),
+            i.balls_left(),
+            i.format.wickets() - i.wickets,
+            if i.format.wickets() - i.wickets == 1 {
+                ""
+            } else {
+                "s"
+            }
+        )
+    };
+    let overs = if menu {
+        format!("{} overs", s.format.overs)
+    } else {
+        format!(
+            "Over {}.{} of {} · {}",
+            i.balls / 6,
+            i.balls % 6,
+            i.format.overs,
+            s.delivery.style.name
+        )
+    };
+    let banner = if menu || over {
+        String::new()
+    } else {
+        s.banner(now).unwrap_or_default()
+    };
+    let verdict = if menu || over {
+        String::new()
+    } else {
+        s.verdict(now).unwrap_or_default()
+    };
+    let about = if matches!(phase, Phase::Ball) {
+        s.about(now).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let result = match i.status() {
+        Status::Won => format!("You won! {} off {} balls", i.runs, i.balls),
+        Status::Lost if i.wickets >= i.format.wickets() => {
+            format!("All out for {}, {} short", i.runs, i.needed())
+        }
+        Status::Lost => format!("{} short of {}: out of balls", i.needed(), i.target),
+        Status::Batting => String::new(),
+    };
+    let nudge =
+        if matches!(phase, Phase::Ball) && (s.stance.across != 0.0 || s.stance.forward != 0.0) {
+            format!(
+                "Stance {} {:.1} m · {} {:.2} m",
+                if s.stance.across > 0.0 { "←" } else { "→" },
+                s.stance.across.abs(),
+                if s.stance.forward >= 0.0 {
+                    "↑"
+                } else {
+                    "↓"
+                },
+                s.stance.forward.abs()
+            )
+        } else {
+            String::new()
+        };
+    let level = format!("{} · {}", s.difficulty.name(), s.hand.name());
+    let (difficulty, hand, format) = (s.difficulty, s.hand, s.format);
+    meter(s.hint(now));
+    show("menu", menu);
+    show("over", over);
+    show("scoreboard", !menu);
+    show("replay-tag", replay);
+    show("keys", !menu && !over);
+    show("pad", matches!(phase, Phase::Ball | Phase::Replay { .. }));
+    show("nudges", matches!(phase, Phase::Ball));
+    put(app, "score", score);
+    put(app, "chase", chase);
+    put(app, "overs", overs);
+    put(app, "banner", banner);
+    put(app, "verdict", verdict);
+    put(app, "about", about);
+    put(app, "result", result);
+    put(app, "nudge", nudge);
+    put(app, "level", level);
+    for (d, name) in [
+        (Difficulty::Easy, "easy"),
+        (Difficulty::Medium, "medium"),
+        (Difficulty::Hard, "hard"),
+    ] {
+        mark("data-difficulty", name, d == difficulty);
+    }
+    for (h, name) in [(Hand::Right, "right"), (Hand::Left, "left")] {
+        mark("data-hand", name, h == hand);
+    }
+    for n in Format::OVERS {
+        mark("data-overs", &n.to_string(), n == format.overs);
+    }
+    if let Some(box_) = document()
+        .get_element_by_id("running")
+        .and_then(|e| e.dyn_into::<web_sys::HtmlInputElement>().ok())
+        && box_.checked() != format.running
+    {
+        box_.set_checked(format.running);
+    }
+}
