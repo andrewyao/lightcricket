@@ -3,3 +3,5 @@ dist/
 .DS_Store
 # `just link`'s local lightrender override.
 .cargo/config.toml
+# The demo recorder's Playwright.
+scripts/demo/node_modules/

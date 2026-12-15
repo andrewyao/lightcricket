@@ -33,3 +33,8 @@ link:
 # Back to the pinned rev.
 unlink:
     rm -f .cargo/config.toml
+
+# Record a silent clip of the bot playing, with `just serve` running in another terminal.
+demo out="target/demo.mp4" seconds="40":
+    cd scripts/demo && npm install --silent
+    node scripts/demo/record.mjs {{out}} {{seconds}}
