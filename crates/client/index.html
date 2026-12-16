@@ -48,13 +48,17 @@
       #pad .zone:active { background: rgba(242, 193, 78, 0.3); }
       #nudges { position: fixed; left: 0; right: 0; bottom: calc(30vh + 8px); display: none; justify-content: space-between; padding: 0 10px; pointer-events: none; }
       #nudges button { pointer-events: auto; font-size: 20px; padding: 8px 16px; }
-      @media (pointer: coarse) { #pad:not(.hidden), #nudges:not(.hidden) { display: flex; } #keys { display: none !important; } #verdict { bottom: calc(30vh + 64px); } }
+      /* `touch` is set at load on touch screens and on the first touch. */
       body.touch #pad:not(.hidden), body.touch #nudges:not(.hidden) { display: flex; }
-      body.touch #verdict { bottom: calc(30vh + 64px); }
       body.touch #keys { display: none !important; }
+      /* On a phone the words stack under the scoreboard and the slider
+         keeps to the right edge, clear of the field and the buttons. */
+      body.touch #about { top: 150px; left: 14px; right: auto; bottom: auto; }
+      body.touch #verdict { top: 194px; bottom: auto; max-width: calc(100vw - 84px); }
+      body.touch #banner { top: 38%; }
+      body.touch #meter { left: auto; right: 16px; top: 44%; height: min(34vh, 280px); }
       /* Phones get a short menu: no intro, key caps, ten-over game or
          keyboard help. */
-      @media (pointer: coarse) { .desktop-only, [data-difficulty] kbd { display: none !important; } }
       body.touch .desktop-only, body.touch [data-difficulty] kbd { display: none !important; }
       @media (max-width: 600px) { #scoreboard { min-width: 0; } #score { font-size: 26px; } #about { top: auto; bottom: calc(30vh + 60px); right: 10px; } }
       .card h1 { margin: 0 0 4px; font-size: 38px; color: var(--gold); }
@@ -172,5 +176,6 @@
       </div>
       <button id="again" class="go">Play again <kbd>Space</kbd></button>
     </div>
+    <script>if (matchMedia("(pointer: coarse)").matches) document.body.classList.add("touch");</script>
   </body>
 </html>
