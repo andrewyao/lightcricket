@@ -52,6 +52,10 @@
       body.touch #pad:not(.hidden), body.touch #nudges:not(.hidden) { display: flex; }
       body.touch #verdict { bottom: calc(30vh + 64px); }
       body.touch #keys { display: none !important; }
+      /* Phones get a short menu: no intro, key caps, ten-over game or
+         keyboard help. */
+      @media (pointer: coarse) { .desktop-only, [data-difficulty] kbd { display: none !important; } }
+      body.touch .desktop-only, body.touch [data-difficulty] kbd { display: none !important; }
       @media (max-width: 600px) { #scoreboard { min-width: 0; } #score { font-size: 26px; } #about { top: auto; bottom: calc(30vh + 60px); right: 10px; } }
       .card h1 { margin: 0 0 4px; font-size: 38px; color: var(--gold); }
       .card p { margin: 6px 0; color: var(--muted); }
@@ -117,7 +121,7 @@
     </div>
     <div id="menu" class="card panel hidden">
       <h1>Light Cricket</h1>
-      <p>Pick your side and you're at the crease, chasing a target set by a rival drawn at random. Five bowlers share the overs: an opening quick, a swing bowler, a seamer, an off-spinner and a leg-spinner. Ten wickets in ten overs, five in five, three in two.</p>
+      <p class="desktop-only">Pick your side and you're at the crease, chasing a target set by a rival drawn at random. Five bowlers share the overs: an opening quick, a swing bowler, a seamer, an off-spinner and a leg-spinner. Ten wickets in ten overs, five in five, three in two.</p>
       <div class="row"><span class="label">Your side</span>
         <select id="nation">
           <option value="australia">Australia</option>
@@ -142,10 +146,10 @@
       <div class="row"><span class="label">Overs</span>
         <button data-overs="2">2</button>
         <button data-overs="5">5</button>
-        <button data-overs="10">10</button>
+        <button data-overs="10" class="desktop-only">10</button>
       </div>
-      <div id="controls" class="controls"></div>
-      <dl class="help">
+      <div id="controls" class="controls desktop-only"></div>
+      <dl class="help desktop-only">
         <dt><kbd>⇧ Shift</kbd> + click</dt><dd>Play it softly (desktop only)</dd>
         <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Nudge your stance across</dd>
         <dt>Timing</dt><dd>The marker slides down as the ball comes. Try to hit the greenest part of the band.</dd>
