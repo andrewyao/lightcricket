@@ -205,9 +205,17 @@ impl Session {
                 }
                 let sounds = self.sounds(t);
                 self.heard = t;
-                // No replay for now: the result shows, then the next ball.
-                if self.played.as_ref().is_some_and(|p| t > p.dead + BANNER) {
-                    self.next_ball(now);
+                // The result shows, then a replay of the big moments, then
+                // the next ball.
+                if let Some(p) = self.played.as_ref().filter(|p| t > p.dead + BANNER) {
+                    if worth_a_replay(p.outcome) {
+                        self.phase = Phase::Replay {
+                            start: now,
+                            cuts: camera::cuts(p),
+                        };
+                    } else {
+                        self.next_ball(now);
+                    }
                 }
                 sounds
             }
@@ -375,6 +383,11 @@ impl Session {
     }
 }
 
+/// Boundaries and wickets: caught, LBW, bowled.
+fn worth_a_replay(outcome: Outcome) -> bool {
+    matches!(outcome, Outcome::Four | Outcome::Six | Outcome::Out(_))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,7 +399,7 @@ mod tests {
         assert_eq!(s.phase, Phase::Ball);
         let first = s.delivery.clone();
         let mut now = 0.0;
-        while s.phase == Phase::Ball && s.delivery == first {
+        while s.phase != Phase::Over && (s.phase != Phase::Ball || s.delivery == first) {
             now += 1.0 / 60.0;
             s.tick(now);
             assert!(now < 30.0, "the ball ends");
@@ -394,6 +407,49 @@ mod tests {
         assert!(s.phase == Phase::Ball || s.phase == Phase::Over);
         assert!(s.delivery != first || s.phase == Phase::Over);
         assert_eq!(s.innings.balls, 1);
+    }
+
+    #[test]
+    fn wickets_and_boundaries_are_replayed_and_the_rest_are_not() {
+        let (mut replayed, mut not) = (0, 0);
+        for seed in 0..60 {
+            let mut s = Session::new(seed);
+            s.input(Input::Go, 0.0);
+            let first = s.delivery.clone();
+            let mut now = 0.0;
+            while s.phase == Phase::Ball && s.delivery == first {
+                now += 1.0 / 60.0;
+                s.tick(now);
+            }
+            let outcome = s.played.as_ref().map(|p| p.outcome);
+            let Phase::Replay { start, cuts } = s.phase.clone() else {
+                assert!(!outcome.is_some_and(worth_a_replay), "seed {seed}");
+                not += 1;
+                continue;
+            };
+            assert!(outcome.is_some_and(worth_a_replay), "seed {seed}");
+            replayed += 1;
+            assert_eq!(s.banner(now), s.banner(start), "the banner stays up");
+            let end = start + f64::from(camera::length(&cuts));
+            s.tick(end - 0.01);
+            assert!(matches!(s.phase, Phase::Replay { .. }));
+            s.tick(end + 0.01);
+            assert!(matches!(s.phase, Phase::Ball | Phase::Over), "seed {seed}");
+        }
+        assert!(replayed > 0 && not > 0, "{replayed} replayed, {not} not");
+    }
+
+    #[test]
+    fn go_skips_the_replay() {
+        let mut s = Session::new(0);
+        s.input(Input::Go, 0.0);
+        s.played = Some(s.innings.play(&s.delivery, s.stance, None));
+        s.phase = Phase::Replay {
+            start: 10.0,
+            cuts: camera::cuts(s.played.as_ref().unwrap()),
+        };
+        s.input(Input::Go, 10.5);
+        assert!(matches!(s.phase, Phase::Ball | Phase::Over));
     }
 
     #[test]
