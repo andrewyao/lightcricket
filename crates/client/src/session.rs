@@ -139,6 +139,7 @@ impl Session {
     }
 
     fn start(&mut self, now: f64) {
+        crate::usage::track("game_started");
         self.seed = self
             .seed
             .wrapping_mul(6364136223846793005)

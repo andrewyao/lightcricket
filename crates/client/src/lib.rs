@@ -9,3 +9,4 @@ pub mod people;
 pub mod session;
 pub mod stadium;
 pub mod swing;
+pub mod usage;
