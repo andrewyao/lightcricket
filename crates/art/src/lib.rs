@@ -34,6 +34,8 @@ pub mod surface {
     pub const PADDING: u8 = 6;
     pub const GLOVE: u8 = 7;
     pub const BALL: u8 = 8;
+    pub const GLASS: u8 = 9;
+    pub const SCREEN: u8 = 10;
 }
 
 /// WGSL for `surface`'s slots.

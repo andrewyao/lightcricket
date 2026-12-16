@@ -48,11 +48,11 @@ fn kit(n: usize) -> Paint {
         cut: Cut {
             sleeve: 0.6,
             leg: 2.0,
-            waist: 0.2,
+            waist: 0.075,
             collar: 0.35,
         },
-        hairdo: (n % 3) as u8,
-        girth: [1.0 + 0.05 * (n % 3) as f32, 1.0],
+        hairdo: 1,
+        girth: [1.08 + 0.04 * (n % 3) as f32, 1.19],
         ..Paint::default()
     }
 }
@@ -220,6 +220,8 @@ pub fn batter(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
     let world = |p: Vec3| stance.hand.mirror(p);
     let shift = world(body.shift);
     let mut f = person(0, stance.feet() + shift, yaw, Pose::default());
+    // Hide every hairstyle under a helmet by selecting none of 0..HAIRDOS.
+    f.paint.hairdo = figure::part::HAIRDOS;
     let (top, bottom) = pose.hands();
     // A right-hander's top hand is the left, and the left foot the front.
     let (left, right) = if side > 0.0 {
@@ -579,7 +581,7 @@ fn umpire(t: f32) -> Figure {
 /// The non-striker, backing up a step as the ball is bowled.
 fn non_striker(t: f32) -> Figure {
     let step = smooth((t + 0.5) / 0.6) * 1.2;
-    person(
+    let mut f = person(
         5,
         NON_STRIKER_AT - Vec3::Z * step,
         PI,
@@ -589,7 +591,9 @@ fn non_striker(t: f32) -> Figure {
             clock: t,
             ..Pose::default()
         },
-    )
+    );
+    f.paint.hairdo = figure::part::HAIRDOS;
+    f
 }
 
 /// The glove cuffs bridge the wrist joints to the palms on the handle.
@@ -640,9 +644,17 @@ pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose, first_person: 
             let sleeve = start.lerp(elbow, 0.62);
             out.push(along(
                 Shape::Cylinder,
+                start.lerp(elbow, 0.53),
+                start.lerp(elbow, 0.60),
+                0.11,
+                f.paint.bottom,
+                Material::Fabric,
+            ));
+            out.push(along(
+                Shape::Cylinder,
                 start,
                 sleeve,
-                0.103,
+                0.108,
                 f.paint.top,
                 Material::Fabric,
             ));
@@ -673,17 +685,157 @@ pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose, first_person: 
         ));
         out.push(along(
             Shape::Cylinder,
-            wrist - back * 0.033,
+            wrist - back * 0.041,
             wrist + back * 0.005,
-            0.11,
+            0.112,
+            f.paint.bottom,
+            Material::Fabric,
+        ));
+        for offset in [0.004, 0.031] {
+            out.push(along(
+                Shape::Cylinder,
+                wrist - back * offset,
+                wrist - back * (offset + 0.005),
+                0.114,
+                f.paint.top,
+                Material::Fabric,
+            ));
+        }
+    }
+}
+
+/// The ankle joint's local Y points down the instep, about 27 degrees
+/// below the sole. Undo that pitch so the shoe rolls with the foot.
+fn shoes(out: &mut Vec<Instance>, f: &Figure) {
+    for foot in [Joint::LeftFoot, Joint::RightFoot] {
+        let Some(joint) = figure::joint(f, foot) else {
+            continue;
+        };
+        let (_, rotation, ankle) = joint.to_scale_rotation_translation();
+        let turn = rotation * Quat::from_rotation_x(-0.465 - FRAC_PI_2);
+        let axes = [turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z];
+        let mut piece = |shape, y, z, size, color| {
+            out.push(oriented(
+                shape,
+                ankle + turn * Vec3::new(0., y, z),
+                axes,
+                size,
+                color,
+                Material::Fabric,
+            ));
+        };
+        piece(
+            Shape::Rounded,
+            -0.061,
+            0.057,
+            Vec3::new(0.117, 0.025, 0.286),
+            f.paint.bottom,
+        );
+        piece(
+            Shape::Sphere,
+            -0.038,
+            0.064,
+            Vec3::new(0.13, 0.083, 0.3),
+            f.paint.shoes,
+        );
+        piece(
+            Shape::Sphere,
+            -0.008,
+            0.022,
+            Vec3::new(0.122, 0.115, 0.209),
+            f.paint.shoes,
+        );
+    }
+}
+
+/// Trim at the sleeve hems and a ribbed collar. Each piece follows
+/// the joint it is sewn around, even when the bowler raises an arm.
+fn jersey(out: &mut Vec<Instance>, f: &Figure) {
+    let trim = f.paint.bottom;
+    for (shoulder, elbow) in [
+        (Joint::LeftShoulder, Joint::LeftElbow),
+        (Joint::RightShoulder, Joint::RightElbow),
+    ] {
+        let (Some(a), Some(b)) = (figure::joint(f, shoulder), figure::joint(f, elbow)) else {
+            continue;
+        };
+        let p = |u| Vec3::from(a.translation.lerp(b.translation, u));
+        out.push(along(
+            Shape::Cylinder,
+            p(0.49),
+            p(0.66),
+            0.116,
             f.paint.top,
+            Material::Fabric,
+        ));
+        out.push(along(
+            Shape::Cylinder,
+            p(0.59),
+            p(0.64),
+            0.118,
+            trim,
+            Material::Fabric,
+        ));
+    }
+    if let Some(chest) = figure::joint(f, Joint::Chest) {
+        let (_, turn, origin) = chest.to_scale_rotation_translation();
+        let collar = origin + turn * Vec3::new(0., 0.219, -0.033);
+        out.push(oriented(
+            Shape::Ring,
+            collar,
+            [turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z],
+            Vec3::new(0.165, 0.275, 0.157),
+            trim,
             Material::Fabric,
         ));
     }
 }
 
+fn cap(out: &mut Vec<Instance>, f: &Figure) {
+    let Some(head) = figure::joint(f, Joint::Head) else {
+        return;
+    };
+    let (_, tilt, neck) = head.to_scale_rotation_translation();
+    let turn = tilt * Quat::from_rotation_x(-0.25);
+    let origin = neck + turn * Vec3::new(0., 0.004, 0.035);
+    let axes = [turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z];
+    let mut piece = |shape, y, z, size, color| {
+        out.push(oriented(
+            shape,
+            origin + turn * Vec3::new(0., y, z),
+            axes,
+            size,
+            color,
+            Material::Fabric,
+        ));
+    };
+    piece(
+        Shape::Sphere,
+        0.145,
+        -0.012,
+        Vec3::new(0.232, 0.151, 0.247),
+        f.paint.top,
+    );
+    piece(
+        Shape::Cylinder,
+        0.123,
+        -0.012,
+        Vec3::new(0.225, 0.045, 0.241),
+        f.paint.top,
+    );
+    piece(
+        Shape::Sphere,
+        0.099,
+        0.112,
+        Vec3::new(0.19, 0.019, 0.176),
+        f.paint.bottom,
+    );
+}
+
 /// Attach the pads to the posed legs so they follow even a kneeling sweep.
 pub fn batting_kit(out: &mut Vec<Instance>, f: &Figure, hips: f32, look: f32) {
+    shoes(out, f);
+    jersey(out, f);
     let at = |j| figure::joint(f, j).map(|a| Vec3::from(a.translation));
     let front = Quat::from_rotation_y(f.yaw + hips) * Vec3::Z;
     for (ankle, knee) in [
@@ -697,6 +849,11 @@ pub fn batting_kit(out: &mut Vec<Instance>, f: &Figure, hips: f32, look: f32) {
             crate::kit::pad(out, a, k, face);
         }
     }
+    // The rig's hand joints are at the wrists. Cover the fingers beyond
+    // them while the rest of the glove stays registered to the bat.
+    for hand in [Joint::LeftHand, Joint::RightHand] {
+        glove(out, f, hand, false);
+    }
     if let Some(head) = at(Joint::Head) {
         crate::kit::helmet(out, head, f.yaw + look, f.paint.bottom);
     }
@@ -707,6 +864,15 @@ pub fn batting_kit(out: &mut Vec<Instance>, f: &Figure, hips: f32, look: f32) {
 pub fn carried(figures: &[Figure], keeper: Option<usize>) -> Vec<Instance> {
     let mut out = Vec::new();
     let at = |f: &Figure, j: Joint| figure::joint(f, j).map(|a| Vec3::from(a.translation));
+    // Fielders, then the bowler without a cap, the umpire and non-striker.
+    let fielding = &figures[..figures.len().saturating_sub(2)];
+    for (i, f) in fielding.iter().enumerate() {
+        shoes(&mut out, f);
+        jersey(&mut out, f);
+        if i + 1 < fielding.len() {
+            cap(&mut out, f);
+        }
+    }
     if let Some(ns) = figures.last()
         && let Some(hand) = at(ns, Joint::RightHand)
     {
@@ -723,12 +889,13 @@ pub fn carried(figures: &[Figure], keeper: Option<usize>) -> Vec<Instance> {
     if let Some(ump) = figures.get(figures.len().wrapping_sub(2))
         && let Some(head) = at(ump, Joint::Head)
     {
-        let top = head + Vec3::Y * 0.16;
+        shoes(&mut out, ump);
+        let top = head + Vec3::Y * 0.168 + Quat::from_rotation_y(ump.yaw) * Vec3::Z * 0.039;
         out.push(
             Instance::new(
                 Shape::Cylinder,
                 top,
-                Vec3::new(0.21, 0.09, 0.21),
+                Vec3::new(0.245, 0.11, 0.266),
                 0.0,
                 [0.96; 3],
             )
@@ -737,30 +904,61 @@ pub fn carried(figures: &[Figure], keeper: Option<usize>) -> Vec<Instance> {
         out.push(
             Instance::new(
                 Shape::Cylinder,
-                top - Vec3::Y * 0.04,
+                top - Vec3::Y * 0.05,
                 Vec3::new(0.4, 0.012, 0.4),
                 0.0,
                 [0.96; 3],
             )
             .with_material(Material::Fabric),
         );
+        out.push(Instance::new(
+            Shape::Cylinder,
+            top - Vec3::Y * 0.026,
+            Vec3::new(0.248, 0.029, 0.269),
+            0.,
+            ump.paint.bottom,
+        ));
     }
     if let Some(k) = keeper.and_then(|k| figures.get(k)) {
-        let frame = [Vec3::X, Vec3::Y, Vec3::Z];
-        for j in [Joint::LeftHand, Joint::RightHand] {
-            if let Some(p) = at(k, j) {
-                out.push(oriented(
-                    Shape::Rounded,
-                    p,
-                    frame,
-                    Vec3::new(0.15, 0.17, 0.12),
-                    [0.92, 0.92, 0.9],
-                    Material::Fabric,
-                ));
-            }
+        for hand in [Joint::LeftHand, Joint::RightHand] {
+            glove(&mut out, k, hand, true);
         }
     }
     out
+}
+
+fn glove(out: &mut Vec<Instance>, f: &Figure, hand: Joint, keeper: bool) {
+    let Some(joint) = figure::joint(f, hand) else {
+        return;
+    };
+    let (_, turn, wrist) = joint.to_scale_rotation_translation();
+    let axes = [turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z];
+    let size = if keeper {
+        Vec3::new(0.132, 0.183, 0.10)
+    } else {
+        Vec3::new(0.102, 0.144, 0.085)
+    };
+    out.push(
+        oriented(
+            Shape::Rounded,
+            wrist + axes[1] * 0.067,
+            axes,
+            size,
+            WHITE,
+            Material::Fabric,
+        )
+        .with_surface(art::surface::GLOVE),
+    );
+    if keeper {
+        out.push(along(
+            Shape::Cylinder,
+            wrist - axes[1] * 0.062,
+            wrist,
+            0.123,
+            f.paint.bottom,
+            Material::Fabric,
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -771,6 +969,22 @@ mod tests {
     use game::shot::{self, Key, Shot};
     use game::stance::Hand;
     use game::umpire::Dismissal;
+
+    #[test]
+    fn standing_shoes_rest_flat_on_the_outfield() {
+        art::installed();
+        let f = person(0, Vec3::ZERO, PI, Pose::default());
+        let mut kit = Vec::new();
+        shoes(&mut kit, &f);
+        let soles: Vec<_> = kit.iter().filter(|i| i.shape == Shape::Rounded).collect();
+        assert_eq!(soles.len(), 2);
+        for sole in soles {
+            let up = sole.model.y_axis.truncate().normalize();
+            assert!(up.dot(Vec3::Y) > 0.99);
+            let heel = sole.model.transform_point3(Vec3::new(0., -0.5, -0.4));
+            assert!(heel.y.abs() < 0.02, "{heel}");
+        }
+    }
 
     /// Balls skied off the bat and caught out in the field.
     fn catches() -> Vec<Played> {

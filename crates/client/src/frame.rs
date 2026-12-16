@@ -1,9 +1,8 @@
 //! One frame: what the session shows at a moment, and from where.
 
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use lightrender::figure::{self, Figure, Joint};
-use lightrender::scene::along;
-use lightrender::{Grade, Instance, Material, SceneDraw, Shape, View};
+use lightrender::{Grade, Instance, SceneDraw, Veil, View};
 
 use game::delivery::Delivery;
 use game::play::Played;
@@ -22,6 +21,7 @@ use crate::swing;
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     pub instances: Vec<Instance>,
+    pub veils: Vec<Veil>,
     pub figures: Vec<Figure>,
     pub env: Option<lightrender::Environment>,
     pub seconds: f32,
@@ -34,7 +34,7 @@ impl Scene {
             models: &[],
             figures: &self.figures,
             wedges: &[],
-            veils: &[],
+            veils: &self.veils,
             lights: &[],
             env: self.env.unwrap_or_else(stadium::environment),
             seconds: self.seconds,
@@ -69,18 +69,19 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         });
     instances.extend(wicket(0.0, broken));
     let path = m.played.map_or(&m.delivery.flight, |p| &p.path);
-    let ball_at = if m.t < 0.0 {
-        people::ball_in_hand(m.delivery.bowler, m.t)
+    let held = if m.t < 0.0 {
+        Some(people::ball_in_hand(m.delivery.bowler, m.t))
     } else {
-        m.played
-            .and_then(|p| people::held(p, m.t))
-            .unwrap_or_else(|| path.at(m.t))
+        m.played.and_then(|p| people::held(p, m.t))
     };
-    instances.push(ball(ball_at));
-    let flying = m.t > 0.0 && m.played.and_then(|p| people::held(p, m.t)).is_none();
-    if flying {
-        instances.extend(trail(|t| path.at(t), m.t));
+    let mut leather = ball(held.unwrap_or_else(|| path.at(m.t)));
+    let mut veils = Vec::new();
+    if held.is_none() {
+        // Cosmetic seam rotation, independent of the simulated flight.
+        leather.model *= Mat4::from_rotation_x(m.t * 48.0);
+        veils = trail(|t| path.at(t), m.t, path.vel(m.t));
     }
+    instances.push(leather);
     let met = m
         .played
         .and_then(|p| p.stroked)
@@ -109,42 +110,45 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     }
     Scene {
         instances,
+        veils,
         figures,
         env: None,
         seconds,
     }
 }
 
-/// How long a streak a fast ball leaves behind it, and in how many pieces.
-const TRAIL: f32 = 0.07;
-const TRAIL_PIECES: usize = 7;
-
-/// A fading streak behind a ball moving fast, along where it has just
-/// been: thick by the ball, thin at its tail.
-fn trail(at: impl Fn(f32) -> Vec3, t: f32) -> Vec<Instance> {
-    let step = TRAIL / TRAIL_PIECES as f32;
-    let speed = at(t).distance(at(t - step)) / step;
-    let strength = ((speed - 10.0) / 15.0).clamp(0.0, 1.0);
-    if strength <= 0.0 {
+/// Brief motion blur in the colour of the leather. Two crossed ribbons
+/// keep it visible from either side, following bounces and deflections.
+fn trail(at: impl Fn(f32) -> Vec3, t: f32, velocity: Vec3) -> Vec<Veil> {
+    const PIECES: usize = 5;
+    let strength = ((velocity.length() - 10.0) / 15.0).clamp(0., 1.);
+    if t <= 0. || strength == 0. {
         return Vec::new();
     }
-    (0..TRAIL_PIECES)
-        .filter_map(|k| {
-            let (a, b) = (t - step * k as f32, t - step * (k + 1) as f32);
-            if b < 0.0 {
-                return None;
-            }
-            let fade = 1.0 - k as f32 / TRAIL_PIECES as f32;
-            Some(along(
-                Shape::Cylinder,
-                at(b),
-                at(a),
-                0.05 * fade * strength,
-                [0.7, 0.7, 0.66],
-                Material::Glow,
-            ))
-        })
-        .collect()
+    let dir = velocity.normalize();
+    let right = dir.any_orthonormal_vector();
+    let mut blur = Vec::with_capacity(4 * PIECES);
+    let mut start = at(t);
+    for i in 0..PIECES {
+        let u = i as f32 / PIECES as f32;
+        let v = (i + 1) as f32 / PIECES as f32;
+        let end = at(t - v * t.min(0.026));
+        let color = [0.78, 0.105, 0.052, 0.32 * strength * (1. - u)];
+        for axis in [right, dir.cross(right)] {
+            let a = axis * game::ball::RADIUS * (1. - 0.55 * u);
+            let b = axis * game::ball::RADIUS * (1. - 0.55 * v);
+            blur.push(Veil {
+                corners: [start - a, start + a, end - b],
+                color,
+            });
+            blur.push(Veil {
+                corners: [end - b, end + b, start + a],
+                color,
+            });
+        }
+        start = end;
+    }
+    blur
 }
 
 /// From this long before release, the eyes leave the bowler's head for the
@@ -310,6 +314,27 @@ mod tests {
     use game::rand::Rng;
     use game::shot::{self, Key};
     use game::stance::Hand;
+
+    #[test]
+    fn motion_blur_stays_on_the_flight_and_fades_towards_release() {
+        let velocity = Vec3::NEG_Z * 30.;
+        let at = |t: f32| velocity * t;
+        assert!(trail(at, 0., velocity).is_empty());
+        assert!(trail(at, 1., Vec3::ZERO).is_empty());
+
+        let t = 0.01;
+        let blur = trail(at, t, velocity);
+        assert!(!blur.is_empty());
+        let mut alpha = 1.;
+        for piece in blur {
+            assert!(piece.color[3] > 0. && piece.color[3] <= alpha);
+            alpha = piece.color[3];
+            for p in piece.corners {
+                assert!((at(t).z..=0.).contains(&p.z));
+                assert!(p.truncate().length() <= game::ball::RADIUS);
+            }
+        }
+    }
 
     /// Degrees between where `eyes` look from the stance and `at`.
     fn off(eyes: &Eyes, m: &Moment, at: Vec3) -> f32 {

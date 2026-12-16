@@ -137,12 +137,12 @@ pub fn helmet(out: &mut Vec<Instance>, head: Vec3, yaw: f32, colour: [f32; 3]) {
     let mut shell = |shape, p, size| out.push(Instance::new(shape, p, size, yaw, colour));
     shell(
         Shape::Sphere,
-        at(0., 0.135, -0.01),
+        at(0., 0.14, 0.012),
         Vec3::new(0.28, 0.24, 0.30),
     );
     shell(
         Shape::Rounded,
-        at(0., 0.122, 0.135),
+        at(0., 0.12, 0.148),
         Vec3::new(0.235, 0.019, 0.15),
     );
     for side in [-1., 1.] {
@@ -151,6 +151,22 @@ pub fn helmet(out: &mut Vec<Instance>, head: Vec3, yaw: f32, colour: [f32; 3]) {
             at(side * 0.12, 0.043, -0.018),
             Vec3::new(0.039, 0.15, 0.12),
         );
+    }
+    // Ear vents and the two fasteners that anchor each side of the grille.
+    for side in [-1., 1.] {
+        for (y, z, diameter, tint) in [
+            (0.044, -0.025, 0.047, GRIP),
+            (0.012, 0.019, 0.014, [0.68; 3]),
+            (0.093, 0.019, 0.014, [0.68; 3]),
+        ] {
+            out.push(Instance::new(
+                Shape::Sphere,
+                at(side * 0.14, y, z),
+                Vec3::new(0.006, diameter, diameter),
+                yaw,
+                tint,
+            ));
+        }
     }
     let mut bar = |a, b| {
         out.push(lightrender::scene::along(
@@ -239,12 +255,26 @@ pub fn bat(pose: &BatPose, gloves: bool) -> Vec<Instance> {
                     Shape::Rounded,
                     p,
                     f,
-                    Vec3::new(0.12, 0.108, 0.125),
+                    Vec3::new(0.11, 0.108, 0.113),
                     GLOVE,
                     Material::Fabric,
                 )
                 .with_surface(surface::GLOVE),
             );
+            for finger in 0..4 {
+                let offset = (finger as f32 - 1.5) * 0.027;
+                out.push(
+                    oriented(
+                        Shape::Rounded,
+                        p + along * offset - face * 0.039,
+                        f,
+                        Vec3::new(0.122, 0.026, 0.061),
+                        GLOVE,
+                        Material::Fabric,
+                    )
+                    .with_surface(surface::PADDING),
+                );
+            }
             out.push(
                 oriented(
                     Shape::Rounded,

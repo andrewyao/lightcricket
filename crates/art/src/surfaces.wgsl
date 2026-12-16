@@ -39,107 +39,170 @@ fn custom_creases(x: f32, z: f32, z0: f32, ahead: f32, fw: f32) -> f32 {
     return max(max(bowling, popping), ret);
 }
 
+// Fade each scale of texture towards its mean as the camera pulls back.
+fn custom_grain(p: vec2<f32>, footprint: f32) -> f32 {
+    return (custom_noise(p) - 0.5) * (1.0 - smoothstep(0.45, 1.6, footprint));
+}
+
 fn custom_pitch(s: CustomIn) -> CustomOut {
-    let x = s.p.x;
-    let z = s.p.z + CUSTOM_MID;
-    let fw = max(s.fw, 0.003);
-    // Rolled clay, faintly grassed, flecked.
-    let grain = custom_noise(vec2<f32>(x, z) * 7.0) * 0.6 + custom_noise(vec2<f32>(x, z) * 1.3) * 0.4;
-    var col = s.base * (0.86 + 0.24 * grain);
-    let grass = custom_noise(vec2<f32>(x * 3.0, z * 0.7) + vec2<f32>(9.0, 2.0));
-    col = mix(col, vec3<f32>(0.2, 0.26, 0.1), 0.25 * grass * s.detail);
-    // Worn where the bowlers land and the batters stand.
-    let end = min(abs(z - 1.6), abs(z - 18.52));
-    let wear = exp(-0.54 * end * end - 1.35 * x * x);
-    let grit = custom_noise(s.p.xz * 65.0);
-    let scuff = custom_noise(s.p.xz * vec2<f32>(18.0, 7.0));
-    let flecks = mix(0.5, grit, 1.0 - smoothstep(0.006, 0.024, fw));
-    let dust = clamp(wear * (0.2 + 0.65 * scuff + 0.4 * (grain - 0.5)), 0.0, 0.88);
-    col = mix(col, vec3<f32>(0.25, 0.16, 0.085), dust);
-    col *= 0.74 + 0.52 * flecks + 0.25 * (scuff - 0.5) * s.detail;
-    let lines = max(custom_creases(x, z, 0.0, 1.0, fw), custom_creases(x, z, CUSTOM_LENGTH, -1.0, fw));
-    col = mix(col, CUSTOM_WHITE * (0.77 + 0.4 * flecks), lines * select(1.0, 0.0, s.n.y < 0.5));
+    let p = s.p.xz;
+    let x = p.x;
+    let z = p.y + CUSTOM_MID;
+    let fw = max(s.fw, 0.001);
+    // Rolled clay with patches of stubble. The roller runs along the strip.
+    let mottling = custom_noise(p * vec2<f32>(1.8, 1.1)) - 0.5;
+    let roller = custom_grain(p * vec2<f32>(12.0, 0.85), fw * 2.0);
+    let clods = custom_grain(p * 9.0, fw * 7.0);
+    let grit = custom_grain(p * 66.0, fw * 45.0);
+    let dust = custom_grain(p * 230.0, fw * 140.0);
+    let stubble = smoothstep(0.06, 0.62, 0.26 * abs(x) + mottling + clods * 0.55 + roller * 0.3);
+    var col = mix(s.base, vec3<f32>(0.138, 0.15, 0.046), stubble * 0.54);
+    col *= 1.0 + 0.28 * mottling + 0.16 * roller + 0.19 * clods;
+
+    // Spikes dig into the bowler's landing footmarks, with a second,
+    // narrower patch where the batter takes guard at either end.
+    let end = CUSTOM_MID - abs(p.y);
+    let side = x * sign(p.y);
+    let mark = vec2<f32>((side + 0.67) * 3.3, (end - 1.48) * 1.45);
+    let guard = vec2<f32>((side - 0.07) * 2.8, end - 0.93);
+    let worn = max(exp(-dot(mark, mark)), 0.8 * exp(-dot(guard, guard)));
+    let scratches = custom_grain(vec2<f32>(x + z * 0.32, z) * vec2<f32>(41.0, 9.0), fw * 16.0);
+    let scuff = smoothstep(0.13, 0.94, worn * (1.0 + clods + 0.85 * scratches + 0.48 * grit));
+    col = mix(col, vec3<f32>(0.192, 0.103, 0.052), scuff * 0.86);
+
+    // Fine broken fissures along dry patches and chalk worked into the dirt.
+    let fracture = custom_noise(p * vec2<f32>(4.8, 2.7)) + 0.22 * clods + 0.09 * grit;
+    let crack = custom_line(fracture - 0.53, 0.009, fw * 3.5)
+        * smoothstep(0.05, 0.28, roller - mottling) * s.detail;
+    col *= 1.0 + 0.59 * grit + 0.73 * dust + 0.19 * scratches - 0.5 * crack;
+    let edge = max(fw * 0.32, 0.002);
+    let lines = max(custom_creases(x, z, 0.0, 1.0, edge), custom_creases(x, z, CUSTOM_LENGTH, -1.0, edge));
+    let paint = clamp(0.93 + 0.29 * grit + 0.21 * dust - scuff * 0.5, 0.0, 1.0);
+    col = mix(col, CUSTOM_WHITE, lines * paint * step(0.5, s.n.y));
     return CustomOut(col, vec3<f32>(0.0), 0.0);
 }
 
 fn custom_outfield(s: CustomIn) -> CustomOut {
-    let x = s.p.x;
-    let z = s.p.z + CUSTOM_MID;
-    // Mown in broad stripes across the ground, the square cut finer. Their
-    // edges soften over a pixel or two, so they never crawl.
-    let k = 6.2831853 / 7.0;
-    let mown = clamp(sin(z * k) / max(s.fw * k * 1.5, 1e-4), -1.0, 1.0);
-    let stripe = mix(0.91, 1.09, 0.5 + 0.5 * mown);
-    let square = 1.0 - smoothstep(10.0, 13.0, length(vec2<f32>(x * 1.1, (z - CUSTOM_MID) * 0.62)));
-    // Patchy turf, the finer patches fading out before they would shimmer.
-    let fine = 1.0 - smoothstep(0.15, 0.5, s.fw);
-    let turf = custom_noise(vec2<f32>(x, z) * 0.15) * 0.7
-        + (custom_noise(vec2<f32>(x, z) * 0.9) - 0.5) * 0.3 * fine + 0.15;
-    var col = s.base * mix(stripe, 1.05, square) * (0.76 + 0.46 * turf);
-    let blades = custom_noise(s.p.xz * vec2<f32>(52.0, 26.0));
-    col *= 1.0 + 0.6 * (blades - 0.5) * s.detail;
-    // The rope's ring of trodden grass, and paler turf toward the edge.
-    let r = length(vec2<f32>(x, z - CUSTOM_MID));
-    col = mix(col, col * vec3<f32>(1.05, 1.0, 0.85), smoothstep(55.0, 70.0, r) * 0.6);
-    return CustomOut(col, vec3<f32>(0.0), 0.0);
+    let p = s.p.xz;
+    let fw = max(s.fw, 0.001);
+    let r = length(p);
+    // Crossing passes of the mower, following the rope at the boundary.
+    let bands = sin(vec3<f32>(p.x, p.y, r) * 0.67);
+    let cut = clamp(bands / (0.1 + fw * 0.72), vec3<f32>(-1.0), vec3<f32>(1.0));
+    let stripe = mix(0.115 * cut.y + 0.069 * cut.x, 0.1 * cut.z, smoothstep(53.4, 54.1, r));
+    let patches = custom_noise(p * 0.24) - 0.5;
+    let tufts = custom_grain(p * 2.7, fw * 1.8);
+    let thatch = custom_grain(p * 16.0, fw * 9.0);
+    let blades = custom_grain(vec2<f32>(p.x - p.y * 0.5, p.y) * vec2<f32>(123.0, 54.0), fw * 48.0);
+    var col = s.base * (1.0 + stripe + patches * 0.21 + tufts * 0.17);
+    // Closely cropped square with neighbouring strips in different stages of preparation.
+    let d = abs(p) - vec2<f32>(10.675, 12.56);
+    let square = 1.0 - smoothstep(-fw - 0.07, fw + 0.07, max(d.x, d.y) + 0.09 * tufts);
+    let strip = i32(floor(p.x / 3.05 + 0.5));
+    let dry = custom_hash(vec2<i32>(strip, 4));
+    let streak = custom_grain(p * vec2<f32>(9.0, 1.8), fw * 2.0);
+    let straw = clamp(0.07 + 0.39 * dry + 0.22 * patches + 0.18 * streak + 0.18 * tufts, 0.0, 1.0);
+    col = mix(col, mix(s.base, vec3<f32>(0.32, 0.27, 0.095), straw), square);
+    col *= 1.0 + 0.34 * thatch + 0.79 * blades;
+    col *= 1.0 - 0.25 * custom_line(r - 65.0, 0.11, fw + 0.1);
+
+    // Thirty-yard fielding circle: straight sides and an arc around each wicket.
+    let arc = vec2<f32>(abs(p.x), max(abs(p.y) - CUSTOM_MID, 0.0));
+    let along = min(abs(p.y), CUSTOM_MID) + atan2(arc.y, max(arc.x, 0.001)) * 27.432;
+    let dash = custom_line(fract(along / 4.42) - 0.5, 0.11, fw * 0.15);
+    let line = custom_line(length(arc) - 27.432, 0.05, fw * 0.38) * min(1.0, 0.28 / fw);
+    return CustomOut(mix(col, CUSTOM_WHITE, 0.78 * line * dash), vec3<f32>(0.0), 0.0);
 }
 
-const CUSTOM_BRANDS: array<vec3<f32>, 6> = array<vec3<f32>, 6>(
-    vec3<f32>(0.75, 0.04, 0.03),
-    vec3<f32>(0.02, 0.12, 0.6),
-    vec3<f32>(0.9, 0.55, 0.02),
-    vec3<f32>(0.02, 0.4, 0.12),
-    vec3<f32>(0.04, 0.04, 0.05),
-    vec3<f32>(0.5, 0.04, 0.45),
+// A painted wordmark and a pair of chevrons, viewed from inside the oval.
+// Distances are in metres on the board so thin strokes soften at a distance.
+fn custom_boards(s: CustomIn) -> CustomOut {
+    let x = -s.p.x;
+    let y = s.p.y;
+    let fw = max(0.002, s.fw * 0.4);
+    let v = custom_line(y, 0.27, fw);
+    let top = custom_line(y - 0.222, 0.048, fw);
+    let bottom = custom_line(y + 0.222, 0.048, fw);
+    let mid = custom_line(y, 0.048, fw);
+    let l = max(custom_line(x + 1.04, 0.061, fw), bottom * custom_line(x + 0.91, 0.19, fw));
+    let i = custom_line(x + 0.56, 0.061, fw);
+    let g = max(custom_line(x + 0.32, 0.057, fw),
+        max(max(top, bottom) * custom_line(x + 0.175, 0.2, fw),
+            max(mid * custom_line(x + 0.065, 0.09, fw), custom_line(x + 0.03, 0.055, fw) * step(y, 0.0))));
+    let h = max(custom_line(abs(x - 0.36) - 0.154, 0.059, fw), mid * custom_line(x - 0.36, 0.15, fw));
+    let t = max(custom_line(x - 0.89, 0.06, fw), top * custom_line(x - 0.89, 0.228, fw));
+    let logo = custom_line(abs(abs(x) - 1.87 - abs(y) * 0.62) - 0.17, 0.087, fw);
+    let ink = max(max(l, i), max(g, max(h, t))) * v;
+    let edge = custom_line(y, 0.409, fw);
+    var col = mix(s.base, vec3<f32>(0.94, 0.5, 0.07), logo * v);
+    col = mix(col, vec3<f32>(0.92), ink) * edge;
+    return CustomOut(col * 0.28, col * 0.81, 0.0);
+}
+
+const CUSTOM_SHIRTS = array<vec3<f32>, 8>(
+    vec3<f32>(0.44, 0.48, 0.5), vec3<f32>(0.04, 0.14, 0.32),
+    vec3<f32>(0.57, 0.33, 0.04), vec3<f32>(0.39, 0.053, 0.035),
+    vec3<f32>(0.03, 0.21, 0.16), vec3<f32>(0.028, 0.045, 0.08),
+    vec3<f32>(0.23, 0.34, 0.47), vec3<f32>(0.55, 0.52, 0.43)
 );
 
-// Lit panels along the rope: a colour per panel, light bars for lettering.
-fn custom_boards(s: CustomIn) -> CustomOut {
-    let along = s.p.x + s.p.z;
-    let panel = floor(along / 6.0);
-    let pick = custom_hash(vec2<i32>(i32(panel), i32(floor(s.seed.x * 0.1 + s.seed.z * 0.1))));
-    let brand = CUSTOM_BRANDS[min(u32(pick * 6.0), 5u)];
-    let u = fract(along / 6.0);
-    let v = s.p.y / max(s.size.y, 0.01) + 0.5;
-    let letters = step(0.5, custom_hash(vec2<i32>(i32(floor(along * 2.2)), i32(panel))))
-        * custom_span(u, 0.15, 0.85, 0.01) * custom_span(v, 0.3, 0.7, 0.02);
-    let face = select(0.0, 1.0, abs(s.n.y) < 0.5);
-    let col = mix(brand, vec3<f32>(0.95), letters);
-    return CustomOut(col * 0.3, col * 1.6 * face, 0.0);
-}
-
-// Seated spectators on a stand's raked top face, whose own frame runs x
-// along the stand and z up its slope: a head and shoulders per seat, rows
-// climbing the stand, shirts every colour, a few seats empty. Past where a
-// seat spans a few pixels, the crowd blurs to its average.
+// Stagger the rows, vary the height and lean of each spectator, and
+// let groups of empty seats show through. The stairs lead to a tunnel.
 fn custom_crowd(s: CustomIn) -> CustomOut {
     if s.n.y < 0.5 {
         return CustomOut(s.base, vec3<f32>(0.0), 0.0);
     }
-    let seat = vec2<f32>(s.p.x / 0.55, s.p.z / 0.8);
-    let cell = floor(seat);
-    let f = fract(seat);
-    let id = vec2<i32>(cell) + vec2<i32>(i32(s.seed.x), i32(s.seed.z));
-    let shirt = vec3<f32>(
-        custom_hash(id + vec2<i32>(31, 7)),
-        custom_hash(id + vec2<i32>(3, 77)),
-        custom_hash(id + vec2<i32>(91, 13)),
-    );
-    let body = custom_span(f.x, 0.15, 0.85, 0.06) * custom_span(f.y, 0.1, 0.6, 0.06);
-    let head = 1.0 - smoothstep(0.1, 0.16, length(f - vec2<f32>(0.5, 0.78)));
-    let skin = mix(vec3<f32>(0.6, 0.4, 0.28), vec3<f32>(0.15, 0.08, 0.05), custom_hash(id + vec2<i32>(5, 5)));
-    var near = s.base;
-    if custom_hash(id) > 0.08 {
-        near = mix(near, shirt * shirt * 0.52 + 0.04, body);
-        near = mix(near, skin, head);
+    let fw = max(0.01, s.fw * 0.52);
+    let z = s.p.z + s.size.z * 0.5;
+    let row = z / 0.84;
+    let seat = vec2<f32>(s.p.x / 0.52 + 0.5 * floor(row), row);
+    let id = vec2<i32>(floor(seat) + round(s.seed.xz));
+    let place = fract(seat);
+    let pick = custom_hash(id + vec2<i32>(3, 77));
+    let lean = custom_hash(id + vec2<i32>(7, 4)) - 0.5;
+    let height = custom_hash(id + vec2<i32>(31, 7));
+    let group = custom_noise(s.p.xz * 0.46 + round(s.seed.xz));
+    let f = place - vec2<f32>(0.5 + 0.28 * lean, 0.59 + 0.22 * height);
+    let shirt = CUSTOM_SHIRTS[min(u32(pick * 8.0), 7u)] * (0.56 + 0.8 * height);
+    let body = length(vec2<f32>(f.x * 1.25, f.y + 0.56));
+    let head = length(f * vec2<f32>(0.81, 1.0));
+    let skin = mix(vec3<f32>(0.49, 0.28, 0.17), vec3<f32>(0.09, 0.04, 0.02), height);
+    var col = s.base * (0.48 + 0.54 * place.y);
+    if custom_hash(id) > 0.03 + 0.26 * group {
+        col = mix(col, shirt * (0.52 + 0.6 * place.y), 1.0 - smoothstep(0.51 - fw, 0.51 + fw, body));
+        let hair = select(vec3<f32>(0.028, 0.018, 0.014), vec3<f32>(0.64), lean > 0.24);
+        let face = mix(skin, hair, smoothstep(0.045 - fw, 0.045 + fw, f.y));
+        col = mix(col, face, 1.0 - smoothstep(0.181 - fw, 0.181 + fw, head));
     }
-    let blur = custom_noise(s.p.xz * 1.8 + s.seed.xz);
-    let far = mix(vec3<f32>(0.2, 0.18, 0.2), vec3<f32>(0.34, 0.27, 0.24), blur);
-    let col = mix(near, far, smoothstep(0.16, 0.62, s.fw));
-    let aisle = custom_line(s.p.x, 0.54, s.fw);
-    let rail = custom_line(abs(s.p.z) - 5.0, 0.47, s.fw);
-    let seats = mix(col, vec3<f32>(0.24, 0.26, 0.29), max(aisle,rail));
-    return CustomOut(seats, seats * 0.06, 0.0);
+    col = mix(col, vec3<f32>(0.115, 0.115, 0.124), smoothstep(0.24, 0.79, s.fw));
+    col *= (0.56 + 0.6 * group) * (1.0 - 0.55 * smoothstep(0.63, 1.0, z / s.size.z));
+    let stairs = custom_line(s.p.x, 0.52, fw);
+    let step_edge = custom_line(fract(row * 2.0) - 0.5, 0.12, fw * 2.4);
+    col = mix(col, vec3<f32>(0.21 + 0.16 * step_edge), stairs);
+    let tunnel = custom_line(s.p.x, 1.18, fw) * custom_span(z, 2.1, 4.68, fw);
+    col = mix(col, vec3<f32>(0.009, 0.011, 0.017), tunnel);
+    return CustomOut(col, col * 0.12, 0.0);
+}
+
+fn custom_glass(s: CustomIn) -> CustomOut {
+    let fw = max(0.003, s.fw * 0.48);
+    let pane = s.p.x / 1.8;
+    let variation = custom_hash(vec2<i32>(i32(floor(pane)), i32(round(s.seed.y))));
+    let seam = custom_line(fract(pane + 0.5) - 0.5, 0.033, fw * 0.55);
+    let rail = custom_line(s.p.y + 0.85, 0.064, fw);
+    let frame = max(seam, rail);
+    let glass = vec3<f32>(0.012, 0.037, 0.054) * (0.65 + variation);
+    let reflection = (0.035 + 0.088 * variation) * smoothstep(-2.0, 1.6, s.p.y);
+    return CustomOut(mix(glass, s.base, frame), vec3<f32>(0.), (1.0 - frame) * reflection);
+}
+
+fn custom_screen(s: CustomIn) -> CustomOut {
+    let fw = max(0.003, s.fw * 0.4);
+    let slat = custom_line(fract(s.p.x / 0.32) - 0.5, 0.039, fw / 0.32);
+    let edge = s.size.xy * 0.5 - abs(s.p.xy);
+    let panel = smoothstep(0.14 - fw, 0.14 + fw, min(edge.x, edge.y));
+    let col = mix(vec3<f32>(0.09), s.base * (1.0 - slat * 0.17), panel);
+    return CustomOut(col, col * 0.12, 0.0);
 }
 
 // All the grain and stitching use local metres so the pattern stays
@@ -182,9 +245,15 @@ fn custom_padding(s: CustomIn) -> CustomOut {
 
 fn custom_ball(s: CustomIn) -> CustomOut {
     let d = abs(dot(s.p, vec3<f32>(0.8, 0.6, 0.0)));
-    let seam = custom_line(d - 0.0028, 0.0011, s.fw);
-    let thread = smoothstep(-0.8, 0.1, sin(32.0 * atan2(s.p.z, s.p.x * 0.6 - s.p.y * 0.8)));
-    let col = mix(s.base, vec3<f32>(0.88, 0.76, 0.58), seam * thread * s.detail);
+    let fw = max(s.fw * 0.42, 0.0001);
+    let ridge = custom_line(d, 0.0058, fw);
+    let rows = custom_line(abs(d - 0.0032) - 0.0016, 0.00053, fw);
+    let angle = atan2(s.p.z, s.p.x * 0.6 - s.p.y * 0.8);
+    let stitches = smoothstep(-0.8, 0.1, sin(54.0 * angle + d * 1100.0));
+    let thread = mix(0.5 * ridge, rows * stitches, 1.0 - smoothstep(0.001, 0.004, fw));
+    let grain = custom_grain((s.p.xy + s.p.z) * 380.0, fw * 380.0);
+    let leather = s.base * (1.0 + 0.22 * grain - 0.23 * ridge * s.detail);
+    let col = mix(leather, vec3<f32>(0.85, 0.69, 0.5), thread * s.detail);
     return CustomOut(col, vec3<f32>(0.0), 0.0);
 }
 
@@ -198,6 +267,8 @@ fn custom_surface(s: CustomIn) -> CustomOut {
         case 5u: { return custom_decal(s); }
         case 6u, 7u: { return custom_padding(s); }
         case 8u: { return custom_ball(s); }
+        case 9u: { return custom_glass(s); }
+        case 10u: { return custom_screen(s); }
         default: { return CustomOut(s.base, vec3<f32>(0.0), 0.0); }
     }
 }
