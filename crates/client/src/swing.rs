@@ -83,12 +83,12 @@ fn follow(stroke: Stroke) -> (Key, Key) {
             let h = if stroke == Stroke::Hook { 1.42 } else { 1.19 };
             (
                 key([0.42, h, 1.26], [0.88, 0.12, 0.45]),
-                key([0.57, h + 0.15, 1.06], [0.44, 0.48, -0.76]),
+                key([0.46, h + 0.15, 1.1], [0.44, 0.48, -0.76]),
             )
         }
         Stroke::Sweep => (
             key([0.40, 0.67, 1.23], [0.88, -0.17, 0.44]),
-            key([0.55, 0.89, 1.12], [0.56, 0.46, -0.69]),
+            key([0.46, 0.89, 1.15], [0.56, 0.46, -0.69]),
         ),
         Stroke::SquareCut => (
             key([-0.07, 1.12, 1.21], [-0.69, -0.05, 0.72]),
@@ -188,20 +188,20 @@ fn at_contact(stroke: Stroke) -> Body {
             [-0.1, 0.0, 0.03],
             [-0.38, 0.0, -0.12],
             [-0.2, 0.0, -0.05],
-            [0.0, 0.85, 0.3, 0.15],
+            [0.05, 1.2, 0.3, 0.15],
         ),
         // Back and across, then pivoting, the front leg swung round to leg.
         Stroke::Pull => Body::new(
             [0.25, 0.0, -0.05],
             [-0.40, 0.0, -0.18],
             [-0.08, 0.0, -0.1],
-            [0.6, 0.9, 0.25, 0.15],
+            [1.1, 1.45, 0.25, 0.15],
         ),
         Stroke::Hook => Body::new(
             [0.2, 0.0, -0.1],
             [-0.40, 0.0, -0.2],
             [-0.1, 0.0, -0.18],
-            [0.7, 0.9, 0.05, 0.1],
+            [1.0, 1.45, 0.05, 0.1],
         ),
         // A long stride, the back knee down to the turf, head over the
         // front knee.
@@ -209,7 +209,7 @@ fn at_contact(stroke: Stroke) -> Body {
             [0.05, 0.0, 0.55],
             [-0.19, 0.0, -0.2],
             [0.02, -0.15, 0.32],
-            [0.45, 0.95, 0.7, 0.6],
+            [0.45, 1.0, 0.7, 0.6],
         ),
     }
 }
@@ -218,9 +218,9 @@ fn at_contact(stroke: Stroke) -> Body {
 fn at_finish(stroke: Stroke) -> Body {
     let c = at_contact(stroke);
     let (hips, twist, lean) = match stroke {
-        Stroke::Pull | Stroke::Hook => (0.9, 1.2, c.lean),
-        Stroke::Sweep => (0.3, 1.1, c.lean),
-        Stroke::SquareCut => (0.05, 0.95, 0.35),
+        Stroke::Pull | Stroke::Hook => (1.3, 1.5, c.lean),
+        Stroke::Sweep => (0.9, 1.5, c.lean),
+        Stroke::SquareCut => (0.1, 1.15, 0.35),
         _ => (c.hips + 0.25, c.twist + 0.24, 0.32),
     };
     Body {
@@ -311,8 +311,8 @@ fn stride(from: Body, to: Body, u: f32) -> Body {
     };
     b.front = step(from.front, to.front);
     b.back = step(from.back, to.back);
-    b.hips = from.hips + (to.hips - from.hips) * smooth(u / 0.88);
-    b.twist = from.twist + (to.twist - from.twist) * smooth((u - 0.26) / 0.74);
+    b.hips = from.hips + (to.hips - from.hips) * smooth((u - 0.3) / 0.7);
+    b.twist = from.twist + (to.twist - from.twist) * smooth((u - 0.45) / 0.55);
     b
 }
 
@@ -402,7 +402,10 @@ pub fn play(
                     s,
                 )
             } else {
-                curve([(0.92, high), (1.26, extension), (1.66, GUARD)], s)
+                // Down past the body, wherever it has got to by then.
+                let home = stride(done, STANCE, (1.26 - 0.92) / 0.74).shift;
+                let down = moved(extension, home - hit.shift);
+                curve([(0.92, high), (1.26, down), (1.66, GUARD)], s)
             };
             // As the blade passes vertical its toe must still clear the
             // turf. Let the high hands drop the last few inches late.

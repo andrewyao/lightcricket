@@ -105,31 +105,41 @@ fn strides(speed: f32) -> f32 {
     figure::cycles_per_metre(Character::Man, speed) / SCALE
 }
 
-/// Arms for `figure` with its wrists at the world's `left` and `right`,
-/// its chest turned and leaning as `reach` says.
-fn reaching(figure: &Figure, left: Option<Vec3>, right: Option<Vec3>, reach: Reach) -> Hands {
-    // The arms held straight down from the shoulders as the chest leaves
-    // them: where each shoulder is, and how long each arm.
-    let down = Figure {
+/// `figure` with its body as `reach` has it but its arms left to the gait,
+/// so its shoulders are where the chest puts them.
+fn arms_free(figure: &Figure, reach: Reach) -> Figure {
+    Figure {
         pose: Pose {
             hands: Hands::Reach(Reach {
-                left: Some(Vec3::NEG_Y),
-                right: Some(Vec3::NEG_Y),
+                left: None,
+                right: None,
                 weight: 1.0,
                 ..reach
             }),
             ..figure.pose
         },
         ..*figure
-    };
-    let local = |p: Vec3, shoulder: Joint, hand: Joint| {
-        let s: Vec3 = figure::joint(&down, shoulder)?.translation.into();
-        let h: Vec3 = figure::joint(&down, hand)?.translation.into();
-        Some(Quat::from_rotation_y(-figure.yaw) * (p - s) / s.distance(h).max(0.05))
+    }
+}
+
+/// Arms for `figure` with its wrists at the world's `left` and `right`,
+/// its chest turned and leaning as `reach` says.
+fn reaching(figure: &Figure, left: Option<Vec3>, right: Option<Vec3>, reach: Reach) -> Hands {
+    let free = arms_free(figure, reach);
+    let local = |p: Vec3, joints: [Joint; 3]| {
+        let at = |j| figure::joint(&free, j).map(|a| Vec3::from(a.translation));
+        let [s, e, h] = [at(joints[0])?, at(joints[1])?, at(joints[2])?];
+        let arm = s.distance(e) + e.distance(h);
+        Some(Quat::from_rotation_y(-figure.yaw) * (p - s) / arm.max(0.05))
     };
     Hands::Reach(Reach {
-        left: left.and_then(|p| local(p, Joint::LeftShoulder, Joint::LeftHand)),
-        right: right.and_then(|p| local(p, Joint::RightShoulder, Joint::RightHand)),
+        left: left.and_then(|p| local(p, [Joint::LeftShoulder, Joint::LeftElbow, Joint::LeftHand])),
+        right: right.and_then(|p| {
+            local(
+                p,
+                [Joint::RightShoulder, Joint::RightElbow, Joint::RightHand],
+            )
+        }),
         ..reach
     })
 }
@@ -230,15 +240,83 @@ pub fn ball_in_hand(kind: Bowler, t: f32) -> Vec3 {
     hand.lerp(release(kind), smooth((t + 0.08) / 0.08))
 }
 
+/// How much of its length the batter's bottom arm reaches before the body
+/// turns to help it, and the most it turns, in radians.
+const STRETCH: f32 = 0.95;
+const MOST_TURN: f32 = 1.6;
+/// The most the chest turns on the hips.
+const MOST_TWIST: f32 = 1.5;
+
 /// The batter, seen from outside: holding `pose`'s bat, the body as
-/// `body` has it.
+/// `body` has it, but turned as far as both hands need.
 pub fn batter(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
+    let side = stance.hand.side();
+    let (mut f, reach) = posture(stance, body);
+    let [left, right] = pose.held(stance.hand);
+    let (back_shoulder, back_hand) = if side > 0.0 {
+        (Joint::RightShoulder, right)
+    } else {
+        (Joint::LeftShoulder, left)
+    };
+    // The chest goes first, then takes the hips with it.
+    let turned = |by: f32| {
+        let chest = by.min((MOST_TWIST - reach.twist * side).max(0.0));
+        Reach {
+            twist: reach.twist + chest * side,
+            hips: reach.hips + (by - chest) * side,
+            ..reach
+        }
+    };
+    let arm = arm_length(&f) * STRETCH;
+    let short = |by: f32| {
+        figure::joint(&arms_free(&f, turned(by)), back_shoulder)
+            .is_some_and(|s| back_hand.distance(s.translation.into()) > arm)
+    };
+    let (mut near, mut far) = (0.0, MOST_TURN);
+    if !short(near) {
+        far = near;
+    }
+    for _ in 0..8 {
+        let mid = 0.5 * (near + far);
+        if short(mid) {
+            near = mid;
+        } else {
+            far = mid;
+        }
+    }
+    let mut reach = turned(far);
+    let free = arms_free(&f, reach);
+    let clear = |pole: Vec3, shoulder: Joint, hand: Vec3| {
+        let away = off_the_trunk(&free, shoulder, hand);
+        pole.normalize() + Quat::from_rotation_y(-f.yaw) * away * 1.5
+    };
+    reach.left_elbow = clear(reach.left_elbow, Joint::LeftShoulder, left);
+    reach.right_elbow = clear(reach.right_elbow, Joint::RightShoulder, right);
+    f.pose.hands = reaching(&f, Some(left), Some(right), reach);
+    f
+}
+
+/// The batter as they see themself, only their arms drawn: turned less than
+/// `body`, so that no shoulder comes round into view.
+pub fn batter_within(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
+    let body = Body {
+        hips: body.hips.min(0.6),
+        twist: body.twist.min(0.95),
+        ..*body
+    };
+    let (mut f, reach) = posture(stance, &body);
+    let [left, right] = pose.held(stance.hand);
+    f.pose.hands = reaching(&f, Some(left), Some(right), reach);
+    f
+}
+
+/// The batter standing as `body` has it, and that as a reach without hands.
+fn posture(stance: &Stance, body: &Body) -> (Figure, Reach) {
     let side = stance.hand.side();
     let yaw = -FRAC_PI_2 * side;
     let world = |p: Vec3| stance.hand.mirror(p);
     let shift = world(body.shift);
-    let mut f = padded(person(0, stance.feet() + shift, yaw, Pose::default()));
-    let [left, right] = pose.held(stance.hand);
+    let f = padded(person(0, stance.feet() + shift, yaw, Pose::default()));
     // A right-hander's front foot is the left.
     let (front, back) = (world(body.front) - shift, world(body.back) - shift);
     let (left_foot, right_foot) = if side > 0.0 {
@@ -252,31 +330,72 @@ pub fn batter(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
     // Keep the leading elbow up on the drive, the bottom arm tucked.
     let lead = Vec3::new(side, -0.16, 0.32);
     let rear = Vec3::new(-0.7 * side, -1.0, -0.15);
-    f.pose.hands = reaching(
-        &f,
-        Some(left),
-        Some(right),
-        Reach {
-            left_elbow: if side > 0.0 { lead } else { rear },
-            right_elbow: if side > 0.0 { rear } else { lead },
-            twist: body.twist * side,
-            hips: body.hips * side,
-            lean: body.lean,
-            crouch: body.crouch,
-            feet: [Some(local(left_foot)), Some(local(right_foot))],
-            // Eyes on the bowler, and the ball.
-            look: Some(FRAC_PI_2 * side),
-            ..Reach::default()
-        },
-    );
-    f
+    let mut twist = body.twist * side;
+    if side < 0.0 {
+        // The idle leads with its left shoulder, a left-hander the right.
+        twist -= 2.0 * lead_shoulder(&f);
+    }
+    let reach = Reach {
+        left_elbow: if side > 0.0 { lead } else { rear },
+        right_elbow: if side > 0.0 { rear } else { lead },
+        twist,
+        hips: body.hips * side,
+        lean: body.lean,
+        crouch: body.crouch,
+        feet: [Some(local(left_foot)), Some(local(right_foot))],
+        // Eyes on the bowler, and the ball.
+        look: Some(FRAC_PI_2 * side),
+        ..Reach::default()
+    };
+    (f, reach)
+}
+
+/// How far `f`'s idle has its left shoulder ahead of its right: radians
+/// about the spine.
+fn lead_shoulder(f: &Figure) -> f32 {
+    let still = arms_free(f, Reach::default());
+    let at = |j: Joint| figure::joint(&still, j).map(|a| Vec3::from(a.translation));
+    let (Some(l), Some(r)) = (at(Joint::LeftShoulder), at(Joint::RightShoulder)) else {
+        return 0.0;
+    };
+    let across = Quat::from_rotation_y(-f.yaw) * (l - r);
+    (-across.z).atan2(across.x)
+}
+
+/// From `f`'s shoulder to its wrist, the arm straight.
+fn arm_length(f: &Figure) -> f32 {
+    let at = |j: Joint| figure::joint(f, j).map(|a| Vec3::from(a.translation));
+    match (
+        at(Joint::LeftShoulder),
+        at(Joint::LeftElbow),
+        at(Joint::LeftHand),
+    ) {
+        (Some(s), Some(e), Some(h)) => s.distance(e) + e.distance(h),
+        _ => 0.27 * f.scale,
+    }
+}
+
+/// Which way is out from `f`'s spine to the middle of its arm from
+/// `shoulder` to `hand`.
+fn off_the_trunk(f: &Figure, shoulder: Joint, hand: Vec3) -> Vec3 {
+    let at = |j: Joint| figure::joint(f, j).map(|a| Vec3::from(a.translation));
+    let (Some(hips), Some(chest), Some(shoulder)) =
+        (at(Joint::Hips), at(Joint::Chest), at(shoulder))
+    else {
+        return Vec3::ZERO;
+    };
+    let up = (chest - hips).normalize_or(Vec3::Y);
+    (shoulder.midpoint(hand) - hips)
+        .reject_from_normalized(up)
+        .normalize_or_zero()
 }
 
 /// How far the batter's head has moved from where it is in the stance,
 /// holding `pose`'s bat with the body as `body` has it.
 pub fn head_moved(stance: &Stance, pose: &BatPose, body: &Body) -> Vec3 {
     let head = |b: &Body| {
-        figure::joint(&batter(stance, pose, b), Joint::Head).map(|a| Vec3::from(a.translation))
+        figure::joint(&batter_within(stance, pose, b), Joint::Head)
+            .map(|a| Vec3::from(a.translation))
     };
     match (head(body), head(&crate::swing::STANCE)) {
         (Some(now), Some(then)) => now - then,
@@ -629,11 +748,16 @@ pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose, first_person: 
         return;
     };
     let [left, right] = pose.held(if f.yaw < 0.0 { Hand::Right } else { Hand::Left });
+    let body = if first_person {
+        arms_free(f, reach)
+    } else {
+        *f
+    };
     for (shoulder, palm, pole) in [
         (Joint::LeftShoulder, left, reach.left_elbow),
         (Joint::RightShoulder, right, reach.right_elbow),
     ] {
-        let Some(joint) = figure::joint(f, shoulder) else {
+        let Some(joint) = figure::joint(&body, shoulder) else {
             continue;
         };
         let start = Vec3::from(joint.translation);
@@ -670,9 +794,10 @@ pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose, first_person: 
                 f.paint.bottom,
                 Material::Fabric,
             ));
+            // On past the shoulder, or its cut end would come into view.
             out.push(along(
                 Shape::Cylinder,
-                start,
+                start - (elbow - start).normalize_or_zero() * 0.25,
                 sleeve,
                 0.108,
                 f.paint.top,
@@ -1140,6 +1265,60 @@ mod tests {
                         p.delivery.field[c.by].name,
                         p.path.at(c.arrive)
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_body_turns_smoothly_to_keep_both_hands_on_the_bat() {
+        art::installed();
+        for hand in [Hand::Right, Hand::Left] {
+            let stance = Stance::new(hand);
+            for stroke in shot::Stroke::ALL {
+                let spec = stroke.spec();
+                let mid = spec.bat[1];
+                let met = stance.place(Vec3::new(mid.x, mid.y, spec.contact_z));
+                let shot = Shot {
+                    key: Key::Right,
+                    soft: false,
+                    pressed: 0.1,
+                };
+                let mut last: Option<[Vec3; 2]> = None;
+                for i in 0..=220 {
+                    let t = 0.1 + i as f32 * 0.01;
+                    let (pose, body) =
+                        swing::play(&stance, Some((shot, stroke)), Some((met, 0.6)), t);
+                    let f = batter(&stance, &pose, &body);
+                    let at = |j| -> Vec3 { figure::joint(&f, j).unwrap().translation.into() };
+                    let (hips, chest) = (at(Joint::Hips), at(Joint::Chest));
+                    let up = (chest - hips).normalize();
+                    let [left, right] = pose.held(hand);
+                    for (elbow, wrist, held) in [
+                        (Joint::LeftElbow, Joint::LeftHand, left),
+                        (Joint::RightElbow, Joint::RightHand, right),
+                    ] {
+                        let out = (at(elbow) - hips).reject_from_normalized(up).length();
+                        assert!(
+                            out > 0.095,
+                            "{hand:?} {stroke:?} {elbow:?} at {t:.2} is {out} from the spine"
+                        );
+                        let gap = at(wrist).distance(held);
+                        assert!(
+                            gap < 0.07,
+                            "{hand:?} {stroke:?} {wrist:?} at {t:.2} is {gap} off the bat"
+                        );
+                    }
+                    let now = [at(Joint::LeftShoulder), at(Joint::RightShoulder)];
+                    if let Some(was) = last {
+                        let moved = now[0].distance(was[0]).max(now[1].distance(was[1]));
+
+                        assert!(
+                            moved < 0.09,
+                            "{hand:?} {stroke:?} a shoulder jumps {moved} at {t:.2}"
+                        );
+                    }
+                    last = Some(now);
                 }
             }
         }

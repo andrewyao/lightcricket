@@ -95,10 +95,12 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     let mut figures = people::others(&field, m.delivery.bowler, m.played, m.sides, m.t);
     let mut models = Vec::new();
     instances.extend(people::carried(&figures, Some(0), &mut models));
-    let striker = people::dressed(
-        people::batter(&m.stance, &pose, &body),
-        m.sides.batting.strip(),
-    );
+    let striker = if m.first_person {
+        people::batter_within(&m.stance, &pose, &body)
+    } else {
+        people::batter(&m.stance, &pose, &body)
+    };
+    let striker = people::dressed(striker, m.sides.batting.strip());
     people::cuffs(&mut instances, &striker, &pose, m.first_person);
     let holds = pose.held(m.stance.hand).map(|p| (p, pose.along));
     models.extend(people::gloves(&striker, holds));
