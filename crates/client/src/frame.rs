@@ -2,7 +2,7 @@
 
 use glam::{Mat4, Vec3};
 use lightrender::figure::{self, Figure, Joint};
-use lightrender::{Grade, Instance, SceneDraw, Veil, View};
+use lightrender::{Grade, Instance, Placed, SceneDraw, Veil, View};
 
 use game::delivery::Delivery;
 use game::play::Played;
@@ -23,6 +23,7 @@ pub struct Scene {
     pub instances: Vec<Instance>,
     pub veils: Vec<Veil>,
     pub figures: Vec<Figure>,
+    pub models: Vec<Placed>,
     pub env: Option<lightrender::Environment>,
     pub seconds: f32,
 }
@@ -31,7 +32,7 @@ impl Scene {
     pub fn draw(&self) -> SceneDraw<'_> {
         SceneDraw {
             instances: &self.instances,
-            models: &[],
+            models: &self.models,
             figures: &self.figures,
             wedges: &[],
             veils: &self.veils,
@@ -88,30 +89,27 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         .and_then(|s| s.hit)
         .map(|h| (h.point, h.at));
     let (pose, body) = swing::play(&m.stance, m.shot, met, m.t);
-    instances.extend(bat(&pose, true));
+    instances.extend(bat(&pose));
 
     let field = m.delivery.field;
     let mut figures = people::others(&field, m.delivery.bowler, m.played, m.sides, m.t);
-    instances.extend(people::carried(&figures, Some(0)));
+    let mut models = Vec::new();
+    instances.extend(people::carried(&figures, Some(0), &mut models));
     let striker = people::dressed(
         people::batter(&m.stance, &pose, &body),
         m.sides.batting.strip(),
     );
     people::cuffs(&mut instances, &striker, &pose, m.first_person);
+    let holds = pose.held(m.stance.hand).map(|p| (p, pose.along));
+    models.extend(people::gloves(&striker, holds));
     if !m.first_person {
-        let side = m.stance.hand.side();
-        people::batting_kit(
-            &mut instances,
-            &striker,
-            side * body.hips,
-            side * std::f32::consts::FRAC_PI_2,
-        );
         figures.push(striker);
     }
     Scene {
         instances,
         veils,
         figures,
+        models,
         env: None,
         seconds,
     }

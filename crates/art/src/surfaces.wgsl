@@ -228,18 +228,16 @@ fn custom_decal(s: CustomIn) -> CustomOut {
     return CustomOut(col, vec3<f32>(0.0), 0.0);
 }
 
-fn custom_padding(s: CustomIn) -> CustomOut {
+fn custom_glove(s: CustomIn) -> CustomOut {
     let edge = s.size.xy * 0.5 - abs(s.p.xy);
     let seam = custom_line(min(edge.x, edge.y) - 0.004, 0.0009, s.fw);
     let leather = custom_noise((s.p.xy + s.p.z) * 395.0);
     var col = s.base * (1.0 + (leather - 0.5) * 0.21 * s.detail - 0.24 * seam);
-    if s.slot == 7u {
-        let rib = fract(s.p.y / 0.027);
-        let crease = custom_line(rib - 0.5, 0.064, s.fw / 0.027);
-        let band = custom_line(s.p.z + 0.031, 0.013, s.fw);
-        col = mix(col, vec3<f32>(0.035, 0.16, 0.48), band);
-        col *= 1.0 - 0.48 * crease * s.detail;
-    }
+    let rib = fract(s.p.y / 0.027);
+    let crease = custom_line(rib - 0.5, 0.064, s.fw / 0.027);
+    let band = custom_line(s.p.z + 0.031, 0.013, s.fw);
+    col = mix(col, vec3<f32>(0.035, 0.16, 0.48), band);
+    col *= 1.0 - 0.48 * crease * s.detail;
     return CustomOut(col, vec3<f32>(0.0), 0.0);
 }
 
@@ -265,7 +263,7 @@ fn custom_surface(s: CustomIn) -> CustomOut {
         case 3u: { return custom_crowd(s); }
         case 4u: { return custom_willow(s); }
         case 5u: { return custom_decal(s); }
-        case 6u, 7u: { return custom_padding(s); }
+        case 7u: { return custom_glove(s); }
         case 8u: { return custom_ball(s); }
         case 9u: { return custom_glass(s); }
         case 10u: { return custom_screen(s); }

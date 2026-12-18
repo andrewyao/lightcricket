@@ -190,6 +190,14 @@ fn main() {
         );
         shoot(name, &view, &scene(&ground, &m, 1.0));
     }
+    let view = lens(
+        Vec3::new(-2.6, 1.5, 2.9),
+        Vec3::new(0.0, 1.0, 1.2),
+        aspect,
+        36.0,
+    );
+    let m = still(-1.0, None, None, false);
+    shoot("batter-stance", &view, &scene(&ground, &m, 1.0));
     let m = still(bat_t, Some(&played), Some((press, stroke)), false);
     let view = lens(
         Vec3::new(-4.0, 1.5, 3.5),

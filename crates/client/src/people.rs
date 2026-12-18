@@ -4,16 +4,16 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use glam::{Quat, Vec3};
+use glam::{Mat3, Quat, Vec3};
 use lightrender::figure::{
     self, Act, Acting, Character, Cut, Figure, Hands, Joint, Outfit, Paint, Pose, Reach,
 };
-use lightrender::{Instance, Material, Shape, scene::along};
+use lightrender::{Instance, Material, Placed, Shape, scene::along};
 
 use game::delivery::{Bowler, release};
 use game::fielding::{Chase, Fielder, Role};
 use game::play::{Outcome, Played};
-use game::stance::Stance;
+use game::stance::{Hand, Stance};
 
 use crate::kit::{BatPose, bat, oriented};
 use crate::nation::{Sides, Strip};
@@ -61,6 +61,24 @@ fn kit(n: usize) -> Paint {
 pub fn dressed(mut f: Figure, strip: Strip) -> Figure {
     f.paint.top = strip.shirt;
     f.paint.bottom = strip.trousers;
+    if f.character == art::BATTER {
+        f.paint.hair = strip.trousers;
+    }
+    f
+}
+
+/// `f` padded up to bat.
+fn padded(mut f: Figure) -> Figure {
+    f.character = art::BATTER;
+    // Modelled in its clothes, so no thicker than it was made, and painted
+    // bare to the sleeve's hem.
+    f.paint.girth = [1.0; 2];
+    f.paint.cut = Cut {
+        sleeve: -1.0,
+        leg: 2.0,
+        waist: 0.2,
+        collar: 0.0,
+    };
     f
 }
 
@@ -219,16 +237,9 @@ pub fn batter(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
     let yaw = -FRAC_PI_2 * side;
     let world = |p: Vec3| stance.hand.mirror(p);
     let shift = world(body.shift);
-    let mut f = person(0, stance.feet() + shift, yaw, Pose::default());
-    // Hide every hairstyle under a helmet by selecting none of 0..HAIRDOS.
-    f.paint.hairdo = figure::part::HAIRDOS;
-    let (top, bottom) = pose.hands();
-    // A right-hander's top hand is the left, and the left foot the front.
-    let (left, right) = if side > 0.0 {
-        (top, bottom)
-    } else {
-        (bottom, top)
-    };
+    let mut f = padded(person(0, stance.feet() + shift, yaw, Pose::default()));
+    let [left, right] = pose.held(stance.hand);
+    // A right-hander's front foot is the left.
     let (front, back) = (world(body.front) - shift, world(body.back) - shift);
     let (left_foot, right_foot) = if side > 0.0 {
         (front, back)
@@ -581,7 +592,7 @@ fn umpire(t: f32) -> Figure {
 /// The non-striker, backing up a step as the ball is bowled.
 fn non_striker(t: f32) -> Figure {
     let step = smooth((t + 0.5) / 0.6) * 1.2;
-    let mut f = person(
+    padded(person(
         5,
         NON_STRIKER_AT - Vec3::Z * step,
         PI,
@@ -591,9 +602,23 @@ fn non_striker(t: f32) -> Figure {
             clock: t,
             ..Pose::default()
         },
-    );
-    f.paint.hairdo = figure::part::HAIRDOS;
-    f
+    ))
+}
+
+/// The batter `f`'s gloves, the left then the right, each round a handle
+/// at a point and running a way toward the blade.
+pub fn gloves(f: &Figure, holds: [(Vec3, Vec3); 2]) -> [Placed; 2] {
+    let elbows = [Joint::LeftElbow, Joint::RightElbow];
+    std::array::from_fn(|i| {
+        let (at, along) = holds[i];
+        let y = along.normalize_or(Vec3::NEG_Y);
+        let elbow = figure::joint(f, elbows[i]).map_or(at + Vec3::Y, |a| a.translation.into());
+        let z = (elbow - at)
+            .reject_from_normalized(y)
+            .normalize_or(y.any_orthonormal_vector());
+        let turn = Quat::from_mat3(&Mat3::from_cols(y.cross(z), y, z));
+        Placed::held(art::GLOVES[i], at, turn)
+    })
 }
 
 /// The glove cuffs bridge the wrist joints to the palms on the handle.
@@ -603,12 +628,7 @@ pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose, first_person: 
     let Hands::Reach(reach) = f.pose.hands else {
         return;
     };
-    let (top, bottom) = pose.hands();
-    let (left, right) = if f.yaw < 0.0 {
-        (top, bottom)
-    } else {
-        (bottom, top)
-    };
+    let [left, right] = pose.held(if f.yaw < 0.0 { Hand::Right } else { Hand::Left });
     for (shoulder, palm, pole) in [
         (Joint::LeftShoulder, left, reach.left_elbow),
         (Joint::RightShoulder, right, reach.right_elbow),
@@ -832,36 +852,13 @@ fn cap(out: &mut Vec<Instance>, f: &Figure) {
     );
 }
 
-/// Attach the pads to the posed legs so they follow even a kneeling sweep.
-pub fn batting_kit(out: &mut Vec<Instance>, f: &Figure, hips: f32, look: f32) {
-    shoes(out, f);
-    jersey(out, f);
-    let at = |j| figure::joint(f, j).map(|a| Vec3::from(a.translation));
-    let front = Quat::from_rotation_y(f.yaw + hips) * Vec3::Z;
-    for (ankle, knee) in [
-        (Joint::LeftFoot, Joint::LeftKnee),
-        (Joint::RightFoot, Joint::RightKnee),
-    ] {
-        if let (Some(a), Some(k)) = (at(ankle), at(knee)) {
-            // A trailing shin rolls outwards as it approaches the turf.
-            let low = smooth((0.40 - (k.y - a.y)) / 0.24);
-            let face = front.lerp(Quat::from_rotation_y(f.yaw) * Vec3::Z - Vec3::Z * 0.6, low);
-            crate::kit::pad(out, a, k, face);
-        }
-    }
-    // The rig's hand joints are at the wrists. Cover the fingers beyond
-    // them while the rest of the glove stays registered to the bat.
-    for hand in [Joint::LeftHand, Joint::RightHand] {
-        glove(out, f, hand, false);
-    }
-    if let Some(head) = at(Joint::Head) {
-        crate::kit::helmet(out, head, f.yaw + look, f.paint.bottom);
-    }
-}
-
 /// What the figures carry: the non-striker's bat, the keeper's gloves,
-/// the umpire's hat.
-pub fn carried(figures: &[Figure], keeper: Option<usize>) -> Vec<Instance> {
+/// the umpire's hat; and into `models`, the non-striker's gloves.
+pub fn carried(
+    figures: &[Figure],
+    keeper: Option<usize>,
+    models: &mut Vec<Placed>,
+) -> Vec<Instance> {
     let mut out = Vec::new();
     let at = |f: &Figure, j: Joint| figure::joint(f, j).map(|a| Vec3::from(a.translation));
     // Fielders, then the bowler without a cap, the umpire and non-striker.
@@ -874,17 +871,16 @@ pub fn carried(figures: &[Figure], keeper: Option<usize>) -> Vec<Instance> {
         }
     }
     if let Some(ns) = figures.last()
-        && let Some(hand) = at(ns, Joint::RightHand)
+        && let (Some(free), Some(hand)) = (at(ns, Joint::LeftHand), at(ns, Joint::RightHand))
     {
-        batting_kit(&mut out, ns, 0., 0.);
-        out.extend(bat(
-            &BatPose {
-                grip: hand,
-                along: Vec3::new(0.25, -0.9, -0.3),
-                face: Vec3::NEG_Z,
-            },
-            false,
-        ));
+        let pose = BatPose {
+            grip: hand,
+            along: Vec3::new(0.25, -0.9, -0.3),
+            face: Vec3::NEG_Z,
+        };
+        out.extend(bat(&pose));
+        let ahead = Quat::from_rotation_y(ns.yaw) * Vec3::Z;
+        models.extend(gloves(ns, [(free, ahead), (hand, pose.along)]));
     }
     if let Some(ump) = figures.get(figures.len().wrapping_sub(2))
         && let Some(head) = at(ump, Joint::Head)
@@ -921,44 +917,38 @@ pub fn carried(figures: &[Figure], keeper: Option<usize>) -> Vec<Instance> {
     }
     if let Some(k) = keeper.and_then(|k| figures.get(k)) {
         for hand in [Joint::LeftHand, Joint::RightHand] {
-            glove(&mut out, k, hand, true);
+            glove(&mut out, k, hand);
         }
     }
     out
 }
 
-fn glove(out: &mut Vec<Instance>, f: &Figure, hand: Joint, keeper: bool) {
+/// A keeper's glove on `hand`.
+fn glove(out: &mut Vec<Instance>, f: &Figure, hand: Joint) {
     let Some(joint) = figure::joint(f, hand) else {
         return;
     };
     let (_, turn, wrist) = joint.to_scale_rotation_translation();
     let axes = [turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z];
-    let size = if keeper {
-        Vec3::new(0.132, 0.183, 0.10)
-    } else {
-        Vec3::new(0.102, 0.144, 0.085)
-    };
     out.push(
         oriented(
             Shape::Rounded,
             wrist + axes[1] * 0.067,
             axes,
-            size,
+            Vec3::new(0.132, 0.183, 0.10),
             WHITE,
             Material::Fabric,
         )
         .with_surface(art::surface::GLOVE),
     );
-    if keeper {
-        out.push(along(
-            Shape::Cylinder,
-            wrist - axes[1] * 0.062,
-            wrist,
-            0.123,
-            f.paint.bottom,
-            Material::Fabric,
-        ));
-    }
+    out.push(along(
+        Shape::Cylinder,
+        wrist - axes[1] * 0.062,
+        wrist,
+        0.123,
+        f.paint.bottom,
+        Material::Fabric,
+    ));
 }
 
 #[cfg(test)]
@@ -967,7 +957,6 @@ mod tests {
     use crate::swing;
     use game::innings::Innings;
     use game::shot::{self, Key, Shot};
-    use game::stance::Hand;
     use game::umpire::Dismissal;
 
     #[test]
@@ -1153,6 +1142,43 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn each_glove_grips_the_handle_on_its_own_arm() {
+        art::installed();
+        for hand in [Hand::Right, Hand::Left] {
+            let stance = Stance::new(hand);
+            let (pose, body) = swing::play(&stance, None, None, -2.0);
+            let f = batter(&stance, &pose, &body);
+            let pair = gloves(&f, pose.held(hand).map(|p| (p, pose.along)));
+            for (glove, wrist, elbow) in [
+                (&pair[0], Joint::LeftHand, Joint::LeftElbow),
+                (&pair[1], Joint::RightHand, Joint::RightElbow),
+            ] {
+                let at = |j| -> Vec3 { figure::joint(&f, j).unwrap().translation.into() };
+                let off = glove.at.distance(at(wrist));
+                assert!(off < 0.1, "{hand:?} {wrist:?} is {off} from its glove");
+                assert!((glove.turn * Vec3::Y).dot(pose.along.normalize()) > 0.999);
+                assert!((glove.turn * Vec3::Z).dot(at(elbow) - glove.at) > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn both_batters_wear_helmets_in_their_sides_colours() {
+        art::installed();
+        let sides = Sides::drawn(crate::nation::Nation::SouthAfrica, 0);
+        let stance = Stance::new(Hand::Right);
+        let (pose, body) = swing::play(&stance, None, None, -2.0);
+        let striker = dressed(batter(&stance, &pose, &body), sides.batting.strip());
+        let mut innings = Innings::new(Default::default(), Hand::Right, 0);
+        let d = innings.bowl();
+        let figures = others(&d.field, d.bowler, None, sides, -1.0);
+        for f in [&striker, figures.last().unwrap()] {
+            assert_eq!(f.character, art::BATTER);
+            assert_eq!(f.paint.hair, sides.batting.strip().trousers);
         }
     }
 

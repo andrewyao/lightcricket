@@ -3,7 +3,20 @@
 //! web client fetches them apart from the wasm.
 
 use lightrender::assets::{self, Assets, Installed};
-use lightrender::figure::BadAsset;
+use lightrender::figure::{BadAsset, Character};
+use lightrender::{ModelId, ModelInfo};
+
+/// The body in pads and a helmet, second in the figures file. Its helmet
+/// takes `Paint::hair`, and it has no hands: `GLOVES` close round the bat.
+pub const BATTER: Character = Character::Woman;
+
+/// The left glove, then the right, each gripping a handle through its
+/// origin: +Y toward the blade, +Z toward the wrist.
+pub const GLOVES: [ModelId; 2] = [ModelId(0), ModelId(1)];
+
+/// Small enough to ship in the wasm.
+const GLOVE_MODELS: &[u8] = include_bytes!("gloves.bin");
+const GLOVE_INFO: [ModelInfo; 2] = [ModelInfo::plain("glove-l"), ModelInfo::plain("glove-r")];
 
 /// Where the web client fetches the people, relative to the page.
 pub const URL: &str = env!("CRICKET_URL_FIGURES");
@@ -24,7 +37,6 @@ pub mod surface {
     pub const CROWD: u8 = 3;
     pub const WILLOW: u8 = 4;
     pub const DECAL: u8 = 5;
-    pub const PADDING: u8 = 6;
     pub const GLOVE: u8 = 7;
     pub const BALL: u8 = 8;
     pub const GLASS: u8 = 9;
@@ -51,8 +63,8 @@ pub fn install(figures: &[u8]) -> Result<Installed, BadAsset> {
     assets::install(Assets {
         figures,
         beasts: NO_BEASTS,
-        models: &[],
-        info: &[],
+        models: &[GLOVE_MODELS],
+        info: &GLOVE_INFO,
         surfaces: Some(SURFACES),
     })
 }

@@ -9,3 +9,10 @@
   cargo run -p lightrender --example trim_figures -- in.bin figures.bin \
       --bodies 1 --halve 1 --clips Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Sprint_Loop,Jump_Loop
   ```
+
+  The second body in it is the batter, in shirt, pads and helmet. His
+  clothes and kit are Mint's Cricket Player Character, Cricket Helmet and
+  Cricket Pads (<https://mint.gg/free-3d-models/collection/cricket>), CC0
+  1.0, on the man's skeleton, with the man's head and trousers.
+  `scripts/bake-batter.sh` fetches them and adds him. It also bakes his
+  gloves, `../src/gloves.bin`, which ship inside the wasm.
