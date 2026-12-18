@@ -82,6 +82,8 @@
       .controls .head { font-weight: 700; }
       .controls .what { color: var(--muted); }
       #pad.easy .zone[data-key="left"], #pad.easy .zone[data-key="right"], #pad:not(.easy) .zone[data-key="any"] { display: none; }
+      #menu:not(.two) .two-only, #menu.two .one-only { display: none !important; }
+      #break-result { font-size: 20px; font-weight: 700; margin: 4px 0 8px; }
       #result { font-size: 26px; font-weight: 800; margin: 4px 0 8px; }
     </style>
   </head>
@@ -125,8 +127,13 @@
     </div>
     <div id="menu" class="card panel hidden">
       <h1>Light Cricket</h1>
-      <p class="desktop-only">Pick your side and you're at the crease, chasing a target set by a rival drawn at random. Five bowlers share the overs: an opening quick, a swing bowler, a seamer, an off-spinner and a leg-spinner. Ten wickets in ten overs, five in five, three in two.</p>
-      <div class="row"><span class="label">Your side</span>
+      <div class="row"><span class="label">Players</span>
+        <button data-players="1">1 Player</button>
+        <button data-players="2">2 Players</button>
+      </div>
+      <p class="desktop-only one-only">Pick your side and you're at the crease, chasing a target set by a rival drawn at random. Five bowlers share the overs: an opening quick, a swing bowler, a seamer, an off-spinner and a leg-spinner. Ten wickets in ten overs, five in five, three in two.</p>
+      <p class="desktop-only two-only">Player 1 bats first and sets the target. Player 2 then chases it with the same overs, wickets and level. Pick two different countries.</p>
+      <div class="row"><span class="label"><span class="one-only">Your side</span><span class="two-only">Player 1</span></span>
         <select id="nation">
           <option value="australia">Australia</option>
           <option value="england">England</option>
@@ -137,15 +144,31 @@
           <option value="sri-lanka">Sri Lanka</option>
           <option value="west-indies">West Indies</option>
         </select>
+        <select id="hand">
+          <option value="right">Right hand</option>
+          <option value="left">Left hand</option>
+        </select>
+      </div>
+      <div class="row two-only"><span class="label">Player 2</span>
+        <select id="nation2">
+          <option value="australia">Australia</option>
+          <option value="england">England</option>
+          <option value="india">India</option>
+          <option value="new-zealand">New Zealand</option>
+          <option value="pakistan">Pakistan</option>
+          <option value="south-africa">South Africa</option>
+          <option value="sri-lanka">Sri Lanka</option>
+          <option value="west-indies">West Indies</option>
+        </select>
+        <select id="hand2">
+          <option value="right">Right hand</option>
+          <option value="left">Left hand</option>
+        </select>
       </div>
       <div class="row"><span class="label">Level</span>
         <button data-difficulty="easy">Easy <kbd>1</kbd></button>
         <button data-difficulty="medium">Medium <kbd>2</kbd></button>
         <button data-difficulty="hard">Hard <kbd>3</kbd></button>
-      </div>
-      <div class="row"><span class="label">Batting</span>
-        <button data-hand="right">Right <kbd>R</kbd></button>
-        <button data-hand="left">Left <kbd>L</kbd></button>
       </div>
       <div class="row"><span class="label">Overs</span>
         <button data-overs="2">2</button>
@@ -154,9 +177,8 @@
       </div>
       <div id="controls" class="controls desktop-only"></div>
       <dl class="help desktop-only">
-        <dt><kbd>⇧ Shift</kbd> + click</dt><dd>Play it softly (desktop only)</dd>
         <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Nudge your stance across</dd>
-        <dt>Timing</dt><dd>The marker slides down as the ball comes. Try to hit the greenest part of the band.</dd>
+        <dt>Timing</dt><dd>Hit the greenest part of the band.</dd>
       </dl>
       <button id="play" class="go">Play <kbd>Space</kbd></button>
     </div>
@@ -165,6 +187,11 @@
       <p>The ball waits where it was.</p>
       <button id="resume" class="go">Resume <kbd>Space</kbd></button>
       <button id="quit" class="quit">Quit to menu <kbd>Q</kbd></button>
+    </div>
+    <div id="break" class="card panel hidden">
+      <h1>Innings break</h1>
+      <div id="break-result"></div>
+      <button id="next" class="go">Player 2, take guard <kbd>Space</kbd></button>
     </div>
     <div id="over" class="card panel hidden">
       <h1>Stumps</h1>

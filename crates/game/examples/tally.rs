@@ -201,9 +201,9 @@ fn main() {
     let mut scores = Vec::new();
     for seed in 0..chases {
         let mut inn = Innings::of(format, difficulty, hand, 10_000 + seed);
-        let target = inn.target;
+        let target = inn.target.expect("a chase has a target");
         // Batting on regardless, to see the whole innings.
-        inn.target = u16::MAX;
+        inn.target = None;
         while inn.status() == game::innings::Status::Batting {
             let d = inn.bowl();
             let shot = ideal(&d.flight, &stance).map(|(at, stroke)| Shot {
@@ -228,7 +228,7 @@ fn main() {
         } else {
             " without running"
         },
-        Innings::of(format, difficulty, hand, 0).target,
+        difficulty.target(format),
         100.0 * won as f32 / chases as f32,
         scores[scores.len() / 10],
         scores[scores.len() * 3 / 10],

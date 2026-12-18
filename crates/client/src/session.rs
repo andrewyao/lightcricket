@@ -28,9 +28,15 @@ pub enum Input {
     /// Quit to the menu.
     Back,
     Difficulty(Difficulty),
+    /// How Player 1 (or the one player) bats.
     Hand(Hand),
-    /// The side you bat for.
+    /// How Player 2 bats.
+    Hand2(Hand),
+    /// The side you bat for: Player 1's, in a two-player match.
     Nation(Nation),
+    /// Player 2's side.
+    Rival(Nation),
+    Players(Players),
     /// How many overs the next game lasts.
     Overs(u8),
     /// Whether the batters run between the wickets next game.
@@ -46,7 +52,18 @@ pub enum Phase {
         start: f64,
         cuts: Vec<Cut>,
     },
+    /// Between the two innings of a two-player match.
+    Break,
     Over,
+}
+
+/// One player chasing a target the game sets, or two: the first sets it,
+/// the second chases it.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Players {
+    #[default]
+    One,
+    Two,
 }
 
 /// Something to hear.
@@ -88,11 +105,16 @@ const BANNER: f32 = 1.6;
 #[derive(Clone, Debug)]
 pub struct Session {
     pub difficulty: Difficulty,
-    pub hand: Hand,
+    pub players: Players,
+    /// How Player 1 and Player 2 bat. One player bats the first way.
+    pub hands: [Hand; 2],
     pub format: Format,
-    /// You bat; a rival drawn each game bowls.
+    /// Who bats now and who bowls. With one player, you bat and a rival
+    /// drawn each game bowls; with two, the sides swap at the break.
     pub sides: Sides,
     pub innings: Innings,
+    /// Player 1's innings, once it is over.
+    pub first: Option<Innings>,
     pub stance: Stance,
     pub delivery: Delivery,
     /// The clock when the ball leaves the hand.
@@ -117,10 +139,12 @@ impl Session {
         let delivery = innings.bowl();
         Session {
             difficulty,
-            hand,
+            players: Players::One,
+            hands: [hand; 2],
             format,
             sides: Sides::drawn(Nation::default(), seed),
             innings,
+            first: None,
             stance: Stance::new(hand),
             delivery,
             release: 0.0,
@@ -144,19 +168,62 @@ impl Session {
             .seed
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
-        self.innings = Innings::of(self.format, self.difficulty, self.hand, self.seed);
+        // A match always starts with Player 1 batting.
+        if self.first.take().is_some() {
+            self.sides = self.swapped();
+        }
+        let [hand, _] = self.hands;
+        self.innings = match self.players {
+            Players::One => Innings::of(self.format, self.difficulty, hand, self.seed),
+            Players::Two => Innings::setting(self.format, self.difficulty, hand, self.seed),
+        };
         self.next_ball(now);
     }
 
+    /// Player 2 takes guard, chasing one more than Player 1 made, off the
+    /// same balls.
+    fn second_innings(&mut self, now: f64) {
+        let Some(first) = &self.first else { return };
+        let target = first.runs + 1;
+        self.sides = self.swapped();
+        self.innings = Innings::of(self.format, self.difficulty, self.hands[1], self.seed);
+        self.innings.target = Some(target);
+        self.next_ball(now);
+    }
+
+    fn swapped(&self) -> Sides {
+        Sides {
+            batting: self.sides.fielding,
+            fielding: self.sides.batting,
+        }
+    }
+
+    /// Player 1's side and Player 2's, whoever is batting.
+    pub fn match_sides(&self) -> Sides {
+        if self.first.is_some() {
+            self.swapped()
+        } else {
+            self.sides
+        }
+    }
+
     fn next_ball(&mut self, now: f64) {
-        if self.innings.status() != Status::Batting {
-            self.phase = Phase::Over;
-            return;
+        match self.innings.status() {
+            Status::Batting => {}
+            Status::Closed if self.first.is_none() => {
+                self.first = Some(self.innings.clone());
+                self.phase = Phase::Break;
+                return;
+            }
+            _ => {
+                self.phase = Phase::Over;
+                return;
+            }
         }
         self.delivery = self.innings.bowl();
         let (_, run) = run_up(self.delivery.bowler);
         self.release = now + PAUSE + f64::from(run);
-        self.stance = Stance::new(self.hand);
+        self.stance = Stance::new(self.innings.hand);
         self.shot = None;
         self.played = None;
         self.eyes = Eyes::new();
@@ -168,12 +235,34 @@ impl Session {
         let t = self.ball_time(now);
         match (&self.phase, input) {
             (_, Input::Back) => {
-                self.sides = Sides::drawn(self.sides.batting, self.seed);
+                self.sides = self.match_sides();
+                self.first = None;
+                if self.players == Players::One {
+                    self.sides = Sides::drawn(self.sides.batting, self.seed);
+                }
                 self.phase = Phase::Menu;
             }
             (Phase::Menu, Input::Difficulty(d)) => self.difficulty = d,
-            (Phase::Menu, Input::Hand(h)) => self.hand = h,
-            (Phase::Menu, Input::Nation(n)) => self.sides = Sides::drawn(n, self.seed),
+            (Phase::Menu, Input::Hand(h)) => self.hands[0] = h,
+            (Phase::Menu, Input::Hand2(h)) => self.hands[1] = h,
+            (Phase::Menu, Input::Players(p)) => {
+                self.players = p;
+                if p == Players::One {
+                    self.sides = Sides::drawn(self.sides.batting, self.seed);
+                }
+            }
+            (Phase::Menu, Input::Nation(n)) => match self.players {
+                Players::One => self.sides = Sides::drawn(n, self.seed),
+                // Picking the other player's side swaps the two over.
+                Players::Two if n == self.sides.fielding => self.sides = self.swapped(),
+                Players::Two => self.sides.batting = n,
+            },
+            (Phase::Menu, Input::Rival(n)) if self.players == Players::Two => {
+                if n != self.sides.batting {
+                    self.sides.fielding = n;
+                }
+            }
+            (Phase::Break, Input::Go) => self.second_innings(now),
             (Phase::Menu | Phase::Over, Input::Overs(n)) if Format::OVERS.contains(&n) => {
                 self.format.overs = n;
             }
@@ -225,7 +314,7 @@ impl Session {
                 }
                 Vec::new()
             }
-            Phase::Menu | Phase::Over => Vec::new(),
+            Phase::Menu | Phase::Break | Phase::Over => Vec::new(),
         }
     }
 
@@ -266,6 +355,44 @@ impl Session {
             }
         }
         out
+    }
+
+    /// How the game ended, naming the side that won.
+    pub fn result(&self) -> String {
+        let i = &self.innings;
+        let side = self.sides.batting.name();
+        let Some(first) = &self.first else {
+            let needed = i.needed().unwrap_or(0);
+            let target = i.target.unwrap_or(0);
+            return match i.status() {
+                Status::Won => format!("{side} win! {} off {} balls", i.runs, i.balls),
+                Status::Lost if i.wickets >= i.format.wickets() => {
+                    format!("All out for {}, {needed} short", i.runs)
+                }
+                Status::Lost => format!("{needed} short of {target}: out of balls"),
+                Status::Batting | Status::Closed => String::new(),
+            };
+        };
+        let other = self.sides.fielding.name();
+        match i.status() {
+            Status::Won => {
+                let wickets = i.format.wickets() - i.wickets;
+                let balls = i.balls_left();
+                format!(
+                    "{side} win! Player 2 won by {wickets} wicket{} with {balls} ball{} left",
+                    plural(u16::from(wickets)),
+                    plural(u16::from(balls)),
+                )
+            }
+            Status::Lost if i.runs == first.runs => {
+                format!("A tie! {side} and {other} both made {}", i.runs)
+            }
+            Status::Lost => {
+                let by = first.runs - i.runs;
+                format!("{other} win! Player 1 won by {by} run{}", plural(by))
+            }
+            Status::Batting | Status::Closed => String::new(),
+        }
     }
 
     /// The headline for the ball, once it is dead.
@@ -383,6 +510,10 @@ impl Session {
     }
 }
 
+fn plural(n: u16) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
 /// Boundaries and wickets: caught, LBW, bowled.
 fn worth_a_replay(outcome: Outcome) -> bool {
     matches!(outcome, Outcome::Four | Outcome::Six | Outcome::Out(_))
@@ -496,6 +627,67 @@ mod tests {
             s.input(Input::Go, 0.0);
             assert_eq!(s.sides, shown, "seed {seed}");
         }
+    }
+
+    /// Plays every ball of the innings left alone, and its replays.
+    fn leave_the_innings(s: &mut Session, now: &mut f64) {
+        while matches!(s.phase, Phase::Ball | Phase::Replay { .. }) {
+            *now += 1.0 / 30.0;
+            s.tick(*now);
+            assert!(*now < 2000.0, "the innings ends");
+        }
+    }
+
+    #[test]
+    fn player_two_chases_what_player_one_set_with_the_same_limits() {
+        let mut s = Session::new(7);
+        s.input(Input::Players(Players::Two), 0.0);
+        s.input(Input::Nation(Nation::India), 0.0);
+        s.input(Input::Rival(Nation::England), 0.0);
+        s.input(Input::Hand2(Hand::Left), 0.0);
+        s.input(Input::Difficulty(Difficulty::Hard), 0.0);
+        s.input(Input::Go, 0.0);
+        assert_eq!(s.innings.target, None, "Player 1 sets the target");
+        assert_eq!(s.sides.batting, Nation::India);
+        let mut now = 0.0;
+        leave_the_innings(&mut s, &mut now);
+        assert_eq!(s.phase, Phase::Break);
+        let made = s.first.as_ref().expect("Player 1's innings is kept").runs;
+        assert_eq!(made, 0, "every ball left alone");
+        s.first.as_mut().unwrap().runs = 12;
+        let first = s.first.clone().unwrap();
+        s.input(Input::Go, now);
+        assert_eq!(s.phase, Phase::Ball);
+        assert_eq!(s.innings.target, Some(first.runs + 1));
+        assert_eq!(s.innings.format, first.format);
+        assert_eq!(s.innings.difficulty, Difficulty::Hard);
+        assert_eq!(s.innings.hand, Hand::Left);
+        assert_eq!(s.stance.hand, Hand::Left);
+        assert_eq!(s.sides.batting, Nation::England);
+        assert_eq!(s.sides.fielding, Nation::India);
+        leave_the_innings(&mut s, &mut now);
+        assert_eq!(s.phase, Phase::Over);
+        assert_eq!(s.result(), "India win! Player 1 won by 12 runs");
+        // Again: Player 1 bats first once more.
+        s.input(Input::Go, now);
+        assert_eq!(s.sides.batting, Nation::India);
+        assert_eq!(s.innings.target, None);
+    }
+
+    #[test]
+    fn two_players_never_bat_for_the_same_side() {
+        let mut s = Session::new(1);
+        s.input(Input::Players(Players::Two), 0.0);
+        let Sides { batting, fielding } = s.sides;
+        assert_ne!(batting, fielding);
+        s.input(Input::Rival(batting), 0.0);
+        assert_eq!(
+            s.sides.fielding, fielding,
+            "Player 2 can't take Player 1's side"
+        );
+        s.input(Input::Nation(fielding), 0.0);
+        assert_eq!(s.sides.batting, fielding, "picking the other's side swaps");
+        assert_eq!(s.sides.fielding, batting);
     }
 
     #[test]

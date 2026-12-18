@@ -14,9 +14,9 @@ use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEven
 
 use client::frame;
 use client::nation::Nation;
-use client::session::{CENTRE, Hint, Input, Phase, Session, Sound};
+use client::session::{CENTRE, Hint, Input, Phase, Players, Session, Sound};
 use game::difficulty::Difficulty;
-use game::innings::{Format, Status};
+use game::innings::Format;
 use game::shot::Key;
 use game::stance::Hand;
 
@@ -146,9 +146,8 @@ fn hit_key(code: &str, level: Difficulty) -> Option<Key> {
     Some(match (level, code) {
         (Difficulty::Easy, "Space") => Key::Any,
         (_, "Space") => Key::Straight,
-        (Difficulty::Medium, "KeyQ" | "KeyW") => Key::Left,
-        (Difficulty::Hard, "KeyQ") => Key::Left,
-        (Difficulty::Hard, "KeyW") => Key::Straight,
+        (Difficulty::Medium | Difficulty::Hard, "KeyQ") => Key::Left,
+        (Difficulty::Medium | Difficulty::Hard, "KeyW") => Key::Straight,
         (Difficulty::Medium | Difficulty::Hard, "KeyE") => Key::Right,
         _ => return None,
     })
@@ -196,23 +195,11 @@ fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase) -> Option<Input> {
 fn controls(level: Difficulty) -> String {
     let rows: &[[&str; 4]] = match level {
         Difficulty::Easy => &[
-            ["", "Hit: the ball picks the way", "", ""],
             ["Keyboard", "<kbd>Space</kbd>", "", ""],
             ["Mouse", "Either button", "", ""],
             ["Mobile", "The Hit button", "", ""],
         ],
-        Difficulty::Medium => &[
-            ["", "Hit towards left", "Straight", "Hit towards right"],
-            [
-                "Keyboard",
-                "<kbd>W</kbd>",
-                "<kbd>Space</kbd>",
-                "<kbd>E</kbd>",
-            ],
-            ["Mouse", "Left", "", "Right"],
-            ["Mobile", "Left button", "", "Right button"],
-        ],
-        Difficulty::Hard => &[
+        Difficulty::Medium | Difficulty::Hard => &[
             ["", "Hit towards left", "Straight", "Hit towards right"],
             [
                 "Keyboard",
@@ -224,12 +211,17 @@ fn controls(level: Difficulty) -> String {
             ["Mobile", "Left button", "", "Right button"],
         ],
     };
-    let cols = if level == Difficulty::Easy { 2 } else { 4 };
+    // Easy has one way to hit, so no header row naming the ways.
+    let (cols, head) = if level == Difficulty::Easy {
+        (2, false)
+    } else {
+        (4, true)
+    };
     let mut html = String::new();
     for (i, row) in rows.iter().enumerate() {
         for (j, cell) in row[..cols].iter().enumerate() {
             let class = match (i, j) {
-                (0, _) => "head",
+                (0, _) if head => "head",
                 (_, 0) => "what",
                 _ => "",
             };
@@ -243,10 +235,7 @@ fn controls(level: Difficulty) -> String {
 fn keys_hint(level: Difficulty) -> &'static str {
     match level {
         Difficulty::Easy => "<kbd>Space</kbd> or click to hit",
-        Difficulty::Medium => {
-            "<kbd>W</kbd> left · <kbd>Space</kbd> straight · <kbd>E</kbd> right, or click left · right"
-        }
-        Difficulty::Hard => {
+        Difficulty::Medium | Difficulty::Hard => {
             "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or click left · right"
         }
     }
@@ -392,19 +381,30 @@ fn listen(app: &Rc<RefCell<App>>) {
 
     let a = app.clone();
     let picked = Closure::<dyn FnMut(web_sys::Event)>::new(move |e: web_sys::Event| {
-        let Some(n) = e
+        let Some(list) = e
             .target()
             .and_then(|t| t.dyn_into::<web_sys::HtmlSelectElement>().ok())
-            .filter(|s| s.id() == "nation")
-            .and_then(|s| Nation::from_slug(&s.value()))
         else {
             return;
         };
-        a.borrow_mut().input(Input::Nation(n));
+        let value = list.value();
+        let hand = if value == "left" {
+            Hand::Left
+        } else {
+            Hand::Right
+        };
+        let i = match (list.id().as_str(), Nation::from_slug(&value)) {
+            ("hand", _) => Input::Hand(hand),
+            ("hand2", _) => Input::Hand2(hand),
+            ("nation", Some(n)) => Input::Nation(n),
+            ("nation2", Some(n)) => Input::Rival(n),
+            _ => return,
+        };
+        a.borrow_mut().input(i);
     });
     document()
         .add_event_listener_with_callback("change", picked.as_ref().unchecked_ref())
-        .expect("the country list can be heard");
+        .expect("the menu lists can be heard");
     picked.forget();
 
     let a = app.clone();
@@ -437,17 +437,23 @@ fn listen(app: &Rc<RefCell<App>>) {
             app.input(Input::Overs(n));
             return;
         }
+        if let Some(players) = el.get_attribute("data-players") {
+            let p = if players == "2" {
+                Players::Two
+            } else {
+                Players::One
+            };
+            a.borrow_mut().input(Input::Players(p));
+            return;
+        }
         let i = match (
             el.get_attribute("data-difficulty").as_deref(),
-            el.get_attribute("data-hand").as_deref(),
             el.id().as_str(),
         ) {
-            (Some("easy"), _, _) => Input::Difficulty(Difficulty::Easy),
-            (Some("medium"), _, _) => Input::Difficulty(Difficulty::Medium),
-            (Some("hard"), _, _) => Input::Difficulty(Difficulty::Hard),
-            (_, Some("right"), _) => Input::Hand(Hand::Right),
-            (_, Some("left"), _) => Input::Hand(Hand::Left),
-            (_, _, "play" | "again") => Input::Go,
+            (Some("easy"), _) => Input::Difficulty(Difficulty::Easy),
+            (Some("medium"), _) => Input::Difficulty(Difficulty::Medium),
+            (Some("hard"), _) => Input::Difficulty(Difficulty::Hard),
+            (_, "play" | "again" | "next") => Input::Go,
             _ => return,
         };
         let mut app = a.borrow_mut();
@@ -702,29 +708,58 @@ fn put_html(app: &mut App, id: &str, html: String) {
     app.shown.push((key, html));
 }
 
+/// Sets the country list `id` to `side`, with `taken` greyed out.
+fn sync_list(id: &str, side: Nation, taken: Option<Nation>) {
+    let Some(list) = document()
+        .get_element_by_id(id)
+        .and_then(|e| e.dyn_into::<web_sys::HtmlSelectElement>().ok())
+    else {
+        return;
+    };
+    if list.value() != side.slug() {
+        list.set_value(side.slug());
+    }
+    let Ok(options) = list.query_selector_all("option") else {
+        return;
+    };
+    for k in 0..options.length() {
+        if let Some(o) = options
+            .item(k)
+            .and_then(|o| o.dyn_into::<web_sys::Element>().ok())
+        {
+            let off = taken.is_some_and(|t| o.get_attribute("value").as_deref() == Some(t.slug()));
+            if o.has_attribute("disabled") != off {
+                let _ = o.toggle_attribute_with_force("disabled", off);
+            }
+        }
+    }
+}
+
 fn hud(app: &mut App, now: f64) {
     let s = &app.session;
     let phase = s.phase.clone();
     let menu = matches!(phase, Phase::Menu);
     let over = matches!(phase, Phase::Over);
+    let between = matches!(phase, Phase::Break);
+    let two = s.players == Players::Two;
     let replay = matches!(phase, Phase::Replay { .. });
     let i = &s.innings;
     let score = format!("{} / {}", i.runs, i.wickets);
-    let chase = if menu {
-        String::new()
-    } else {
-        format!(
-            "Target {} · need {} off {} · {} wicket{} left",
-            i.target,
-            i.needed(),
-            i.balls_left(),
-            i.format.wickets() - i.wickets,
-            if i.format.wickets() - i.wickets == 1 {
-                ""
-            } else {
-                "s"
-            }
-        )
+    let wickets_left = i.format.wickets() - i.wickets;
+    let wickets_left = format!(
+        "{wickets_left} wicket{} left",
+        if wickets_left == 1 { "" } else { "s" }
+    );
+    let chase = match (menu, i.target, i.needed()) {
+        (true, ..) => String::new(),
+        (false, Some(target), Some(needed)) => format!(
+            "Target {target} · need {needed} off {} · {wickets_left}",
+            i.balls_left()
+        ),
+        _ => format!(
+            "Setting the target · {} balls left · {wickets_left}",
+            i.balls_left()
+        ),
     };
     let overs = if menu {
         format!("{} overs", s.format.overs)
@@ -737,12 +772,12 @@ fn hud(app: &mut App, now: f64) {
             s.delivery.style.name
         )
     };
-    let banner = if menu || over {
+    let banner = if menu || over || between {
         String::new()
     } else {
         s.banner(now).unwrap_or_default()
     };
-    let verdict = if menu || over {
+    let verdict = if menu || over || between {
         String::new()
     } else {
         s.verdict(now).unwrap_or_default()
@@ -752,13 +787,18 @@ fn hud(app: &mut App, now: f64) {
     } else {
         String::new()
     };
-    let result = match i.status() {
-        Status::Won => format!("You won! {} off {} balls", i.runs, i.balls),
-        Status::Lost if i.wickets >= i.format.wickets() => {
-            format!("All out for {}, {} short", i.runs, i.needed())
-        }
-        Status::Lost => format!("{} short of {}: out of balls", i.needed(), i.target),
-        Status::Batting => String::new(),
+    let result = s.result();
+    let break_result = match &s.first {
+        Some(f) if between => format!(
+            "{} (Player 1) made {}/{}. {} (Player 2) need {} off {} balls.",
+            s.sides.batting.name(),
+            f.runs,
+            f.wickets,
+            s.sides.fielding.name(),
+            f.runs + 1,
+            f.format.balls()
+        ),
+        _ => String::new(),
     };
     let nudge =
         if matches!(phase, Phase::Ball) && (s.stance.across != 0.0 || s.stance.forward != 0.0) {
@@ -776,22 +816,32 @@ fn hud(app: &mut App, now: f64) {
         } else {
             String::new()
         };
+    let batter = match (two, &s.first) {
+        (false, _) => "",
+        // At the break the board still shows Player 1's innings.
+        (true, None) => "Player 1 · ",
+        (true, Some(_)) if between => "Player 1 · ",
+        (true, Some(_)) => "Player 2 · ",
+    };
     let level = format!(
-        "{} v {} · {} · {}",
+        "{batter}{} v {} · {} · {}",
         s.sides.batting.name(),
         s.sides.fielding.name(),
         s.difficulty.name(),
-        s.hand.name()
+        i.hand.name()
     );
-    let (difficulty, hand, format, ours) = (s.difficulty, s.hand, s.format, s.sides.batting);
+    let ([hand, hand2], format, players) = (s.hands, s.format, s.players);
+    let difficulty = s.difficulty;
+    let mine = s.match_sides();
     let paused = app.clock.paused();
     let pausable = app.pausable();
     meter(s.hint(now));
     show("menu", menu);
     show("over", over);
+    show("break", between);
     show("scoreboard", !menu);
     show("replay-tag", replay);
-    show("keys", !menu && !over);
+    show("keys", !menu && !over && !between);
     show("pad", pausable && !paused);
     show("nudges", matches!(phase, Phase::Ball) && !paused);
     show("pause", pausable && !paused);
@@ -803,6 +853,7 @@ fn hud(app: &mut App, now: f64) {
     put(app, "verdict", verdict);
     put(app, "about", about);
     put(app, "result", result);
+    put(app, "break-result", break_result);
     put(app, "nudge", nudge);
     put(app, "level", level);
     for (d, name) in [
@@ -812,15 +863,33 @@ fn hud(app: &mut App, now: f64) {
     ] {
         mark("data-difficulty", name, d == difficulty);
     }
-    for (h, name) in [(Hand::Right, "right"), (Hand::Left, "left")] {
-        mark("data-hand", name, h == hand);
+    for (id, h) in [("hand", hand), ("hand2", hand2)] {
+        if let Some(list) =
+            element(id).and_then(|e| e.dyn_into::<web_sys::HtmlSelectElement>().ok())
+        {
+            let value = if h == Hand::Left { "left" } else { "right" };
+            if list.value() != value {
+                list.set_value(value);
+            }
+        }
     }
-    if let Some(list) = document()
-        .get_element_by_id("nation")
-        .and_then(|e| e.dyn_into::<web_sys::HtmlSelectElement>().ok())
-        && list.value() != ours.slug()
-    {
-        list.set_value(ours.slug());
+    mark("data-players", "1", players == Players::One);
+    mark("data-players", "2", players == Players::Two);
+    if let Some(e) = element("menu") {
+        let _ = e
+            .class_list()
+            .toggle_with_force("two", players == Players::Two);
+    }
+    // Each list shows its player's side and can't pick the other's.
+    for (id, side, other) in [
+        (
+            "nation",
+            mine.batting,
+            (players == Players::Two).then_some(mine.fielding),
+        ),
+        ("nation2", mine.fielding, Some(mine.batting)),
+    ] {
+        sync_list(id, side, other);
     }
     for id in ["pad", "controls"] {
         if let Some(e) = element(id) {

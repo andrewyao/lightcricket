@@ -239,12 +239,12 @@ pub fn build(
         )
     };
     match session.phase.clone() {
-        Phase::Menu | Phase::Over => {
+        Phase::Menu | Phase::Break | Phase::Over => {
             let delivery = &session.delivery;
             let m = Moment {
                 delivery,
                 played: None,
-                stance: Stance::new(session.hand),
+                stance: Stance::new(session.hands[0]),
                 shot: None,
                 t: -3.5 + (seconds % 1.0) * 0.0,
                 first_person: false,

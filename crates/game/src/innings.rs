@@ -71,6 +71,8 @@ pub enum Status {
     Batting,
     Won,
     Lost,
+    /// A side setting a target has run out of balls or wickets.
+    Closed,
 }
 
 #[derive(Clone, Debug)]
@@ -78,7 +80,8 @@ pub struct Innings {
     pub difficulty: Difficulty,
     pub format: Format,
     pub hand: Hand,
-    pub target: u16,
+    /// What wins; `None` while setting the target for the other side.
+    pub target: Option<u16>,
     pub runs: u16,
     pub wickets: u8,
     pub balls: u8,
@@ -101,7 +104,7 @@ impl Innings {
             difficulty,
             format,
             hand,
-            target: difficulty.target(format),
+            target: Some(difficulty.target(format)),
             runs: 0,
             wickets: 0,
             balls: 0,
@@ -109,6 +112,14 @@ impl Innings {
             wagon: Vec::new(),
             last: None,
             rng: Rng::new(seed),
+        }
+    }
+
+    /// The first innings of a two-player match: no target, it sets one.
+    pub fn setting(format: Format, difficulty: Difficulty, hand: Hand, seed: u64) -> Innings {
+        Innings {
+            target: None,
+            ..Innings::of(format, difficulty, hand, seed)
         }
     }
 
@@ -166,12 +177,12 @@ impl Innings {
     }
 
     pub fn status(&self) -> Status {
-        if self.runs >= self.target {
-            Status::Won
-        } else if self.wickets >= self.format.wickets() || self.balls >= self.format.balls() {
-            Status::Lost
-        } else {
-            Status::Batting
+        let done = self.wickets >= self.format.wickets() || self.balls >= self.format.balls();
+        match self.target {
+            Some(t) if self.runs >= t => Status::Won,
+            Some(_) if done => Status::Lost,
+            None if done => Status::Closed,
+            _ => Status::Batting,
         }
     }
 
@@ -179,8 +190,9 @@ impl Innings {
         self.format.balls().saturating_sub(self.balls)
     }
 
-    pub fn needed(&self) -> u16 {
-        self.target.saturating_sub(self.runs)
+    /// Runs still wanted, when there is a target.
+    pub fn needed(&self) -> Option<u16> {
+        self.target.map(|t| t.saturating_sub(self.runs))
     }
 }
 
@@ -203,9 +215,25 @@ mod tests {
     }
 
     #[test]
+    fn setting_a_target_closes_and_is_never_won_or_lost() {
+        let format = Format {
+            overs: 2,
+            running: true,
+        };
+        let mut innings = Innings::setting(format, Difficulty::Easy, Hand::Right, 4);
+        let stance = Stance::new(Hand::Right);
+        while innings.status() == Status::Batting {
+            let d = innings.bowl();
+            innings.play(&d, stance, None);
+        }
+        assert_eq!(innings.status(), Status::Closed);
+        assert_eq!(innings.needed(), None);
+    }
+
+    #[test]
     fn five_bowlers_bowl_two_overs_each_and_one_over_is_one_bowler() {
         let mut innings = Innings::new(Difficulty::Medium, Hand::Right, 2);
-        innings.target = u16::MAX;
+        innings.target = None;
         let mut overs: Vec<&str> = Vec::new();
         for ball in 0..Format::default().balls() {
             let d = innings.bowl();
@@ -231,7 +259,7 @@ mod tests {
             for running in [true, false] {
                 let format = Format { overs, running };
                 let mut innings = Innings::of(format, Difficulty::Easy, Hand::Right, 3);
-                innings.target = u16::MAX;
+                innings.target = None;
                 let stance = Stance::new(Hand::Right);
                 let mut played = 0;
                 while innings.status() == Status::Batting {
@@ -279,7 +307,7 @@ mod tests {
         for ball in 0..balls {
             if ball % usize::from(Format::default().balls()) == 0 {
                 innings = Innings::new(difficulty, Hand::Right, ball as u64);
-                innings.target = u16::MAX;
+                innings.target = None;
             }
             let d = innings.bowl();
             let shot = ideal(&d.flight, &stance).map(|(at, stroke)| Shot {
