@@ -39,6 +39,10 @@ The app gives haptic feedback when the ball meets the bat, the pads or the stump
 
 The country names only label the sides. The game is not affiliated with any cricket board or tournament, and it shows no real players, teams' logos or sponsors.
 
+## Screenshots
+
+`screenshots/`, in order, for the 6.9-inch iPhone (1320 x 2868). App Store Connect scales them for smaller phones. They are the app's own page, captured in Chrome at that phone's size and safe areas, because the simulator draws the grass too dark.
+
 ## Links
 
 - **Support URL**: https://andrewyao.app/cricket/app/
