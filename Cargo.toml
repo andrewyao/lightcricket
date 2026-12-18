@@ -5,9 +5,9 @@ members = ["crates/game", "crates/art", "crates/client"]
 [workspace.dependencies]
 # The shared renderer, geometry, and audio. `just link` builds against a
 # sibling checkout of ../lightrender instead.
-lightrender = { git = "https://github.com/andrewyao/lightrender", rev = "fd8b13ce7e9e8059d5c64305084294bd317ca244" }
-lightmath = { git = "https://github.com/andrewyao/lightrender", rev = "fd8b13ce7e9e8059d5c64305084294bd317ca244" }
-lightaudio = { git = "https://github.com/andrewyao/lightrender", rev = "fd8b13ce7e9e8059d5c64305084294bd317ca244" }
+lightrender = { git = "https://github.com/andrewyao/lightrender", rev = "9db43210380b25d3c9286ddbbb4faeb4872f81f3" }
+lightmath = { git = "https://github.com/andrewyao/lightrender", rev = "9db43210380b25d3c9286ddbbb4faeb4872f81f3" }
+lightaudio = { git = "https://github.com/andrewyao/lightrender", rev = "9db43210380b25d3c9286ddbbb4faeb4872f81f3" }
 glam = "0.34"
 
 [workspace.package]
@@ -26,3 +26,10 @@ unimplemented = "warn"
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# The web download: one codegen unit and LTO let the optimiser drop and
+# shrink across crates; opt-level "s" trades a little speed for size.
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"

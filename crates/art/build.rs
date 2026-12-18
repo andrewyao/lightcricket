@@ -1,20 +1,18 @@
-//! Native builds embed the assets; the web client fetches them from
-//! `CRICKET_URL_*`, each tagged with a hash of its bytes so a browser never
-//! pairs a new wasm with a stale cached file.
+//! Native builds embed the people; the web client fetches them from
+//! `CRICKET_URL_FIGURES`, tagged with a hash of their bytes so a browser
+//! never pairs a new wasm with a stale cached file.
 
 use std::path::Path;
 
 fn main() {
     let dir = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets");
-    for (key, file) in [("FIGURES", "figures.bin"), ("BEASTS", "beasts.bin")] {
-        let path = dir.join(file);
-        println!("cargo::rerun-if-changed={}", path.display());
-        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        println!(
-            "cargo::rustc-env=CRICKET_URL_{key}=assets/{file}?v={:016x}",
-            fnv1a(&bytes)
-        );
-    }
+    let path = dir.join("figures.bin");
+    println!("cargo::rerun-if-changed={}", path.display());
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    println!(
+        "cargo::rustc-env=CRICKET_URL_FIGURES=assets/figures.bin?v={:016x}",
+        fnv1a(&bytes)
+    );
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {

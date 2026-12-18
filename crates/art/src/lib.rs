@@ -5,18 +5,11 @@
 use lightrender::assets::{self, Assets, Installed};
 use lightrender::figure::BadAsset;
 
-/// One of each asset.
-#[derive(Clone, Copy, Debug)]
-pub struct Files<T> {
-    pub figures: T,
-    pub beasts: T,
-}
+/// Where the web client fetches the people, relative to the page.
+pub const URL: &str = env!("CRICKET_URL_FIGURES");
 
-/// Where the web client fetches each asset, relative to the page.
-pub const URLS: Files<&str> = Files {
-    figures: env!("CRICKET_URL_FIGURES"),
-    beasts: env!("CRICKET_URL_BEASTS"),
-};
+/// An animals file with none: the game draws no animals.
+const NO_BEASTS: &[u8] = b"LSBS\0";
 
 /// Ground and equipment surfaces, by `Instance::with_surface` slot.
 pub mod surface {
@@ -41,29 +34,23 @@ pub mod surface {
 /// WGSL for `surface`'s slots.
 pub const SURFACES: &str = include_str!("surfaces.wgsl");
 
-#[cfg(target_arch = "wasm32")]
-const ORDER: [&str; 2] = [URLS.figures, URLS.beasts];
-
 /// Starts the web client's downloads, as the page opens.
 #[cfg(target_arch = "wasm32")]
 pub fn fetch() {
-    lightrender::web::start(&ORDER);
+    lightrender::web::start(&[URL]);
 }
 
 /// The fetched assets, installed: what a web `Gpu` waits on.
 #[cfg(target_arch = "wasm32")]
 pub async fn ready() -> Result<Installed, lightrender::web::LoadError> {
-    lightrender::web::ready(ORDER, |[figures, beasts]| {
-        install(Files { figures, beasts })
-    })
-    .await
+    lightrender::web::ready([URL], |[figures]| install(figures)).await
 }
 
 /// Parses the assets into lightrender, once.
-pub fn install(files: Files<&[u8]>) -> Result<Installed, BadAsset> {
+pub fn install(figures: &[u8]) -> Result<Installed, BadAsset> {
     assets::install(Assets {
-        figures: files.figures,
-        beasts: files.beasts,
+        figures,
+        beasts: NO_BEASTS,
         models: &[],
         info: &[],
         surfaces: Some(SURFACES),
@@ -71,10 +58,7 @@ pub fn install(files: Files<&[u8]>) -> Result<Installed, BadAsset> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub const EMBEDDED: Files<&[u8]> = Files {
-    figures: include_bytes!("../assets/figures.bin"),
-    beasts: include_bytes!("../assets/beasts.bin"),
-};
+pub const EMBEDDED: &[u8] = include_bytes!("../assets/figures.bin");
 
 /// The embedded assets, installed on the first call.
 #[cfg(not(target_arch = "wasm32"))]
