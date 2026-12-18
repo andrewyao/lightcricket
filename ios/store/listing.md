@@ -3,8 +3,7 @@
 Draft answers for App Store Connect.
 
 - **Name** (30 characters at most): Light Cricket
-- **Fallback name**: Light Cricket: Chase
-- **Subtitle** (30 at most): First-person batting
+- **Subtitle** (30 at most): Offline batting, no ads
 - **Category**: Games, Sports
 - **Price**: Free
 - **Privacy**: Data Not Collected
@@ -13,11 +12,11 @@ Draft answers for App Store Connect.
 
 ## Keywords (100 characters at most)
 
-batting,batsman,bowler,wicket,innings,stadium,overs,spin,pace,chase,bat,ball,sport,offline,3D
+batting,batsman,bowler,wicket,innings,stadium,overs,spin,chase,bat,ball,sport,no wifi,pace,3D
 
 ## Description
 
-Take guard in a packed stadium and chase the target down.
+Take guard in a packed stadium and chase the target down. No Wi-Fi needed, and no ads.
 
 Light Cricket puts you behind the bat. Watch the bowler run in, pick the line, and tap as the marker crosses the green. Time it well and it races to the boundary. Get it wrong and you could be walking back.
 
@@ -28,7 +27,7 @@ Light Cricket puts you behind the bat. Watch the bowler run in, pick the line, a
 - Pass the phone for a two-player match
 - Beat your best score at each level and length
 
-No ads, no purchases, no account. It plays without a connection.
+Play anywhere: on a plane, on the train, with no signal. There are no ads, no purchases and no account.
 
 ## Review notes
 
