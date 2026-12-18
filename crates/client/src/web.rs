@@ -788,42 +788,26 @@ fn hud(app: &mut App, now: f64) {
     let two = s.players == Players::Two;
     let replay = matches!(phase, Phase::Replay { .. });
     let i = &s.innings;
-    let score = format!("{} / {}", i.runs, i.wickets);
+    let score = format!("{}/{}", i.runs, i.wickets);
+    let overs = format!("{}.{}/{} ov", i.balls / 6, i.balls % 6, i.format.overs);
+    let left = i.balls_left();
     let need = match i.needed() {
-        Some(needed) if needed > 0 && !menu => format!("{needed} off {}", i.balls_left()),
-        _ => String::new(),
+        Some(0) => String::new(),
+        Some(needed) => format!("{needed} off {left}"),
+        None if left == 1 => "1 ball left".to_owned(),
+        None => format!("{left} balls left"),
     };
-    let chase = match (menu, i.target) {
-        (true, _) => String::new(),
-        (false, Some(target)) => format!("Target {target}"),
-        (false, None) => format!("Setting the target · {} balls left", i.balls_left()),
+    let aim = match i.target {
+        Some(target) => format!("Target {target}"),
+        None => "Setting the target".to_owned(),
     };
-    let overs = if menu {
-        format!("{} overs", s.format.overs)
-    } else {
-        format!(
-            "Over {}.{} of {} · {}",
-            i.balls / 6,
-            i.balls % 6,
-            i.format.overs,
-            s.delivery.style.name
-        )
-    };
+    let stakes = format!("{aim} · {} · {}", s.difficulty.name(), i.hand.name());
     let banner = if menu || over || between {
         String::new()
     } else {
         s.banner(now).unwrap_or_default()
     };
-    let verdict = if menu || over || between {
-        String::new()
-    } else {
-        s.verdict(now).unwrap_or_default()
-    };
-    let about = if matches!(phase, Phase::Ball) {
-        s.about(now).unwrap_or_default()
-    } else {
-        String::new()
-    };
+    let caption = s.caption(now).unwrap_or_default();
     let result = s.result();
     let (level_of, length) = if over {
         (i.difficulty, i.format.overs)
@@ -846,14 +830,6 @@ fn hud(app: &mut App, now: f64) {
         ),
         _ => String::new(),
     };
-    let batter = match (two, &s.first) {
-        (false, _) => "",
-        // At the break the board still shows Player 1's innings.
-        (true, None) => "Player 1 · ",
-        (true, Some(_)) if between => "Player 1 · ",
-        (true, Some(_)) => "Player 2 · ",
-    };
-    let level = format!("{batter}{} · {}", s.difficulty.name(), i.hand.name());
     let ([hand, hand2], format, players) = (s.hands, s.format, s.players);
     let difficulty = s.difficulty;
     let mine = s.match_sides();
@@ -877,16 +853,14 @@ fn hud(app: &mut App, now: f64) {
     show("paused", paused);
     put(app, "score", score);
     put(app, "need", need);
-    put(app, "chase", chase);
     put(app, "overs", overs);
     put(app, "banner", banner);
-    put(app, "verdict", verdict);
-    put(app, "about", about);
+    put(app, "caption", caption);
     put(app, "result", result);
     put(app, "best", best.clone());
     put(app, "over-best", best);
     put(app, "break-result", break_result);
-    put(app, "level", level);
+    put(app, "stakes", stakes);
     for (d, name) in [
         (Difficulty::Easy, "easy"),
         (Difficulty::Medium, "medium"),

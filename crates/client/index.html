@@ -18,13 +18,14 @@
       .hidden { display: none !important; }
       .panel { background: var(--panel); border-radius: 12px; padding: 10px 14px; backdrop-filter: blur(6px); }
       #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; color: var(--muted); }
-      #scoreboard { position: fixed; top: calc(14px + var(--top)); left: 14px; display: grid; gap: 2px; min-width: 260px; }
-      #score { font-size: 34px; font-weight: 800; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
-      #chase, #overs, #level { color: var(--muted); font-size: 13px; }
-      #about { position: fixed; top: calc(14px + var(--top)); right: 70px; font-weight: 700; }
-      #need { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+      /* As on television: one strip that stays, one caption that changes. */
+      #hud { position: fixed; top: calc(14px + var(--top)); left: 14px; width: 360px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+      #scoreboard { width: 100%; box-sizing: border-box; display: flex; align-items: baseline; gap: 9px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      #score { font-size: 30px; line-height: 1.1; font-weight: 800; }
+      #overs { color: var(--muted); font-size: 14px; }
+      #need { margin-left: auto; font-size: 20px; font-weight: 700; }
+      #caption { font-size: 16px; font-weight: 600; padding: 7px 14px; }
       #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); white-space: nowrap; }
-      #verdict { position: fixed; left: 50%; bottom: 86px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; text-align: center; }
       /* Frames a second and triangles a frame, as in every light app. */
       #perf { position: fixed; right: 10px; bottom: 8px; z-index: 5; font-size: 11px; opacity: 0.5; color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
       /* Two bars, drawn rather than a glyph, which phones turn into an emoji. */
@@ -54,17 +55,15 @@
       /* `touch` is set at load on touch screens and on the first touch. */
       body.touch #pad:not(.hidden), body.touch #nudges:not(.hidden) { display: flex; }
       body.touch #keys { display: none !important; }
-      /* On a phone the words stack under the scoreboard and the slider
+      /* On a phone the strip runs up to the pause button, and the slider
          keeps to the right edge, clear of the field and the buttons. */
-      body.touch #about { top: calc(172px + var(--top)); left: 14px; right: auto; bottom: auto; }
-      body.touch #verdict { top: calc(216px + var(--top)); bottom: auto; max-width: calc(100vw - 84px); }
+      body.touch #hud { width: auto; right: 70px; max-width: 420px; }
       body.touch #banner { top: 38%; }
       body.touch #meter { left: auto; right: 16px; top: 44%; height: min(34vh, 280px); }
       /* Phones get a short menu: no intro, key caps, ten-over game or
          keyboard help. */
       body.touch .desktop-only, body.touch button kbd, body:not(.touch) .touch-only { display: none !important; }
       body.native #perf { display: none; }
-      @media (max-width: 600px) { #scoreboard { min-width: 0; } #score { font-size: 26px; } #about { top: auto; bottom: calc(30vh + 60px); right: 10px; } }
       .card h1 { margin: 0 0 4px; font-size: 38px; color: var(--gold); }
       .card p { margin: 6px 0; color: var(--muted); }
       .row { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
@@ -102,17 +101,16 @@
   <body>
     <canvas id="stage"></canvas>
     <div id="loading">Rolling the pitch…</div>
-    <div id="scoreboard" class="panel hidden">
-      <div id="score"></div>
-      <div id="need"></div>
-      <div id="chase"></div>
-      <div id="overs"></div>
-      <div id="level"></div>
+    <div id="hud">
+      <div id="scoreboard" class="panel hidden">
+        <div id="score"></div>
+        <div id="overs"></div>
+        <div id="need"></div>
+      </div>
+      <div id="caption" class="panel hidden"></div>
     </div>
-    <div id="about" class="panel hidden"></div>
     <button id="pause" class="hidden" aria-label="Pause" title="Pause (Esc)"><span></span><span></span></button>
     <div id="banner" class="hidden"></div>
-    <div id="verdict" class="panel hidden"></div>
     <div id="replay-tag" class="hidden">REPLAY</div>
     <div id="perf"></div>
     <div id="meter" class="hidden">
@@ -198,7 +196,7 @@
     </div>
     <div id="paused" class="card panel hidden">
       <h1>Paused</h1>
-      <p>The ball waits where it was.</p>
+      <p id="stakes"></p>
       <button id="resume" class="go">Resume <kbd>Space</kbd></button>
       <button id="quit" class="quit">Quit to menu <kbd>Q</kbd></button>
     </div>

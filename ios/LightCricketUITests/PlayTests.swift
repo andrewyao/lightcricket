@@ -36,9 +36,11 @@ final class PlayTests: XCTestCase {
         app.terminate()
         open()
         app.buttons["Play"].firstMatch.tap()
-        XCTAssertTrue(text("of 5").waitForExistence(timeout: 15), "the length survives a relaunch")
-        XCTAssertTrue(text("Hard").exists, "the level survives a relaunch")
+        XCTAssertTrue(text("/5 ov").waitForExistence(timeout: 15), "the length survives a relaunch")
         snap("5 hard")
+        app.buttons["Pause"].firstMatch.tap()
+        XCTAssertTrue(text("Hard").waitForExistence(timeout: 5), "the level survives a relaunch")
+        snap("6 paused")
     }
 
     func testPlayWorksStraightAfterALaunch() {

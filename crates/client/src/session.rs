@@ -420,32 +420,37 @@ impl Session {
         })
     }
 
-    /// How the stroke measured up, once the bat has come down.
-    pub fn verdict(&self, now: f64) -> Option<String> {
-        let p = self.played.as_ref()?;
-        let s = p.stroked?;
-        if self.ball_time(now) < s.timing.swing.min(p.dead)
-            && !matches!(self.phase, Phase::Replay { .. })
-        {
+    /// The one line under the score: who is bowling, then what came down,
+    /// then what the bat did with it.
+    pub fn caption(&self, now: f64) -> Option<String> {
+        let replay = matches!(self.phase, Phase::Replay { .. });
+        if !replay && self.phase != Phase::Ball {
             return None;
         }
-        let contact = match s.hit.map(|h| h.contact) {
-            Some(Contact::Middled { quality }) => format!("Middled {:.0}%", quality * 100.0),
-            Some(Contact::Edged { outside: true }) => "Outside edge".to_owned(),
-            Some(Contact::Edged { outside: false }) => "Inside edge".to_owned(),
-            None => "Beaten".to_owned(),
-        };
-        let soft = if s.soft { "soft " } else { "" };
-        Some(format!("{soft}{} — {contact}", s.stroke.name()))
-    }
-
-    /// What is coming down.
-    pub fn about(&self, now: f64) -> Option<String> {
-        if self.ball_time(now) < 0.0 {
-            return None;
+        let t = self.ball_time(now);
+        if let Some(p) = &self.played
+            && let Some(s) = p.stroked
+            && (replay || t >= s.timing.swing.min(p.dead))
+        {
+            let contact = match s.hit.map(|h| h.contact) {
+                Some(Contact::Middled { quality }) => format!("middled {:.0}%", quality * 100.0),
+                Some(Contact::Edged { outside: true }) => "outside edge".to_owned(),
+                Some(Contact::Edged { outside: false }) => "inside edge".to_owned(),
+                None => "beaten".to_owned(),
+            };
+            let soft = if s.soft { "soft " } else { "" };
+            return Some(format!("{soft}{}, {contact}", s.stroke.name()));
         }
         let d = &self.delivery;
-        Some(format!("{} · {:.0} km/h", d.length.name(), d.kmh))
+        if replay || t >= 0.0 {
+            return Some(format!("{}, {:.0} km/h", d.length.name(), d.kmh));
+        }
+        let batter = match (self.players, &self.first) {
+            (Players::One, _) => "",
+            (Players::Two, None) => "Player 1 · ",
+            (Players::Two, Some(_)) => "Player 2 · ",
+        };
+        Some(format!("{batter}{}", d.style.name))
     }
 
     /// The timing slider, for the whole of a ball.
@@ -535,6 +540,44 @@ mod tests {
             assert!(matches!(s.phase, Phase::Ball | Phase::Over), "seed {seed}");
         }
         assert!(replayed > 0 && not > 0, "{replayed} replayed, {not} not");
+    }
+
+    #[test]
+    fn the_caption_names_the_bowler_then_the_ball_then_the_shot() {
+        let mut s = Session::new(7);
+        assert_eq!(s.caption(0.0), None, "nothing in the menu");
+        s.input(Input::Go, 0.0);
+        let bowler = s.delivery.style.name;
+        assert_eq!(s.caption(0.0).as_deref(), Some(bowler));
+
+        let ball = s.caption(s.release + 0.01).unwrap();
+        assert!(ball.ends_with(" km/h"), "{ball}");
+
+        let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
+        let key = Key::Any;
+        s.input(
+            Input::Shot { key, soft: false },
+            s.release + f64::from(ideal),
+        );
+        let dead = s.release + f64::from(s.played.as_ref().unwrap().dead);
+        let (_, stroke) = s.stroke().unwrap();
+        let shot = s.caption(dead).unwrap();
+        assert!(shot.starts_with(&format!("{}, ", stroke.name())), "{shot}");
+
+        let mut now = dead;
+        while s.played.is_some() {
+            now += 0.05;
+            s.tick(now);
+        }
+        assert_eq!(s.caption(now).as_deref(), Some(s.delivery.style.name));
+    }
+
+    #[test]
+    fn two_players_are_told_whose_turn_it_is() {
+        let mut s = Session::new(7);
+        s.input(Input::Players(Players::Two), 0.0);
+        s.input(Input::Go, 0.0);
+        assert!(s.caption(0.0).unwrap().starts_with("Player 1 · "));
     }
 
     #[test]
