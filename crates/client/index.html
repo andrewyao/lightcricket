@@ -25,7 +25,8 @@
       #overs { color: var(--muted); font-size: 14px; }
       #need { margin-left: auto; font-size: 20px; font-weight: 700; }
       #caption { font-size: 16px; font-weight: 600; padding: 7px 14px; }
-      #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); white-space: nowrap; }
+      /* Long words wrap short of the slider. */
+      #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); width: calc(2 * min(22vw, 260px) - 40px); text-align: center; line-height: 1.1; }
       /* Frames a second and triangles a frame, as in every light app. */
       #perf { position: fixed; right: 10px; bottom: 8px; z-index: 5; font-size: 11px; opacity: 0.5; color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
       /* Two bars, drawn rather than a glyph, which phones turn into an emoji. */
@@ -58,7 +59,7 @@
       /* On a phone the strip runs up to the pause button, and the slider
          keeps to the right edge, clear of the field and the buttons. */
       body.touch #hud { width: auto; right: 70px; max-width: 420px; }
-      body.touch #banner { top: 38%; }
+      body.touch #banner { top: 38%; width: calc(100vw - 104px); }
       body.touch #meter { left: auto; right: 16px; top: 44%; height: min(34vh, 280px); }
       /* Phones get a short menu: no intro, key caps, ten-over game or
          keyboard help. */
