@@ -30,6 +30,10 @@ pub enum Key {
     Straight,
     /// Whichever way suits the ball: the one key Easy has.
     Any,
+    /// The bat swung `left` degrees round to the screen's left from
+    /// straight, a `long` way or a short one. A ball it middles in time
+    /// goes there.
+    Toward { left: i16, long: bool },
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -70,13 +74,87 @@ impl Key {
                 Key::Right => yaw(s) <= 0.0,
                 Key::Straight => yaw(s).abs() <= STRAIGHT,
                 Key::Any => true,
+                Key::Toward { .. } => self.swing(hand).is_some_and(|w| match w {
+                    Swing::Pull => s.pulls() || *s == Stroke::OnDrive,
+                    Swing::Nudge => s.pulls() && *s != Stroke::Hook || *s == Stroke::OnDrive,
+                    Swing::Over | Swing::Drive(_) => {
+                        !s.pulls() && (s.spec().yaw - self.to_leg(hand)).abs() <= NEAR
+                    }
+                }),
             })
             .collect()
     }
+
+    /// How far round to leg a swing goes, in radians.
+    fn to_leg(self, hand: Hand) -> f32 {
+        match self {
+            Key::Toward { left, .. } => f32::from(left).to_radians() * hand.side(),
+            _ => 0.0,
+        }
+    }
+
+    /// What a `hand`ed batter means by a swing, if this is one.
+    fn swing(self, hand: Hand) -> Option<Swing> {
+        let Key::Toward { long, .. } = self else {
+            return None;
+        };
+        let to_leg = self.to_leg(hand);
+        Some(match long {
+            true if to_leg > FLAT => Swing::Pull,
+            false if to_leg > FLAT => Swing::Nudge,
+            true if to_leg < -SQUARE => Swing::Over,
+            _ => Swing::Drive(to_leg),
+        })
+    }
+
+    /// Whether this is a short swing to leg, which only helps the ball on
+    /// its way.
+    pub fn nudges(self, hand: Hand) -> bool {
+        self.swing(hand) == Some(Swing::Nudge)
+    }
+
+    /// Whether this is a long swing square on the off side, meant to go
+    /// over the field.
+    pub fn goes_over(self, hand: Hand) -> bool {
+        self.swing(hand) == Some(Swing::Over)
+    }
+
+    /// Whether `stroke` is only for a ball that nothing this swing is meant
+    /// for reaches.
+    fn spares(self, stroke: Stroke, hand: Hand) -> bool {
+        match self.swing(hand) {
+            Some(Swing::Pull) => !matches!(stroke, Stroke::Pull | Stroke::Hook),
+            Some(Swing::Nudge) => !matches!(stroke, Stroke::Sweep | Stroke::OnDrive),
+            Some(Swing::Over) => stroke != Stroke::SquareCut,
+            Some(Swing::Drive(_)) | None => false,
+        }
+    }
+}
+
+/// What a batter means by swinging the bat some way.
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum Swing {
+    /// Upright, or square on the off side along the ground: this many
+    /// radians round to leg.
+    Drive(f32),
+    /// Long and flat to leg: a pull or a hook.
+    Pull,
+    /// Short and flat to leg: a sweep off spin, else a nudge.
+    Nudge,
+    /// Long and flat to the off side: a cut over the top.
+    Over,
 }
 
 /// Radians off straight the straight key's strokes go, at most.
 const STRAIGHT: f32 = 0.5;
+/// Radians from the way of the swing its strokes go, at most.
+const NEAR: f32 = 0.6;
+/// Swung farther round to leg than this, in radians, the bat goes flat.
+const FLAT: f32 = 0.6;
+/// And farther round to the off side than this, it goes square.
+const SQUARE: f32 = 0.95;
+/// How much higher a cut over the top goes, in radians.
+const OVER_LOFT: f32 = 0.4;
 
 /// A stroke as a right-hander plays it, from an unmoved stance.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -261,6 +339,11 @@ impl Stroke {
         self != Stroke::Sweep || release_speed(flight) < SWEEPABLE
     }
 
+    /// Whether the bat goes flat across the batter to the leg side.
+    pub fn pulls(self) -> bool {
+        matches!(self, Stroke::Sweep | Stroke::Pull | Stroke::Hook)
+    }
+
     /// Whether it is played across the line, the bat flat.
     pub fn across(self) -> bool {
         matches!(
@@ -353,7 +436,10 @@ pub fn choose(flight: &Flight, stance: &Stance, shot: Shot, tolerance: Tolerance
             let cost = |(_, at, miss): &(Stroke, f32, f32)| {
                 (shot.pressed - at).abs() + miss * LINE_SECONDS
             };
-            cost(a).total_cmp(&cost(b))
+            let spare = |s: Stroke| shot.key.spares(s, stance.hand);
+            spare(a.0)
+                .cmp(&spare(b.0))
+                .then(cost(a).total_cmp(&cost(b)))
         });
     near.or_else(|| fits.iter().min_by(|a, b| a.2.total_cmp(&b.2)))
         .map_or(Stroke::StraightDrive, |f| f.0)
@@ -479,6 +565,7 @@ pub fn play(
     let on_the_line = ideal(flight, stance).filter(|&(at, best)| {
         !shot.soft
             && shot.key.strokes(stance.hand).contains(&best)
+            && !shot.key.spares(best, stance.hand)
             && (shot.pressed - at).abs() <= tolerance.perfect
     });
     let stroke =
@@ -582,13 +669,27 @@ fn attempt(
     tolerance: Tolerance,
     misread: f32,
 ) -> Attempt {
+    let aimed = match shot.key {
+        Key::Toward { .. } => Some(shot.key.to_leg(stance.hand)),
+        _ => None,
+    };
     let spec = stroke.spec();
+    let spec = Spec {
+        yaw: aimed.unwrap_or(spec.yaw),
+        loft: if shot.key.goes_over(stance.hand) {
+            spec.loft + OVER_LOFT
+        } else {
+            spec.loft
+        },
+        ..spec
+    };
     let soft = shot.soft;
     let swing = shot.pressed + lead(stroke);
     let plane = spec.contact_z + stance.forward;
     let meeting = Meeting {
         spec,
         soft,
+        aimed: aimed.is_some(),
         hand: stance.hand,
         error: f32::INFINITY,
         early: 0.0,
@@ -686,6 +787,9 @@ fn off_the_line(p: Vec2, a: Vec2, b: Vec2) -> (f32, bool) {
 struct Meeting {
     spec: Spec,
     soft: bool,
+    /// Whether the batter swung the way they meant it to go, so that
+    /// inside the window the moment does not turn it.
+    aimed: bool,
     hand: Hand,
     error: f32,
     off: f32,
@@ -741,12 +845,14 @@ impl Meeting {
                 let speed = (BALL_SHARE * v_in + BAT_SHARE * self.spec.bat_speed * power)
                     * (0.35 + 0.65 * quality);
                 let loft = self.spec.loft * if self.soft { SOFT_LOFT } else { 1.0 };
+                let turn = if self.aimed {
+                    0.0
+                } else {
+                    (self.early * AIM_TURN).clamp(-AIM_MOST, AIM_MOST)
+                };
                 (
                     speed * (1.0 + aim(sigma)),
-                    self.spec.yaw
-                        - (self.early * AIM_TURN).clamp(-AIM_MOST, AIM_MOST)
-                        - self.error * TIMING_TURN
-                        + aim(AIM_SPREAD),
+                    self.spec.yaw - turn - self.error * TIMING_TURN + aim(AIM_SPREAD),
                     loft + over + (-self.early).clamp(0.0, EARLY_MOST) * EARLY_LIFT
                         - self.error * TIMING_LIFT
                         + aim(sigma * 0.25),
@@ -930,6 +1036,7 @@ pub(crate) mod tests {
             for (outside, way) in [(true, -1.0), (false, 1.0)] {
                 let m = Meeting {
                     spec: Stroke::CoverDrive.spec(),
+                    aimed: false,
                     soft: false,
                     hand,
                     error: 0.0,
@@ -1062,6 +1169,127 @@ pub(crate) mod tests {
                 let s = play(&d.flight, &stance, shot, exact(), &mut Rng::new(1));
                 let x = s.hit.expect("the bat finds it").vel.x;
                 assert!(x * way > 1.0, "{hand:?} {key:?} went {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_way_and_the_length_of_the_swing_pick_the_stroke() {
+        let mut rng = Rng::new(3);
+        for hand in [Hand::Right, Hand::Left] {
+            let stance = Stance::new(hand);
+            let mut swung = |to_leg: i16, long: bool, x: f32, z: f32, kmh: f32| {
+                let left = to_leg * hand.side() as i16;
+                let key = Key::Toward { left, long };
+                let d = ball_at(x * hand.side(), z, kmh);
+                let (pressed, _) = ideal_on(&d.flight, &stance, Some(key)).expect("a ball to hit");
+                let shot = Shot {
+                    key,
+                    soft: false,
+                    pressed,
+                };
+                play(
+                    &d.flight,
+                    &stance,
+                    shot,
+                    Difficulty::Easy.tolerance(),
+                    &mut rng,
+                )
+                .stroke
+            };
+            for to_leg in [45, 70, 90] {
+                assert_eq!(swung(to_leg, true, 0.0, 10.0, 130.0), Stroke::Pull);
+                assert_eq!(swung(to_leg, false, 0.2, 2.5, 85.0), Stroke::Sweep);
+                assert_eq!(swung(to_leg, false, 0.1, 2.5, 130.0), Stroke::OnDrive);
+            }
+            for long in [true, false] {
+                for to_leg in [-90, -45, 0] {
+                    for (x, z) in [(0.0, 2.5), (-0.5, 4.0), (0.0, 10.0)] {
+                        let s = swung(to_leg, long, x, z, 130.0);
+                        assert!(!s.pulls(), "{to_leg} at {x} {z}: {s:?}");
+                    }
+                }
+            }
+            assert_eq!(swung(-90, false, -0.65, 4.0, 130.0), Stroke::SquareDrive);
+            assert_eq!(swung(-90, true, -0.6, 8.0, 130.0), Stroke::SquareCut);
+        }
+    }
+
+    #[test]
+    fn a_long_cut_goes_over_the_field_and_a_short_one_along_the_ground() {
+        let stance = Stance::new(Hand::Right);
+        let d = ball_at(-0.6, 8.0, 130.0);
+        let rises = |long: bool| {
+            let key = Key::Toward { left: -90, long };
+            let (at, _) = ideal_on(&d.flight, &stance, Some(key)).unwrap();
+            let shot = Shot {
+                key,
+                soft: false,
+                // A touch early: on the line, either is a six.
+                pressed: at - 0.06,
+            };
+            let mut rng = Rng::new(3);
+            let up: Vec<f32> = (0..200)
+                .filter_map(|_| {
+                    play(
+                        &d.flight,
+                        &stance,
+                        shot,
+                        Difficulty::Easy.tolerance(),
+                        &mut rng,
+                    )
+                    .hit
+                })
+                .map(|h| h.vel.y.atan2(h.vel.x.hypot(h.vel.z)))
+                .collect();
+            up.iter().sum::<f32>() / up.len() as f32
+        };
+        let (long, short) = (rises(true), rises(false));
+        assert!(long > short + 0.2, "{long} {short}");
+    }
+
+    #[test]
+    fn a_ball_met_in_time_goes_the_way_of_the_swing() {
+        let mut rng = Rng::new(3);
+        for hand in [Hand::Right, Hand::Left] {
+            let stance = Stance::new(hand);
+            for left in (-105..=105).step_by(15) {
+                let key = Key::Toward { left, long: true };
+                assert!(!key.strokes(hand).is_empty(), "{left} {hand:?}");
+                let (mut met, mut off) = (0, 0.0);
+                for i in 0..400 {
+                    let d = ball_at(-0.5 + (i % 100) as f32 * 0.01, 2.0 + (i % 9) as f32, 120.0);
+                    let Some((at, _)) = ideal_on(&d.flight, &stance, Some(key)) else {
+                        continue;
+                    };
+                    let shot = Shot {
+                        key,
+                        soft: false,
+                        pressed: at + normal(&mut rng) * 0.04,
+                    };
+                    let s = play(
+                        &d.flight,
+                        &stance,
+                        shot,
+                        Difficulty::Easy.tolerance(),
+                        &mut rng,
+                    );
+                    if let Some(Hit {
+                        contact: Contact::Middled { .. },
+                        vel,
+                        ..
+                    }) = s.hit
+                    {
+                        met += 1;
+                        off += (vel.x.atan2(vel.z).to_degrees() - f32::from(left)).abs();
+                    }
+                }
+                assert!(met > 40, "{left} {hand:?}: {met} met");
+                assert!(
+                    off / met as f32 <= 12.0,
+                    "{left} {hand:?}: {}",
+                    off / met as f32
+                );
             }
         }
     }

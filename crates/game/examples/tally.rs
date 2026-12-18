@@ -4,6 +4,9 @@
 //! `JITTER` seconds either way.
 //!
 //! cargo run --release -p game --example tally -- [balls] [easy|medium|hard]
+//!
+//! With TALLY_PUSH set they swing the stroke's own way instead, 10 degrees
+//! either side.
 
 use std::collections::BTreeMap;
 
@@ -55,10 +58,18 @@ fn main() {
         }
         let d = inn.bowl();
         let shot = ideal(&d.flight, &stance).map(|(at, stroke)| Shot {
-            key: *Key::ALL
-                .iter()
-                .find(|k| k.strokes(hand).contains(&stroke))
-                .expect("every stroke has a key"),
+            key: if std::env::var_os("TALLY_PUSH").is_some() {
+                let way = stroke.spec().yaw.to_degrees() + normal(&mut rng) * 10.0;
+                Key::Toward {
+                    left: way as i16,
+                    long: true,
+                }
+            } else {
+                *Key::ALL
+                    .iter()
+                    .find(|k| k.strokes(hand).contains(&stroke))
+                    .expect("every stroke has a key")
+            },
             soft: false,
             pressed: at + normal(&mut rng) * jitter,
         });

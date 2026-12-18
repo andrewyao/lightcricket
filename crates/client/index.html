@@ -56,14 +56,34 @@
       /* `touch` is set at load on touch screens and on the first touch. */
       body.touch #pad:not(.hidden), body.touch #nudges:not(.hidden) { display: flex; }
       body.touch #keys { display: none !important; }
-      /* Batting by pulling: the whole field takes the pull, so what is
+      /* Batting by pull or push: the whole field takes the drag, so what is
          written over it lets it through. */
-      body.pulling :is(#hud, #banner, #meter, #keys, #replay-tag) { pointer-events: none; }
-      body.pulling #nudges { bottom: calc(24px + var(--bottom)); }
-      #pull { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; color: rgba(255,255,255,0.6); }
-      #pull.armed { color: var(--gold); }
-      #pull-line { stroke: currentColor; stroke-width: 5; stroke-linecap: round; opacity: 0.8; }
-      #pull-arrow { fill: currentColor; }
+      body.dragging :is(#hud, #banner, #meter, #keys, #replay-tag) { pointer-events: none; }
+      body.dragging #nudges { bottom: calc(24px + var(--bottom)); }
+      /* How to pull, or push, shown on the pitch until it is learned. */
+      #drag { position: fixed; left: 50%; top: 56%; width: 92px; height: min(26vh, 190px); margin-left: -46px; pointer-events: none; opacity: 0.45; animation: drag 1.5s ease-in-out infinite; }
+      /* The bat, where the mouse is, or just above the finger: gold once
+         letting go would swing it. */
+      #bat { position: fixed; left: 0; top: 0; pointer-events: none; opacity: 0.6; transition: opacity 0.25s; }
+      #bat.armed { opacity: 0.85; filter: drop-shadow(0 0 7px var(--gold)); }
+      #bat.swung { opacity: 0.35; }
+      #bat-blade { position: absolute; left: -22px; top: -95px; width: 44px; height: 190px; transform-origin: 22px 18px; transform: rotate(var(--aim, 0deg)); transition: transform 0.08s ease-out; }
+      body.touch #bat-blade { top: -215px; }
+      #bat-blade svg { display: block; width: 100%; height: 100%; rotate: 180deg; }
+      #bat.swung #bat-blade { animation: drive 0.22s ease-out both; }
+      #bat.swung.pulls #bat-blade { animation: pull 0.32s ease-in-out both; }
+      @keyframes drive { from { transform: rotate(var(--aim)); } to { transform: translate(var(--right), var(--down)) rotate(var(--lean)); } }
+      /* Flat: out to one side, round in front, and away to the other. */
+      @keyframes pull {
+        from { transform: perspective(500px) translateX(calc(var(--side) * 50px)) rotateY(0deg) rotateZ(calc(var(--side) * -80deg)); }
+        to { transform: perspective(500px) translateX(calc(var(--side) * -50px)) rotateY(calc(var(--side) * 180deg)) rotateZ(calc(var(--side) * -95deg)); }
+      }
+      @media (prefers-reduced-motion: reduce) { #bat.swung #bat-blade { animation-duration: 0.01s; } }
+      body.holding #stage { cursor: none; }
+      #drag.up { rotate: 180deg; }
+      #drag svg { width: 100%; height: 100%; display: block; fill: #fff; }
+      @keyframes drag { from { transform: translateY(-14px); opacity: 0.15; } 55% { opacity: 0.5; } to { transform: translateY(26px); opacity: 0.1; } }
+      @media (prefers-reduced-motion: reduce) { #drag { animation: none; } }
       /* On a phone the strip runs up to the pause button, and the slider
          keeps to the right edge, clear of the field and the buttons. */
       body.touch #hud { width: auto; right: 70px; max-width: 420px; }
@@ -97,12 +117,17 @@
       #menu:not(.two) .two-only, #menu.two .one-only { display: none !important; }
       #break-result { font-size: 20px; font-weight: 700; margin: 4px 0 8px; }
       #result { font-size: 26px; font-weight: 800; margin: 4px 0 8px; }
+      /* Phones: three ways to bat fit on one line. */
+      @media (max-width: 440px) {
+        .card .row button[data-batting] { padding: 6px 7px; }
+      }
       /* The smallest phones: each menu row stays on one line. */
       @media (max-width: 400px) {
         .card { padding: 20px 18px; }
         .row .label { min-width: 64px; }
         .card .row button, .card .row select { padding: 6px 9px; }
         .card .row:has(select) { flex-wrap: nowrap; }
+        .card .row button[data-batting] { padding: 6px 5px; }
         .card .row select { min-width: 0; font-size: 14px; }
       }
     </style>
@@ -140,10 +165,17 @@
       <button class="zone" data-key="any">Hit</button>
       <button class="zone" data-key="right">Right ▶</button>
     </div>
-    <svg id="pull" class="hidden" aria-hidden="true">
-      <line id="pull-line" />
-      <path id="pull-arrow" d="M-5 -14 L-5 -50 L-17 -50 L0 -74 L17 -50 L5 -50 L5 -14 Z" />
-    </svg>
+    <div id="drag" class="hidden" aria-hidden="true">
+      <svg viewBox="0 0 92 190"><path d="M30 6 Q30 0 36 0 L56 0 Q62 0 62 6 L62 112 L86 112 Q94 112 89 119 L51 184 Q46 192 41 184 L3 119 Q-2 112 6 112 L30 112 Z" /></svg>
+    </div>
+    <div id="bat" class="hidden" aria-hidden="true">
+      <div id="bat-blade"><svg viewBox="0 0 44 190">
+        <path d="M17 138 L17 184 Q17 189 22 189 Q27 189 27 184 L27 138 Z" fill="#26323a" />
+        <path d="M17 146 h10 M17 154 h10 M17 162 h10 M17 170 h10 M17 178 h10" stroke="#fff" stroke-opacity="0.4" stroke-width="1.5" />
+        <path d="M6 12 Q6 2 22 2 Q38 2 38 12 L38 118 Q38 126 30 130 L22 146 L14 130 Q6 126 6 118 Z" fill="#ecd3a2" stroke="#6b4a20" stroke-width="1.5" />
+        <path d="M22 8 L22 138" stroke="#b98f52" stroke-width="2" />
+      </svg></div>
+    </div>
     <div id="nudges" class="hidden">
       <button data-nudge="left">◀ step</button>
       <button data-nudge="right">step ▶</button>
@@ -198,9 +230,11 @@
         <button data-overs="5">5</button>
         <button data-overs="10" class="desktop-only">10</button>
       </div>
-      <div class="row"><span class="label">Batting</span>
+      <!-- Pull and Push are put away for now: everyone bats by clicking. -->
+      <div class="row hidden"><span class="label">Batting</span>
         <button data-batting="click">Click</button>
         <button data-batting="pull">Pull (Advanced)</button>
+        <button data-batting="push">Push</button>
       </div>
       <div id="controls" class="controls desktop-only"></div>
       <dl class="help desktop-only">

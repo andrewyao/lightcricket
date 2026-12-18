@@ -23,7 +23,6 @@ Light Cricket puts you behind the bat. Watch the bowler run in, pick the line, a
 - Bat in first person, with replays of the big moments
 - Face five bowlers: an opening quick, a swing bowler, a seamer, an off-spinner and a leg-spinner
 - Choose from eight countries, and bat left- or right-handed
-- Tap to hit, or pull the bat back and let go
 - Play two or five overs on Easy, Medium or Hard
 - Pass the phone for a two-player match
 - Beat your best score at each level and length
@@ -34,7 +33,7 @@ Play anywhere: on a plane, on the train, with no signal. There are no ads, no pu
 
 Light Cricket is a complete 3D game. All of its code and assets are inside the app, and it can be played from start to finish in airplane mode. It needs no account and collects no data.
 
-To play: tap Play, then tap Hit as the marker on the slider crosses the green band. Medium and Hard have Left and Right buttons instead. Batting can also be set to Pull (Advanced) in the menu: press on the field, pull down, and let go as the marker crosses the green.
+To play: tap Play, then tap Hit as the marker on the slider crosses the green band. Medium and Hard have Left and Right buttons instead.
 
 The app gives haptic feedback when the ball meets the bat, the pads or the stumps, and keeps the player's choices and best scores between launches.
 

@@ -13,6 +13,7 @@ use game::umpire::Dismissal;
 use crate::camera::{self, Cut, Eyes};
 use crate::nation::{Nation, Sides};
 use crate::people::run_up;
+use crate::pull;
 use crate::swing::Backlift;
 
 /// What the player did.
@@ -68,13 +69,24 @@ pub enum Players {
     Two,
 }
 
-/// How a finger or the mouse plays a stroke: the moment it goes down, or
-/// by pulling back and letting go (see `crate::pull`).
+/// How a finger or the mouse plays a stroke: the moment it goes down, by
+/// pulling back and letting go (see `crate::pull`), or by a flick the way
+/// to hit (see `crate::push`).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum Batting {
     #[default]
     Click,
     Pull,
+    Push,
+}
+
+/// The next step of a pull or a push, for a batter who has not timed one
+/// yet.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Coach {
+    Drag,
+    LetGo,
+    Flick,
 }
 
 /// Something to hear.
@@ -137,11 +149,18 @@ pub struct Session {
     pub played: Option<Played>,
     pub phase: Phase,
     pub eyes: Eyes,
+    /// Whether the player has a touch screen rather than a mouse.
+    pub touch: bool,
+    /// Whether the player bats with a finger or the mouse, not the keys.
+    pub by_hand: bool,
     /// What holds the bat up, until a shot is played from there.
     pub backlift: Backlift,
     /// How far up the player is pulling the bat, if they are the one
     /// lifting it.
     pulled: Option<f32>,
+    /// Whether the batter has timed a pull or a push, and needs no more
+    /// telling.
+    learned: bool,
     ticked: f64,
     seed: u64,
     heard: f32,
@@ -173,8 +192,11 @@ impl Session {
             played: None,
             phase: Phase::Menu,
             eyes: Eyes::new(),
+            touch: false,
             backlift: Backlift::Timed,
+            by_hand: true,
             pulled: None,
+            learned: false,
             ticked: 0.0,
             seed,
             heard: f32::NEG_INFINITY,
@@ -212,6 +234,7 @@ impl Session {
         self.sides = self.swapped();
         self.innings = Innings::of(self.format, self.difficulty, self.hands[1], self.seed);
         self.innings.target = Some(target);
+        self.learned = false;
         self.next_ball(now);
     }
 
@@ -300,11 +323,13 @@ impl Session {
             (Phase::Ball, Input::Shot { key, soft }) if self.played.is_none() && t > -0.3 => {
                 let shot = Shot {
                     key,
-                    soft,
+                    soft: soft || key.nudges(self.stance.hand),
                     pressed: t,
                 };
                 self.shot = Some(shot);
                 self.played = Some(self.innings.play(&self.delivery, self.stance, Some(shot)));
+                let timed = self.hint(now).and_then(|h| h.pressed);
+                self.learned |= self.by_hand && timed.is_some_and(|(_, good)| good);
             }
             _ => {}
         }
@@ -491,7 +516,25 @@ impl Session {
                 None => "beaten".to_owned(),
             };
             let soft = if s.soft { "soft " } else { "" };
-            return Some(format!("{soft}{}, {contact}", s.stroke.name()));
+            let hand = self.stance.hand;
+            let name = match (self.shot.map(|s| s.key), s.stroke) {
+                (Some(k), Stroke::OnDrive) if k.nudges(hand) => {
+                    return Some(format!("Nudge, {contact}"));
+                }
+                (Some(k), Stroke::SquareCut) if k.goes_over(hand) => "Cut over the top",
+                _ => s.stroke.name(),
+            };
+            return Some(format!("{soft}{name}, {contact}"));
+        }
+        if let Some(next) = self.coaching() {
+            let words = match next {
+                Coach::Drag if self.touch => "Hold and drag down",
+                Coach::Drag => "Hold the mouse button and drag down",
+                Coach::LetGo => "Let go on the green",
+                Coach::Flick if self.touch => "Flick up on the green",
+                Coach::Flick => "Flick the mouse up on the green",
+            };
+            return Some(words.to_owned());
         }
         let d = &self.delivery;
         if replay || t >= 0.0 {
@@ -525,6 +568,19 @@ impl Session {
                 (at(s.pressed), -early <= off && off <= late)
             }),
         })
+    }
+
+    /// What to do next, for a batter still learning to pull or push.
+    pub fn coaching(&self) -> Option<Coach> {
+        if !self.by_hand || self.learned || self.phase != Phase::Ball || self.played.is_some() {
+            return None;
+        }
+        match self.batting {
+            Batting::Click => None,
+            Batting::Pull if self.pulled? < pull::ARMED => Some(Coach::Drag),
+            Batting::Pull => Some(Coach::LetGo),
+            Batting::Push => Some(Coach::Flick),
+        }
     }
 
     /// The shot played, and the stroke it became.
@@ -714,6 +770,80 @@ mod tests {
             Backlift::Held(0.5),
             "the shot keeps its backlift"
         );
+    }
+
+    #[test]
+    fn the_caption_teaches_the_pull_until_one_is_timed() {
+        let shot = Input::Shot {
+            key: Key::Any,
+            soft: false,
+        };
+        let begin = || {
+            let mut s = Session::new(5);
+            s.input(Input::Batting(Batting::Pull), 0.0);
+            s.input(Input::Go, 0.0);
+            s
+        };
+        let mut s = begin();
+        s.pull(Some(0.0));
+        assert_eq!(
+            s.caption(0.0).as_deref(),
+            Some("Hold the mouse button and drag down")
+        );
+        s.touch = true;
+        assert_eq!(s.caption(0.0).as_deref(), Some("Hold and drag down"));
+        s.touch = false;
+        s.pull(Some(1.0));
+        assert_eq!(s.caption(0.0).as_deref(), Some("Let go on the green"));
+        s.input(shot, 0.0);
+        s.pull(Some(0.0));
+        assert_eq!(
+            s.caption(0.0).as_deref(),
+            Some("Hold the mouse button and drag down"),
+            "let go in the run-up: again"
+        );
+
+        let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
+        for (off, learned) in [(0.0, true), (-0.5, false)] {
+            let mut s = begin();
+            s.pull(Some(1.0));
+            let now = s.release + f64::from(ideal + off);
+            s.input(shot, now);
+            assert!(s.shot.is_some());
+            s.next_ball(now);
+            let bowler = s.delivery.style.name;
+            assert_eq!(s.caption(now).as_deref() == Some(bowler), learned, "{off}");
+        }
+    }
+
+    #[test]
+    fn the_caption_teaches_the_push_until_one_is_timed_by_hand() {
+        for (by_hand, off, learned) in [(true, 0.0, true), (true, -0.5, false), (false, 0.0, false)]
+        {
+            let mut s = Session::new(5);
+            let bowler = s.delivery.style.name;
+            s.input(Input::Batting(Batting::Push), 0.0);
+            s.input(Input::Go, 0.0);
+            assert_eq!(
+                s.caption(0.0).as_deref(),
+                Some("Flick the mouse up on the green")
+            );
+            s.touch = true;
+            assert_eq!(s.caption(0.0).as_deref(), Some("Flick up on the green"));
+
+            s.by_hand = by_hand;
+            if !by_hand {
+                assert_eq!(s.caption(0.0).as_deref(), Some(bowler), "on the keys");
+            }
+            let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
+            let now = s.release + f64::from(ideal + off);
+            let key = Key::Any;
+            s.input(Input::Shot { key, soft: false }, now);
+            assert!(s.shot.is_some());
+            s.next_ball(now);
+            s.by_hand = true;
+            assert_eq!(s.coaching().is_none(), learned, "{by_hand} {off}");
+        }
     }
 
     #[test]

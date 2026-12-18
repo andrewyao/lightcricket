@@ -2,15 +2,18 @@
 //! back, and the stroke is played as it lets go. The ball goes the other
 //! way from the pull, as from a slingshot.
 
-use game::difficulty::Difficulty;
 use game::shot::Key;
+
+use crate::push::LONG;
 
 /// The shortest pull down the screen that plays a stroke, in CSS pixels.
 const LEAST: f32 = 30.0;
 /// The pull that lifts the bat all the way.
 const FULL: f32 = 90.0;
-/// A pull within this of straight down, in radians, hits straight.
-const STRAIGHT: f32 = 0.35;
+/// How far up the shortest pull that plays a stroke lifts the bat.
+pub const ARMED: f32 = LEAST / FULL;
+/// The shortest pull that aims the bat.
+const TURNS: f32 = 8.0;
 
 /// Where the press began and where it has got to, in CSS pixels, y down.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -33,21 +36,25 @@ impl Pull {
         (self.down() / FULL).clamp(0.0, 1.0)
     }
 
-    /// The way letting go now would hit at `level`, if it would.
-    pub fn key(&self, level: Difficulty) -> Option<Key> {
-        if self.down() < LEAST {
-            return None;
+    /// The way the bat is aimed, away from the pull, in radians to the right
+    /// of straight up.
+    pub fn facing(&self) -> f32 {
+        if self.down() < TURNS {
+            return 0.0;
         }
-        if level == Difficulty::Easy {
-            return Some(Key::Any);
-        }
-        let across = (self.at[0] - self.from[0]).atan2(self.down());
-        Some(if across.abs() <= STRAIGHT {
-            Key::Straight
-        } else if across < 0.0 {
-            Key::Right
-        } else {
-            Key::Left
+        (self.from[0] - self.at[0]).atan2(self.down())
+    }
+
+    /// How far it has been pulled.
+    pub fn far(&self) -> f32 {
+        (self.at[0] - self.from[0]).hypot(self.down())
+    }
+
+    /// The way letting go now would hit, if it would.
+    pub fn key(&self) -> Option<Key> {
+        (self.down() >= LEAST).then(|| Key::Toward {
+            left: -self.facing().to_degrees().round() as i16,
+            long: self.far() >= LONG,
         })
     }
 }
@@ -65,26 +72,23 @@ mod tests {
 
     #[test]
     fn a_touch_that_is_not_pulled_down_plays_nothing() {
-        for level in Difficulty::ALL {
-            for (x, y) in [(0.0, 0.0), (0.0, 20.0), (0.0, -120.0), (150.0, 5.0)] {
-                assert_eq!(pulled(x, y).key(level), None, "{level:?} {x} {y}");
-            }
+        for (x, y) in [(0.0, 0.0), (0.0, 20.0), (0.0, -120.0), (150.0, 5.0)] {
+            assert_eq!(pulled(x, y).key(), None, "{x} {y}");
         }
     }
 
     #[test]
     fn the_ball_goes_the_other_way_from_the_pull() {
-        for (x, key) in [
-            (-60.0, Key::Right),
-            (-10.0, Key::Straight),
-            (0.0, Key::Straight),
-            (10.0, Key::Straight),
-            (60.0, Key::Left),
+        for (x, left) in [
+            (-80.0_f32, -45),
+            (-10.0, -7),
+            (0.0, 0),
+            (10.0, 7),
+            (80.0, 45),
         ] {
-            let p = pulled(x, 80.0);
-            assert_eq!(p.key(Difficulty::Easy), Some(Key::Any));
-            assert_eq!(p.key(Difficulty::Medium), Some(key), "{x}");
-            assert_eq!(p.key(Difficulty::Hard), Some(key), "{x}");
+            let long = x.abs() == 80.0;
+            let key = Key::Toward { left, long };
+            assert_eq!(pulled(x, 80.0).key(), Some(key), "{x}");
         }
     }
 

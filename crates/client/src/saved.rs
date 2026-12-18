@@ -6,7 +6,7 @@ use game::innings::Format;
 use game::stance::Hand;
 
 use crate::nation::Nation;
-use crate::session::{Batting, Input, Phase, Players, Session};
+use crate::session::{Input, Phase, Players, Session};
 
 const LEVELS: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard];
 
@@ -44,12 +44,8 @@ pub fn save(s: &Session, bests: &Bests) -> String {
         Players::One => 1,
         Players::Two => 2,
     };
-    let batting = match s.batting {
-        Batting::Click => "click",
-        Batting::Pull => "pull",
-    };
     let mut line = format!(
-        "players={players} nation={} hand={hand} batting={batting} level={} overs={}",
+        "players={players} nation={} hand={hand} level={} overs={}",
         s.match_sides().batting.slug(),
         s.difficulty.name(),
         s.format.overs,
@@ -82,8 +78,6 @@ fn choice(key: &str, value: &str) -> Option<Input> {
         ("players", "2") => Input::Players(Players::Two),
         ("hand", "left") => Input::Hand(Hand::Left),
         ("hand", "right") => Input::Hand(Hand::Right),
-        ("batting", "click") => Input::Batting(Batting::Click),
-        ("batting", "pull") => Input::Batting(Batting::Pull),
         ("nation", _) => Input::Nation(Nation::from_slug(value)?),
         ("level", _) => Input::Difficulty(level(value)?),
         ("overs", _) => Input::Overs(value.parse().ok()?),
@@ -108,6 +102,7 @@ fn best(value: &str) -> Option<(Difficulty, u8, u16)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Batting;
 
     #[test]
     fn choices_and_bests_come_back() {
@@ -116,7 +111,6 @@ mod tests {
             Input::Players(Players::Two),
             Input::Nation(Nation::India),
             Input::Hand(Hand::Left),
-            Input::Batting(Batting::Pull),
             Input::Difficulty(Difficulty::Hard),
             Input::Overs(5),
         ] {
@@ -132,7 +126,6 @@ mod tests {
         assert_eq!(back.players, Players::Two);
         assert_eq!(back.match_sides().batting, Nation::India);
         assert_eq!(back.hands[0], Hand::Left);
-        assert_eq!(back.batting, Batting::Pull);
         assert_eq!(back.difficulty, Difficulty::Hard);
         assert_eq!(back.format.overs, 5);
         assert_eq!(found.get(Difficulty::Easy, 2), Some(31));
@@ -141,10 +134,10 @@ mod tests {
     }
 
     #[test]
-    fn a_line_from_before_pulling_still_clicks() {
+    fn a_line_saved_while_pulling_was_on_offer_clicks() {
         let mut s = Session::new(1);
         restore(
-            "players=1 nation=india hand=left level=Hard overs=5",
+            "players=1 nation=india hand=left batting=pull level=Hard overs=5",
             &mut s,
         );
         assert_eq!(s.batting, Batting::Click);
