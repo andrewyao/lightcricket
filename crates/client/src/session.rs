@@ -429,36 +429,6 @@ impl Session {
         {
             return None;
         }
-        let tolerance = self.difficulty.tolerance();
-        let ms = (s.timing.error * 1000.0).round();
-        let when = if s.perfect {
-            "Perfect hit".to_owned()
-        } else if !ms.is_finite() {
-            "Nowhere near it".to_owned()
-        } else if ms == 0.0 {
-            "On time".to_owned()
-        } else if ms < 0.0 {
-            format!("Early by {} ms", -ms)
-        } else {
-            format!("Late by {ms} ms")
-        };
-        let room = if !s.perfect
-            && s.timing.error.abs() <= tolerance.window
-            && ms.is_finite()
-            && ms != 0.0
-        {
-            " (within the window)"
-        } else {
-            ""
-        };
-        let middle = if s.timing.miss.is_finite() && s.timing.miss > tolerance.reach {
-            format!(
-                " · missed the middle by {:.0} cm",
-                (s.timing.miss - tolerance.reach) * 100.0
-            )
-        } else {
-            String::new()
-        };
         let contact = match s.hit.map(|h| h.contact) {
             Some(Contact::Middled { quality }) => format!("Middled {:.0}%", quality * 100.0),
             Some(Contact::Edged { outside: true }) => "Outside edge".to_owned(),
@@ -466,10 +436,7 @@ impl Session {
             None => "Beaten".to_owned(),
         };
         let soft = if s.soft { "soft " } else { "" };
-        Some(format!(
-            "{soft}{} — {contact} · {when}{room}{middle}",
-            s.stroke.name()
-        ))
+        Some(format!("{soft}{} — {contact}", s.stroke.name()))
     }
 
     /// What is coming down.

@@ -22,7 +22,7 @@
       #score { font-size: 34px; font-weight: 800; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
       #chase, #overs, #level { color: var(--muted); font-size: 13px; }
       #about { position: fixed; top: calc(14px + var(--top)); right: 70px; font-weight: 700; }
-      #nudge { position: fixed; top: calc(66px + var(--top)); right: 14px; font-size: 13px; color: var(--muted); }
+      #need { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
       #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); white-space: nowrap; }
       #verdict { position: fixed; left: 50%; bottom: 86px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; text-align: center; }
       /* Frames a second and triangles a frame, as in every light app. */
@@ -56,8 +56,8 @@
       body.touch #keys { display: none !important; }
       /* On a phone the words stack under the scoreboard and the slider
          keeps to the right edge, clear of the field and the buttons. */
-      body.touch #about { top: calc(150px + var(--top)); left: 14px; right: auto; bottom: auto; }
-      body.touch #verdict { top: calc(194px + var(--top)); bottom: auto; max-width: calc(100vw - 84px); }
+      body.touch #about { top: calc(172px + var(--top)); left: 14px; right: auto; bottom: auto; }
+      body.touch #verdict { top: calc(216px + var(--top)); bottom: auto; max-width: calc(100vw - 84px); }
       body.touch #banner { top: 38%; }
       body.touch #meter { left: auto; right: 16px; top: 44%; height: min(34vh, 280px); }
       /* Phones get a short menu: no intro, key caps, ten-over game or
@@ -104,13 +104,13 @@
     <div id="loading">Rolling the pitch…</div>
     <div id="scoreboard" class="panel hidden">
       <div id="score"></div>
+      <div id="need"></div>
       <div id="chase"></div>
       <div id="overs"></div>
       <div id="level"></div>
     </div>
     <div id="about" class="panel hidden"></div>
     <button id="pause" class="hidden" aria-label="Pause" title="Pause (Esc)"><span></span><span></span></button>
-    <div id="nudge" class="hidden"></div>
     <div id="banner" class="hidden"></div>
     <div id="verdict" class="panel hidden"></div>
     <div id="replay-tag" class="hidden">REPLAY</div>

@@ -789,21 +789,14 @@ fn hud(app: &mut App, now: f64) {
     let replay = matches!(phase, Phase::Replay { .. });
     let i = &s.innings;
     let score = format!("{} / {}", i.runs, i.wickets);
-    let wickets_left = i.format.wickets() - i.wickets;
-    let wickets_left = format!(
-        "{wickets_left} wicket{} left",
-        if wickets_left == 1 { "" } else { "s" }
-    );
-    let chase = match (menu, i.target, i.needed()) {
-        (true, ..) => String::new(),
-        (false, Some(target), Some(needed)) => format!(
-            "Target {target} · need {needed} off {} · {wickets_left}",
-            i.balls_left()
-        ),
-        _ => format!(
-            "Setting the target · {} balls left · {wickets_left}",
-            i.balls_left()
-        ),
+    let need = match i.needed() {
+        Some(needed) if needed > 0 && !menu => format!("{needed} off {}", i.balls_left()),
+        _ => String::new(),
+    };
+    let chase = match (menu, i.target) {
+        (true, _) => String::new(),
+        (false, Some(target)) => format!("Target {target}"),
+        (false, None) => format!("Setting the target · {} balls left", i.balls_left()),
     };
     let overs = if menu {
         format!("{} overs", s.format.overs)
@@ -853,22 +846,6 @@ fn hud(app: &mut App, now: f64) {
         ),
         _ => String::new(),
     };
-    let nudge =
-        if matches!(phase, Phase::Ball) && (s.stance.across != 0.0 || s.stance.forward != 0.0) {
-            format!(
-                "Stance {} {:.1} m · {} {:.2} m",
-                if s.stance.across > 0.0 { "←" } else { "→" },
-                s.stance.across.abs(),
-                if s.stance.forward >= 0.0 {
-                    "↑"
-                } else {
-                    "↓"
-                },
-                s.stance.forward.abs()
-            )
-        } else {
-            String::new()
-        };
     let batter = match (two, &s.first) {
         (false, _) => "",
         // At the break the board still shows Player 1's innings.
@@ -876,13 +853,7 @@ fn hud(app: &mut App, now: f64) {
         (true, Some(_)) if between => "Player 1 · ",
         (true, Some(_)) => "Player 2 · ",
     };
-    let level = format!(
-        "{batter}{} v {} · {} · {}",
-        s.sides.batting.name(),
-        s.sides.fielding.name(),
-        s.difficulty.name(),
-        i.hand.name()
-    );
+    let level = format!("{batter}{} · {}", s.difficulty.name(), i.hand.name());
     let ([hand, hand2], format, players) = (s.hands, s.format, s.players);
     let difficulty = s.difficulty;
     let mine = s.match_sides();
@@ -905,6 +876,7 @@ fn hud(app: &mut App, now: f64) {
     show("pause", pausable && !paused);
     show("paused", paused);
     put(app, "score", score);
+    put(app, "need", need);
     put(app, "chase", chase);
     put(app, "overs", overs);
     put(app, "banner", banner);
@@ -914,7 +886,6 @@ fn hud(app: &mut App, now: f64) {
     put(app, "best", best.clone());
     put(app, "over-best", best);
     put(app, "break-result", break_result);
-    put(app, "nudge", nudge);
     put(app, "level", level);
     for (d, name) in [
         (Difficulty::Easy, "easy"),
