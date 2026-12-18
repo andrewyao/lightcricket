@@ -5,7 +5,10 @@ pub mod camera;
 pub mod frame;
 pub mod kit;
 pub mod nation;
+#[cfg(target_arch = "wasm32")]
+pub mod native;
 pub mod people;
+pub mod saved;
 pub mod session;
 pub mod stadium;
 pub mod swing;

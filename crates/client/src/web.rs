@@ -14,6 +14,8 @@ use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEven
 
 use client::frame;
 use client::nation::Nation;
+use client::native;
+use client::saved::{self, Bests};
 use client::session::{CENTRE, Hint, Input, Phase, Players, Session, Sound};
 use game::difficulty::Difficulty;
 use game::innings::Format;
@@ -35,6 +37,11 @@ struct App {
     frames: VecDeque<f64>,
     /// When the readout last changed.
     perf_at: f64,
+    bests: Bests,
+    /// The choices and bests as last written to the browser.
+    saved: String,
+    /// Whether the app was last told to keep the screen awake.
+    awake: bool,
 }
 
 fn window() -> web_sys::Window {
@@ -101,8 +108,30 @@ impl App {
     }
 }
 
+fn storage() -> Option<web_sys::Storage> {
+    window().local_storage().ok().flatten()
+}
+
+/// Where the browser keeps the choices and bests.
+const SAVED: &str = "lightcricket.saved";
+
+/// Writes the choices and bests to the browser, if they have changed.
+fn keep(app: &mut App) {
+    app.bests.record(&app.session);
+    let line = saved::save(&app.session, &app.bests);
+    if line != app.saved {
+        if let Some(s) = storage() {
+            let _ = s.set_item(SAVED, &line);
+        }
+        app.saved = line;
+    }
+}
+
 pub fn start() {
     console_error_panic_hook::set_once();
+    if native::present() {
+        let _ = document().body().map(|b| b.class_list().add_1("native"));
+    }
     art::fetch();
     wasm_bindgen_futures::spawn_local(async {
         if let Err(e) = run().await {
@@ -124,9 +153,14 @@ async fn run() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     show("loading", false);
     let seed = (js_sys::Math::random() * 1e15) as u64;
+    let mut session = Session::new(seed);
+    let saved = storage()
+        .and_then(|s| s.get_item(SAVED).ok().flatten())
+        .unwrap_or_default();
+    let bests = saved::restore(&saved, &mut session);
     let app = Rc::new(RefCell::new(App {
         gpu,
-        session: Session::new(seed),
+        session,
         clock: Clock::default(),
         ground: frame::ground(),
         last: wall(),
@@ -134,6 +168,9 @@ async fn run() -> Result<(), String> {
         shown: Vec::new(),
         frames: VecDeque::new(),
         perf_at: f64::NEG_INFINITY,
+        bests,
+        saved,
+        awake: false,
     }));
     listen(&app);
     animate(app, canvas);
@@ -517,6 +554,7 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             let (view, scene) = frame::build(session, ground, t, dt, aspect);
             gpu.draw(&view, &scene.draw());
             perf(&mut app, wall());
+            keep(&mut app);
             hud(&mut app, t);
         }
         if let Some(f) = again.borrow().as_ref() {
@@ -529,6 +567,12 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
 }
 
 fn play(mixer: &Mixer, sound: Sound) {
+    match sound {
+        Sound::Bat(sweet) => native::tell(&format!("bat {sweet:.2}")),
+        Sound::Pads => native::tell("pads"),
+        Sound::Stumps => native::tell("stumps"),
+        Sound::Crowd(_) => {}
+    }
     let tones: Vec<Tone> = match sound {
         // Leather on willow: a sharp crack, a short dull knock, and two
         // fixed resonances of the blade that are not a chord, all gone in
@@ -788,6 +832,15 @@ fn hud(app: &mut App, now: f64) {
         String::new()
     };
     let result = s.result();
+    let (level_of, length) = if over {
+        (i.difficulty, i.format.overs)
+    } else {
+        (s.difficulty, s.format.overs)
+    };
+    let best = match app.bests.get(level_of, length) {
+        Some(runs) if !two => format!("Best on {}, {length} overs: {runs}", level_of.name()),
+        _ => String::new(),
+    };
     let break_result = match &s.first {
         Some(f) if between => format!(
             "{} (Player 1) made {}/{}. {} (Player 2) need {} off {} balls.",
@@ -835,6 +888,11 @@ fn hud(app: &mut App, now: f64) {
     let mine = s.match_sides();
     let paused = app.clock.paused();
     let pausable = app.pausable();
+    let awake = pausable && !paused;
+    if awake != app.awake {
+        app.awake = awake;
+        native::tell(if awake { "awake" } else { "idle" });
+    }
     meter(s.hint(now));
     show("menu", menu);
     show("over", over);
@@ -853,6 +911,8 @@ fn hud(app: &mut App, now: f64) {
     put(app, "verdict", verdict);
     put(app, "about", about);
     put(app, "result", result);
+    put(app, "best", best.clone());
+    put(app, "over-best", best);
     put(app, "break-result", break_result);
     put(app, "nudge", nudge);
     put(app, "level", level);

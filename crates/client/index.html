@@ -9,24 +9,26 @@
     <link data-trunk rel="rust" data-bin="client" data-wasm-opt="z" />
     <link data-trunk rel="copy-dir" href="../art/assets" />
     <style>
-      :root { --panel: rgba(10, 22, 18, 0.78); --ink: #f3f1e8; --muted: rgba(243, 241, 232, 0.7); --gold: #f2c14e; --red: #ff6b5b; }
+      :root { --panel: rgba(10, 22, 18, 0.78); --ink: #f3f1e8; --muted: rgba(243, 241, 232, 0.7); --gold: #f2c14e; --red: #ff6b5b;
+        /* What a notch, a Dynamic Island or a home bar covers. */
+        --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px); }
       html, body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1a14; color: var(--ink); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
       #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
       .hidden { display: none !important; }
       .panel { background: var(--panel); border-radius: 12px; padding: 10px 14px; backdrop-filter: blur(6px); }
       #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; color: var(--muted); }
-      #scoreboard { position: fixed; top: 14px; left: 14px; display: grid; gap: 2px; min-width: 260px; }
+      #scoreboard { position: fixed; top: calc(14px + var(--top)); left: 14px; display: grid; gap: 2px; min-width: 260px; }
       #score { font-size: 34px; font-weight: 800; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
       #chase, #overs, #level { color: var(--muted); font-size: 13px; }
-      #about { position: fixed; top: 14px; right: 70px; font-weight: 700; }
-      #nudge { position: fixed; top: 66px; right: 14px; font-size: 13px; color: var(--muted); }
+      #about { position: fixed; top: calc(14px + var(--top)); right: 70px; font-weight: 700; }
+      #nudge { position: fixed; top: calc(66px + var(--top)); right: 14px; font-size: 13px; color: var(--muted); }
       #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); white-space: nowrap; }
       #verdict { position: fixed; left: 50%; bottom: 86px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; text-align: center; }
       /* Frames a second and triangles a frame, as in every light app. */
       #perf { position: fixed; right: 10px; bottom: 8px; z-index: 5; font-size: 11px; opacity: 0.5; color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
       /* Two bars, drawn rather than a glyph, which phones turn into an emoji. */
-      #pause { position: fixed; top: 14px; right: 14px; z-index: 6; width: 44px; height: 44px; padding: 0; display: flex; gap: 5px; justify-content: center; align-items: center; background: var(--panel); backdrop-filter: blur(6px); }
+      #pause { position: fixed; top: calc(14px + var(--top)); right: 14px; z-index: 6; width: 44px; height: 44px; padding: 0; display: flex; gap: 5px; justify-content: center; align-items: center; background: var(--panel); backdrop-filter: blur(6px); }
       #pause span { width: 5px; height: 16px; border-radius: 1px; background: var(--ink); }
       #pause.hidden { display: none; }
       .quit { width: 100%; margin-top: 8px; padding: 10px; font-size: 16px; }
@@ -41,10 +43,10 @@
       #meter-press.good { background: var(--gold); }
       #keys { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 14px; font-size: 13px; color: var(--muted); white-space: nowrap; }
       kbd { display: inline-block; min-width: 18px; text-align: center; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.25); color: var(--ink); font: 700 12px system-ui, sans-serif; }
-      .card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; padding: 22px 26px; }
+      .card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px - 2 * max(var(--top), var(--bottom))); overflow-y: auto; box-sizing: border-box; padding: 22px 26px; }
       /* The touch pad: two wide zones along the bottom, a tap in each a
          stroke that way. Shown on touch screens, keys elsewhere. */
-      #pad { position: fixed; left: 0; right: 0; bottom: 0; height: 30vh; display: none; padding: 0 8px calc(8px + env(safe-area-inset-bottom)); gap: 8px; box-sizing: border-box; }
+      #pad { position: fixed; left: 0; right: 0; bottom: 0; height: 30vh; display: none; padding: 0 8px calc(8px + var(--bottom)); gap: 8px; box-sizing: border-box; }
       #pad .zone { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.25); background: rgba(10, 22, 18, 0.18); color: var(--ink); font: 800 18px system-ui, sans-serif; touch-action: none; }
       #pad .zone:active { background: rgba(242, 193, 78, 0.3); }
       #nudges { position: fixed; left: 0; right: 0; bottom: calc(30vh + 8px); display: none; justify-content: space-between; padding: 0 10px; pointer-events: none; }
@@ -54,13 +56,14 @@
       body.touch #keys { display: none !important; }
       /* On a phone the words stack under the scoreboard and the slider
          keeps to the right edge, clear of the field and the buttons. */
-      body.touch #about { top: 150px; left: 14px; right: auto; bottom: auto; }
-      body.touch #verdict { top: 194px; bottom: auto; max-width: calc(100vw - 84px); }
+      body.touch #about { top: calc(150px + var(--top)); left: 14px; right: auto; bottom: auto; }
+      body.touch #verdict { top: calc(194px + var(--top)); bottom: auto; max-width: calc(100vw - 84px); }
       body.touch #banner { top: 38%; }
       body.touch #meter { left: auto; right: 16px; top: 44%; height: min(34vh, 280px); }
       /* Phones get a short menu: no intro, key caps, ten-over game or
          keyboard help. */
-      body.touch .desktop-only, body.touch [data-difficulty] kbd { display: none !important; }
+      body.touch .desktop-only, body.touch button kbd, body:not(.touch) .touch-only { display: none !important; }
+      body.native #perf { display: none; }
       @media (max-width: 600px) { #scoreboard { min-width: 0; } #score { font-size: 26px; } #about { top: auto; bottom: calc(30vh + 60px); right: 10px; } }
       .card h1 { margin: 0 0 4px; font-size: 38px; color: var(--gold); }
       .card p { margin: 6px 0; color: var(--muted); }
@@ -86,6 +89,14 @@
       #menu:not(.two) .two-only, #menu.two .one-only { display: none !important; }
       #break-result { font-size: 20px; font-weight: 700; margin: 4px 0 8px; }
       #result { font-size: 26px; font-weight: 800; margin: 4px 0 8px; }
+      /* The smallest phones: each menu row stays on one line. */
+      @media (max-width: 400px) {
+        .card { padding: 20px 18px; }
+        .row .label { min-width: 64px; }
+        .card .row button, .card .row select { padding: 6px 9px; }
+        .card .row:has(select) { flex-wrap: nowrap; }
+        .card .row select { min-width: 0; font-size: 14px; }
+      }
     </style>
   </head>
   <body>
@@ -181,6 +192,8 @@
         <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Nudge your stance across</dd>
         <dt>Timing</dt><dd>Hit the greenest part of the band.</dd>
       </dl>
+      <p class="touch-only">Tap as the marker crosses the green.</p>
+      <p id="best" class="hidden"></p>
       <button id="play" class="go">Play <kbd>Space</kbd></button>
     </div>
     <div id="paused" class="card panel hidden">
@@ -197,6 +210,7 @@
     <div id="over" class="card panel hidden">
       <h1>Stumps</h1>
       <div id="result"></div>
+      <p id="over-best" class="hidden"></p>
       <div class="row">
         <button data-difficulty="easy">Easy <kbd>1</kbd></button>
         <button data-difficulty="medium">Medium <kbd>2</kbd></button>
