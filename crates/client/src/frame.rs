@@ -101,12 +101,10 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         people::batter(&m.stance, &pose, &body)
     };
     let striker = people::dressed(striker, m.sides.batting.strip());
-    people::cuffs(&mut instances, &striker, &pose, m.first_person);
+    people::cuffs(&mut instances, &striker, &pose);
     let holds = pose.held(m.stance.hand).map(|p| (p, pose.along));
     models.extend(people::gloves(&striker, holds));
-    if !m.first_person {
-        figures.push(striker);
-    }
+    figures.push(striker);
     Scene {
         instances,
         veils,

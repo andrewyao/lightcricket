@@ -305,9 +305,25 @@ pub fn batter_within(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
         ..*body
     };
     let (mut f, reach) = posture(stance, &body);
+    // The idle stands lopsided, which would put a left-hander's eye inside
+    // their sleeve: their front shoulder goes where a right-hander's is.
+    let there = front_shoulder(&Stance::new(Hand::Right));
+    f.feet += stance.hand.mirror(there - front_shoulder(stance));
     let [left, right] = pose.held(stance.hand);
     f.pose.hands = reaching(&f, Some(left), Some(right), reach);
+    f.outfit = Outfit::Arms;
     f
+}
+
+/// Where the batter's front shoulder is in the stance, as a right-hander's.
+fn front_shoulder(stance: &Stance) -> Vec3 {
+    let (f, reach) = posture(stance, &crate::swing::STANCE);
+    let front = match stance.hand {
+        Hand::Right => Joint::LeftShoulder,
+        Hand::Left => Joint::RightShoulder,
+    };
+    figure::joint(&arms_free(&f, reach), front)
+        .map_or(Vec3::ZERO, |a| stance.hand.mirror(a.translation.into()))
 }
 
 /// The batter standing as `body` has it, and that as a reach without hands.
@@ -741,23 +757,16 @@ pub fn gloves(f: &Figure, holds: [(Vec3, Vec3); 2]) -> [Placed; 2] {
 }
 
 /// The glove cuffs bridge the wrist joints to the palms on the handle.
-/// In first person the head and torso would hide the view. Draw just
-/// the arms, bending towards the same elbow targets as the full figure.
-pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose, first_person: bool) {
+pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose) {
     let Hands::Reach(reach) = f.pose.hands else {
         return;
     };
     let [left, right] = pose.held(if f.yaw < 0.0 { Hand::Right } else { Hand::Left });
-    let body = if first_person {
-        arms_free(f, reach)
-    } else {
-        *f
-    };
     for (shoulder, palm, pole) in [
         (Joint::LeftShoulder, left, reach.left_elbow),
         (Joint::RightShoulder, right, reach.right_elbow),
     ] {
-        let Some(joint) = figure::joint(&body, shoulder) else {
+        let Some(joint) = figure::joint(f, shoulder) else {
             continue;
         };
         let start = Vec3::from(joint.translation);
@@ -768,57 +777,6 @@ pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose, first_person: 
         let half = start.distance(palm) * 0.5;
         let elbow = start.lerp(palm, 0.5) + bend * (0.285 * 0.285 - half * half).max(0.).sqrt();
         let back = (elbow - palm).normalize_or(-axis);
-        if first_person {
-            out.push(along(
-                Shape::Cylinder,
-                elbow,
-                palm,
-                0.081,
-                f.paint.skin,
-                Material::Plain,
-            ));
-            out.push(along(
-                Shape::Sphere,
-                elbow + back * 0.046,
-                palm,
-                0.098,
-                f.paint.skin,
-                Material::Plain,
-            ));
-            let sleeve = start.lerp(elbow, 0.62);
-            out.push(along(
-                Shape::Cylinder,
-                start.lerp(elbow, 0.53),
-                start.lerp(elbow, 0.60),
-                0.11,
-                f.paint.bottom,
-                Material::Fabric,
-            ));
-            // On past the shoulder, or its cut end would come into view.
-            out.push(along(
-                Shape::Cylinder,
-                start - (elbow - start).normalize_or_zero() * 0.25,
-                sleeve,
-                0.108,
-                f.paint.top,
-                Material::Fabric,
-            ));
-            out.push(along(
-                Shape::Cylinder,
-                sleeve,
-                elbow,
-                0.092,
-                f.paint.skin,
-                Material::Plain,
-            ));
-            out.push(Instance::new(
-                Shape::Sphere,
-                elbow,
-                Vec3::splat(0.094),
-                0.,
-                f.paint.skin,
-            ));
-        }
         let wrist = palm + back * (start.distance(palm) - 0.44).clamp(0.088, 0.18);
         out.push(along(
             Shape::Cylinder,
@@ -1267,6 +1225,39 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Else a left-hander looks out from inside their own sleeve.
+    #[test]
+    fn both_hands_see_their_front_shoulder_in_the_same_place() {
+        art::installed();
+        for stroke in shot::Stroke::ALL {
+            let spec = stroke.spec();
+            let mid = spec.bat[1];
+            let [right, left] = [Hand::Right, Hand::Left].map(|hand| {
+                let stance = Stance::new(hand);
+                let met = stance.place(Vec3::new(mid.x, mid.y, spec.contact_z));
+                let shot = Shot {
+                    key: Key::Right,
+                    soft: false,
+                    pressed: 0.1,
+                };
+                let (pose, body) =
+                    swing::play(&stance, Some((shot, stroke)), Some((met, 0.6)), 0.6);
+                let front = match hand {
+                    Hand::Right => Joint::LeftShoulder,
+                    Hand::Left => Joint::RightShoulder,
+                };
+                let f = batter_within(&stance, &pose, &body);
+                let at = Vec3::from(figure::joint(&f, front).unwrap().translation);
+                hand.mirror(at - stance.eyes() - head_moved(&stance, &pose, &body))
+            });
+            let apart = left.distance(right);
+            assert!(
+                apart < 0.06,
+                "{stroke:?}: {apart} apart, {left} and {right}"
+            );
         }
     }
 

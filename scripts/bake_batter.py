@@ -331,6 +331,9 @@ def player_weights(man, player, pos, to_bind, arm):
         hand = man.below("hand" + side)
         theirs[:, man.joint["lowerarm" + side]] += theirs[:, hand].sum(1)
         theirs[:, hand] = 0
+        # The shirt hangs from the hips: a stride would pull its hem to a point.
+        theirs[:, man.joint["pelvis"]] += theirs[:, man.joint["thigh" + side]]
+        theirs[:, man.joint["thigh" + side]] = 0
     at = np.zeros((player.points, 3))
     at[player.point] = pos
     w = np.zeros((player.points, len(man.parent)))

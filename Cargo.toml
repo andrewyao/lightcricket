@@ -5,9 +5,9 @@ members = ["crates/game", "crates/art", "crates/client"]
 [workspace.dependencies]
 # The shared renderer, geometry, and audio. `just link` builds against a
 # sibling checkout of ../lightrender instead.
-lightrender = { git = "https://github.com/andrewyao/lightrender", rev = "645e6d8a2f1c89ecdc039c700bbb1316c2bbf2bf" }
-lightmath = { git = "https://github.com/andrewyao/lightrender", rev = "645e6d8a2f1c89ecdc039c700bbb1316c2bbf2bf" }
-lightaudio = { git = "https://github.com/andrewyao/lightrender", rev = "645e6d8a2f1c89ecdc039c700bbb1316c2bbf2bf" }
+lightrender = { git = "https://github.com/andrewyao/lightrender", rev = "3c198e02baae722a69838b0edc1549683390ca76" }
+lightmath = { git = "https://github.com/andrewyao/lightrender", rev = "3c198e02baae722a69838b0edc1549683390ca76" }
+lightaudio = { git = "https://github.com/andrewyao/lightrender", rev = "3c198e02baae722a69838b0edc1549683390ca76" }
 glam = "0.34"
 
 [workspace.package]
