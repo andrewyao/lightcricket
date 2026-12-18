@@ -72,7 +72,7 @@
       .check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
       .check input { width: 18px; height: 18px; accent-color: var(--gold); }
       button { font: inherit; color: var(--ink); background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.28); border-radius: 9px; padding: 6px 14px; cursor: pointer; }
-      button:hover { background: rgba(255,255,255,0.2); }
+      @media (hover: hover) { button:hover { background: rgba(255,255,255,0.2); } }
       .chip { display: inline-block; width: 12px; height: 12px; margin-right: 7px; vertical-align: -1px; border-radius: 3px; border: 1px solid rgba(255,255,255,0.4); background: linear-gradient(var(--shirt) 55%, var(--trousers) 55%); }
       button.on { border-color: var(--gold); background: rgba(242,193,78,0.25); }
       .go { width: 100%; margin-top: 10px; padding: 11px; font-size: 18px; font-weight: 800; background: var(--gold); color: #1b1606; border: none; }
@@ -219,5 +219,23 @@
       <button id="again" class="go">Play again <kbd>Space</kbd></button>
     </div>
     <script>if (matchMedia("(pointer: coarse)").matches) document.body.classList.add("touch");</script>
+    <script>
+      // iOS now and then takes a tap for a hover and sends no click, so a
+      // finger lifted off a button presses it here. One that slid, as in a
+      // scroll, does not.
+      let down = null;
+      const pressed = (e) => e.target.closest?.(".card button, #pause");
+      document.addEventListener("touchstart", (e) => {
+        down = e.touches.length === 1 && pressed(e) ? e.touches[0] : null;
+      }, { passive: true });
+      document.addEventListener("touchend", (e) => {
+        const up = e.changedTouches[0];
+        if (!down || up.identifier !== down.identifier) return;
+        const still = Math.hypot(up.clientX - down.clientX, up.clientY - down.clientY) < 12;
+        down = null;
+        if (e.cancelable) e.preventDefault();
+        if (still) pressed(e).click();
+      }, { passive: false });
+    </script>
   </body>
 </html>

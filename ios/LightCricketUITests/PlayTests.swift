@@ -41,6 +41,19 @@ final class PlayTests: XCTestCase {
         snap("5 hard")
     }
 
+    func testPlayWorksStraightAfterALaunch() {
+        var ignored = 0
+        for _ in 0..<12 {
+            open()
+            app.buttons["Easy"].firstMatch.tap()
+            app.buttons["2"].firstMatch.tap()
+            app.buttons["Play"].firstMatch.tap()
+            if !app.buttons["Hit"].firstMatch.waitForExistence(timeout: 8) { ignored += 1 }
+            app.terminate()
+        }
+        XCTAssertEqual(ignored, 0, "taps on Play ignored over 12 launches")
+    }
+
     private func open() {
         app.launch()
         XCTAssertTrue(app.buttons["Play"].firstMatch.waitForExistence(timeout: 60), "the menu loads")
