@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the client into the andrewyao.app site repo's public/cricket. The site
+# Builds the client into the andrewyao.app site repo's public/cricket, with
+# the iPhone app's support and privacy page at public/cricket/app. The site
 # serves public/ as static files once its repo is pushed; there is no server
 # part. This does NOT commit or push there: review the diff in the site repo
 # and do that yourself (or run its scripts/deploy-all.sh cricket).
@@ -28,6 +29,7 @@ echo "==> Building the client"
 echo "==> Copying the client into $CRICKET"
 rm -rf "$CRICKET"
 cp -R "$DIST" "$CRICKET"
+cp -R "$ROOT/ios/site" "$CRICKET/app"
 
 echo "==> Done. Review the diff in $SITE_DIR and commit/push there yourself:"
 echo "    cd $SITE_DIR && git status"
