@@ -21,6 +21,18 @@ web:
 serve:
     cd crates/client && trunk serve --release --address 127.0.0.1 --port 8080
 
+# The web client, built into the iPhone app's bundle.
+ios-web:
+    cd crates/client && trunk build --release --no-sri true --public-url / --dist ../../ios/web
+
+# The iPhone app, for the simulator.
+ios: ios-web
+    cd ios && xcodegen && xcodebuild -project LightCricket.xcodeproj -scheme LightCricket -destination 'generic/platform=iOS Simulator' -derivedDataPath build build -quiet
+
+# Plays a game on the largest and smallest iPhones, in simulators of those names.
+ios-test: ios-web
+    cd ios && xcodegen && xcodebuild -project LightCricket.xcodeproj -scheme LightCricket -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' -destination 'platform=iOS Simulator,name=iPhone SE (3rd generation)' -derivedDataPath build test -quiet
+
 # Headless PNGs of the stadium, the stance, and the replay cameras.
 scenes out="target/scenes":
     cargo run --release -p client --example scenes -- {{out}}
