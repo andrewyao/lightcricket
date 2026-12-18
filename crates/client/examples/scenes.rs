@@ -12,6 +12,7 @@ use client::camera::{self, Angle, Eyes, lens};
 use client::frame::{Moment, Scene, ground, head_moved, scene, track};
 use client::nation::{Nation, Sides};
 use client::stadium;
+use client::swing::Backlift;
 use game::ball::Flight;
 use game::delivery::{Bowler, Delivery, KEEPER_Z, Length, Line, Style, aim, release};
 use game::difficulty::Difficulty;
@@ -68,6 +69,7 @@ fn main() {
         played,
         stance,
         shot,
+        backlift: Backlift::Timed,
         t,
         first_person: fp,
         sides: SIDES,
@@ -164,6 +166,7 @@ fn main() {
             played: Some(&gone),
             stance,
             shot: None,
+            backlift: Backlift::Timed,
             t: ts + 0.15,
             first_person: false,
             sides: SIDES,
@@ -232,6 +235,7 @@ fn main() {
                 played: Some(&p),
                 stance,
                 shot: Some((press, stroke)),
+                backlift: Backlift::Timed,
                 t,
                 first_person: false,
                 sides: SIDES,

@@ -11,6 +11,7 @@ use lightrender::{Offscreen, write_png};
 
 use client::camera::lens;
 use client::frame::{Moment, ground, scene};
+use client::swing::Backlift;
 use game::ball::Flight;
 use game::delivery::{Bowler, Delivery, KEEPER_Z, Length, Line, Style, aim, release};
 use game::difficulty::Difficulty;
@@ -116,6 +117,7 @@ fn main() {
                     played: Some(&played),
                     stance,
                     shot: Some((press, chosen)),
+                    backlift: Backlift::Timed,
                     t: hit + dt,
                     first_person: false,
                     sides: client::nation::Sides::drawn(Default::default(), 0),

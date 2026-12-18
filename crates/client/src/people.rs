@@ -1104,8 +1104,13 @@ mod tests {
                 };
                 for k in 0..=60 {
                     let t = 0.1 + k as f32 * 0.025;
-                    let (pose, body) =
-                        swing::play(&stance, Some((shot, stroke)), Some((met, 0.6)), t);
+                    let (pose, body) = swing::play(
+                        &stance,
+                        Some((shot, stroke)),
+                        Some((met, 0.6)),
+                        swing::Backlift::Timed,
+                        t,
+                    );
                     let f = batter(&stance, &pose, &body);
                     let at = |j| -> Vec3 { figure::joint(&f, j).unwrap().translation.into() };
                     let (hips, chest, head) = (at(Joint::Hips), at(Joint::Chest), at(Joint::Head));
@@ -1130,7 +1135,7 @@ mod tests {
             let stance = Stance::new(hand);
             let standing = batter(
                 &stance,
-                &swing::bat(&stance, None, None, -2.0),
+                &swing::bat(&stance, None, None, swing::Backlift::Timed, -2.0),
                 &swing::STANCE,
             );
             let at = |f: &Figure, j: Joint| Vec3::from(figure::joint(f, j).unwrap().translation);
@@ -1149,8 +1154,13 @@ mod tests {
                     soft: false,
                     pressed: 0.1,
                 };
-                let (pose, body) =
-                    swing::play(&stance, Some((shot, stroke)), Some((met, 0.6)), 0.6);
+                let (pose, body) = swing::play(
+                    &stance,
+                    Some((shot, stroke)),
+                    Some((met, 0.6)),
+                    swing::Backlift::Timed,
+                    0.6,
+                );
                 let f = batter(&stance, &pose, &body);
                 let moved = |j: Joint| stance.local(at(&f, j)) - stance.local(at(&standing, j));
                 for foot in [front, back] {
@@ -1243,8 +1253,13 @@ mod tests {
                     soft: false,
                     pressed: 0.1,
                 };
-                let (pose, body) =
-                    swing::play(&stance, Some((shot, stroke)), Some((met, 0.6)), 0.6);
+                let (pose, body) = swing::play(
+                    &stance,
+                    Some((shot, stroke)),
+                    Some((met, 0.6)),
+                    swing::Backlift::Timed,
+                    0.6,
+                );
                 let front = match hand {
                     Hand::Right => Joint::LeftShoulder,
                     Hand::Left => Joint::RightShoulder,
@@ -1278,8 +1293,13 @@ mod tests {
                 let mut last: Option<[Vec3; 2]> = None;
                 for i in 0..=220 {
                     let t = 0.1 + i as f32 * 0.01;
-                    let (pose, body) =
-                        swing::play(&stance, Some((shot, stroke)), Some((met, 0.6)), t);
+                    let (pose, body) = swing::play(
+                        &stance,
+                        Some((shot, stroke)),
+                        Some((met, 0.6)),
+                        swing::Backlift::Timed,
+                        t,
+                    );
                     let f = batter(&stance, &pose, &body);
                     let at = |j| -> Vec3 { figure::joint(&f, j).unwrap().translation.into() };
                     let (hips, chest) = (at(Joint::Hips), at(Joint::Chest));
@@ -1320,7 +1340,7 @@ mod tests {
         art::installed();
         for hand in [Hand::Right, Hand::Left] {
             let stance = Stance::new(hand);
-            let (pose, body) = swing::play(&stance, None, None, -2.0);
+            let (pose, body) = swing::play(&stance, None, None, swing::Backlift::Timed, -2.0);
             let f = batter(&stance, &pose, &body);
             let pair = gloves(&f, pose.held(hand).map(|p| (p, pose.along)));
             for (glove, wrist, elbow) in [
@@ -1341,7 +1361,7 @@ mod tests {
         art::installed();
         let sides = Sides::drawn(crate::nation::Nation::SouthAfrica, 0);
         let stance = Stance::new(Hand::Right);
-        let (pose, body) = swing::play(&stance, None, None, -2.0);
+        let (pose, body) = swing::play(&stance, None, None, swing::Backlift::Timed, -2.0);
         let striker = dressed(batter(&stance, &pose, &body), sides.batting.strip());
         let mut innings = Innings::new(Default::default(), Hand::Right, 0);
         let d = innings.bowl();

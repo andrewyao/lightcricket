@@ -56,6 +56,14 @@
       /* `touch` is set at load on touch screens and on the first touch. */
       body.touch #pad:not(.hidden), body.touch #nudges:not(.hidden) { display: flex; }
       body.touch #keys { display: none !important; }
+      /* Batting by pulling: the whole field takes the pull, so what is
+         written over it lets it through. */
+      body.pulling :is(#hud, #banner, #meter, #keys, #replay-tag) { pointer-events: none; }
+      body.pulling #nudges { bottom: calc(24px + var(--bottom)); }
+      #pull { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; color: rgba(255,255,255,0.6); }
+      #pull.armed { color: var(--gold); }
+      #pull-line { stroke: currentColor; stroke-width: 5; stroke-linecap: round; opacity: 0.8; }
+      #pull-arrow { fill: currentColor; }
       /* On a phone the strip runs up to the pause button, and the slider
          keeps to the right edge, clear of the field and the buttons. */
       body.touch #hud { width: auto; right: 70px; max-width: 420px; }
@@ -132,6 +140,10 @@
       <button class="zone" data-key="any">Hit</button>
       <button class="zone" data-key="right">Right ▶</button>
     </div>
+    <svg id="pull" class="hidden" aria-hidden="true">
+      <line id="pull-line" />
+      <path id="pull-arrow" d="M-5 -14 L-5 -50 L-17 -50 L0 -74 L17 -50 L5 -50 L5 -14 Z" />
+    </svg>
     <div id="nudges" class="hidden">
       <button data-nudge="left">◀ step</button>
       <button data-nudge="right">step ▶</button>
@@ -186,12 +198,16 @@
         <button data-overs="5">5</button>
         <button data-overs="10" class="desktop-only">10</button>
       </div>
+      <div class="row"><span class="label">Batting</span>
+        <button data-batting="click">Click</button>
+        <button data-batting="pull">Pull (Advanced)</button>
+      </div>
       <div id="controls" class="controls desktop-only"></div>
       <dl class="help desktop-only">
         <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Nudge your stance across</dd>
         <dt>Timing</dt><dd>Hit the greenest part of the band.</dd>
       </dl>
-      <p class="touch-only">Tap as the marker crosses the green.</p>
+      <p id="tip" class="touch-only"></p>
       <p id="best" class="hidden"></p>
       <button id="play" class="go">Play <kbd>Space</kbd></button>
     </div>

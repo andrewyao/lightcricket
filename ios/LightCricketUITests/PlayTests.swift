@@ -56,6 +56,33 @@ final class PlayTests: XCTestCase {
         XCTAssertEqual(ignored, 0, "taps on Play ignored over 12 launches")
     }
 
+    func testPullingBackAndLettingGoPlaysAShot() {
+        continueAfterFailure = false
+        open()
+        app.buttons["Easy"].firstMatch.tap()
+        app.buttons["Pull (Advanced)"].firstMatch.tap()
+        snap("1 pull menu")
+        app.buttons["Play"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 15), "play starts")
+        XCTAssertFalse(app.buttons["Hit"].firstMatch.exists, "no Hit button when pulling")
+
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let to = from.withOffset(CGVector(dx: 0, dy: 110))
+        // Only a shot's caption says how the bat met the ball.
+        let met = NSPredicate(format: "label CONTAINS 'middled' OR label CONTAINS ' edge' OR label CONTAINS 'beaten'")
+        let shot = app.staticTexts.matching(met).firstMatch
+        let deadline = Date(timeIntervalSinceNow: 120)
+        while !shot.exists, Date() < deadline {
+            from.press(forDuration: 0.05, thenDragTo: to)
+        }
+        XCTAssertTrue(shot.exists, "letting go swings")
+        snap("2 pulled shot")
+
+        app.terminate()
+        open()
+        XCTAssertTrue(text("Pull down, let go").waitForExistence(timeout: 5), "the choice survives a relaunch")
+    }
+
     private func open() {
         app.launch()
         XCTAssertTrue(app.buttons["Play"].firstMatch.waitForExistence(timeout: 60), "the menu loads")

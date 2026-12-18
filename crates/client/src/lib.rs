@@ -8,6 +8,7 @@ pub mod nation;
 #[cfg(target_arch = "wasm32")]
 pub mod native;
 pub mod people;
+pub mod pull;
 pub mod saved;
 pub mod session;
 pub mod stadium;

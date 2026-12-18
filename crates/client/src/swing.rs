@@ -46,6 +46,42 @@ const READY: Key = key([-0.09, 1.11, 0.95], [-0.28, 0.65, -0.72]);
 /// Seconds before the release the lift begins, and ends.
 const LIFT: (f32, f32) = (-0.9, -0.3);
 
+/// What lifts the bat while the ball comes.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub enum Backlift {
+    /// The batter, as the bowler gathers.
+    #[default]
+    Timed,
+    /// The player: from 0 on the ground to 1 ready to strike.
+    Held(f32),
+}
+
+impl Backlift {
+    /// How far up the bat is at `t`, 0 to 1.
+    pub fn at(self, t: f32) -> f32 {
+        match self {
+            Backlift::Timed => {
+                let (from, to) = LIFT;
+                smooth((t - from) / (to - from))
+            }
+            Backlift::Held(lift) => lift,
+        }
+    }
+
+    /// The bat before it is swung.
+    fn bat(self, t: f32) -> Key {
+        // Tapping at the crease while the bowler runs in.
+        if self == Backlift::Timed && t < LIFT.0 {
+            let tap = (t * 5.0).sin().max(0.0) * 0.06;
+            return Key {
+                grip: GUARD.grip + Vec3::Y * tap,
+                along: GUARD.along,
+            };
+        }
+        mix(GUARD, READY, self.at(t))
+    }
+}
+
 /// How the bat points as it meets the ball.
 fn through(stroke: Stroke) -> Vec3 {
     match stroke {
@@ -321,9 +357,10 @@ pub fn bat(
     stance: &Stance,
     shot: Option<(Shot, Stroke)>,
     met: Option<(Vec3, f32)>,
+    backlift: Backlift,
     t: f32,
 ) -> BatPose {
-    play(stance, shot, met, t).0
+    play(stance, shot, met, backlift, t).0
 }
 
 /// The bat and the body `t` seconds after the ball was bowled, for a
@@ -331,14 +368,17 @@ pub fn bat(
 /// ball at `met`: a point in the world, and when. The bat comes down to
 /// meet it then, however early in the window the press came; a miss
 /// swings through when the press would have met it. The feet move from
-/// the press, landing just before the ball. The body is a right-hander's
+/// the press, landing just before the ball. `backlift` says where the bat
+/// comes down from. The body is a right-hander's
 /// about the stance, as `Body` says.
 pub fn play(
     stance: &Stance,
     shot: Option<(Shot, Stroke)>,
     met: Option<(Vec3, f32)>,
+    backlift: Backlift,
     t: f32,
 ) -> (BatPose, Body) {
+    let idle = |t: f32| backlift.bat(t);
     let (local, body, face_way) = match shot {
         None => (idle(t), waiting(t), carry(GUARD, idle(t), Vec3::Z)),
         Some((shot, stroke)) => {
@@ -450,22 +490,7 @@ pub fn play(
 /// The body while the ball comes: in the stance, then the trigger
 /// movement as the bowler gathers.
 fn waiting(t: f32) -> Body {
-    let (from, to) = LIFT;
-    STANCE.mix(TRIGGER, smooth((t - from) / (to - from)))
-}
-
-/// Tapping the bat at the crease while the bowler runs in, then lifting
-/// it ready to strike as they gather to bowl.
-fn idle(t: f32) -> Key {
-    let (from, to) = LIFT;
-    if t >= from {
-        return mix(GUARD, READY, smooth((t - from) / (to - from)));
-    }
-    let tap = (t * 5.0).sin().max(0.0) * 0.06;
-    Key {
-        grip: GUARD.grip + Vec3::Y * tap,
-        along: GUARD.along,
-    }
+    STANCE.mix(TRIGGER, Backlift::Timed.at(t))
 }
 
 #[cfg(test)]
@@ -490,6 +515,7 @@ mod tests {
                     &stance,
                     Some((shot, stroke)),
                     Some((met, 0.3 + lead)),
+                    Backlift::Timed,
                     0.3 + lead,
                 );
                 let middle = pose.grip + pose.along.normalize() * MIDDLE;
@@ -513,7 +539,7 @@ mod tests {
                 };
                 let at = shot::lead(stroke);
                 let middle = |t| {
-                    let p = bat(&stance, Some((shot, stroke)), None, t);
+                    let p = bat(&stance, Some((shot, stroke)), None, Backlift::Timed, t);
                     p.grip + p.along.normalize() * MIDDLE
                 };
                 let dt = 0.0001;
@@ -536,7 +562,16 @@ mod tests {
             soft: false,
         };
         for stroke in Stroke::ALL {
-            let body = |u| play(&stance, Some((shot, stroke)), None, shot::lead(stroke) * u).1;
+            let body = |u| {
+                play(
+                    &stance,
+                    Some((shot, stroke)),
+                    None,
+                    Backlift::Timed,
+                    shot::lead(stroke) * u,
+                )
+                .1
+            };
             let mid = body(0.4);
             assert!(mid.front.y.max(mid.back.y) > 0.02, "{stroke:?}");
             let planted = body(0.8);
@@ -548,13 +583,13 @@ mod tests {
     #[test]
     fn the_bat_waits_at_the_crease_then_lifts_ready_before_the_release() {
         let stance = Stance::new(Hand::Left);
-        let early = bat(&stance, None, None, -2.0);
+        let early = bat(&stance, None, None, Backlift::Timed, -2.0);
         assert!(early.grip.x < 0.0, "a left-hander's bat is on their side");
         assert!(
             (early.grip + early.along * 0.7).y < 0.2,
             "grounded in the run-up"
         );
-        let ready = bat(&stance, None, None, 0.0);
+        let ready = bat(&stance, None, None, Backlift::Timed, 0.0);
         assert!(ready.along.y > 0.5, "raised behind by the release");
         assert!(ready.grip.y > early.grip.y + 0.25);
     }
@@ -570,8 +605,20 @@ mod tests {
         let stroke = Stroke::StraightDrive;
         let met = stance.place(Vec3::new(-0.05, 0.4, 1.9));
         let at = 0.6;
-        let pose = |t| bat(&stance, Some((shot, stroke)), Some((met, at)), t);
-        assert_eq!(pose(0.15), bat(&stance, None, None, 0.15), "still ready");
+        let pose = |t| {
+            bat(
+                &stance,
+                Some((shot, stroke)),
+                Some((met, at)),
+                Backlift::Timed,
+                t,
+            )
+        };
+        assert_eq!(
+            pose(0.15),
+            bat(&stance, None, None, Backlift::Timed, 0.15),
+            "still ready"
+        );
         let middle = |p: BatPose| p.grip + p.along.normalize() * MIDDLE;
         assert!(middle(pose(at)).distance(met) < 1e-3, "down on the ball");
     }
@@ -589,10 +636,56 @@ mod tests {
         let mut last = f32::INFINITY;
         for k in 0..=10 {
             let t = 0.3 + lead * k as f32 / 10.0;
-            let toe = bat(&stance, Some((shot, stroke)), None, t);
+            let toe = bat(&stance, Some((shot, stroke)), None, Backlift::Timed, t);
             let toe = (toe.grip + toe.along * 0.85).y;
             assert!(toe <= last + 0.02, "the toe only falls: {toe} after {last}");
             last = toe;
+        }
+    }
+
+    #[test]
+    fn a_full_pull_holds_the_bat_where_the_batter_would() {
+        let stance = Stance::new(Hand::Right);
+        assert_eq!(
+            bat(&stance, None, None, Backlift::Held(1.0), -2.0),
+            bat(&stance, None, None, Backlift::Timed, 0.0)
+        );
+        let up = |lift| bat(&stance, None, None, Backlift::Held(lift), 0.0).grip.y;
+        assert!(up(0.0) < up(0.5) && up(0.5) < up(1.0));
+    }
+
+    #[test]
+    fn a_bat_barely_lifted_still_comes_down_on_the_ball_clear_of_the_turf() {
+        let stance = Stance::new(Hand::Right);
+        let shot = Shot {
+            key: Press::Right,
+            soft: false,
+            pressed: 0.1,
+        };
+        for stroke in Stroke::ALL {
+            let at = 0.1 + shot::lead(stroke);
+            let met = stance.place(sweet(stroke));
+            let pose = |lift, t| {
+                let met = Some((met, at));
+                bat(&stance, Some((shot, stroke)), met, Backlift::Held(lift), t)
+            };
+            let toe = |p: BatPose| (p.grip + p.along.normalize() * 0.85).y;
+            for lift in [0.0, 1.0 / 3.0, 0.7] {
+                let p = pose(lift, at);
+                let middle = p.grip + p.along.normalize() * MIDDLE;
+                assert!(middle.distance(met) < 1e-3, "{stroke:?} {lift}");
+                let lowest = |lift| {
+                    (0..=60)
+                        .map(|k| toe(pose(lift, 0.1 + (at - 0.1) * k as f32 / 60.0)))
+                        .fold(f32::INFINITY, f32::min)
+                };
+                let floor = lowest(1.0).min(toe(pose(lift, 0.1)));
+                assert!(
+                    lowest(lift) > floor - 0.02,
+                    "{stroke:?} {lift}: {} under {floor}",
+                    lowest(lift)
+                );
+            }
         }
     }
 }

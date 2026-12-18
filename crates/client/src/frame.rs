@@ -15,7 +15,7 @@ use crate::nation::Sides;
 use crate::people;
 use crate::session::{Phase, Session};
 use crate::stadium;
-use crate::swing;
+use crate::swing::{self, Backlift};
 
 /// What a frame draws, owned.
 #[derive(Clone, Debug, Default)]
@@ -50,6 +50,7 @@ pub struct Moment<'a> {
     pub played: Option<&'a Played>,
     pub stance: Stance,
     pub shot: Option<(Shot, Stroke)>,
+    pub backlift: Backlift,
     /// Seconds from release.
     pub t: f32,
     /// Seen through the batter's eyes: no batter drawn.
@@ -88,7 +89,7 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         .and_then(|p| p.stroked)
         .and_then(|s| s.hit)
         .map(|h| (h.point, h.at));
-    let (pose, body) = swing::play(&m.stance, m.shot, met, m.t);
+    let (pose, body) = swing::play(&m.stance, m.shot, met, m.backlift, m.t);
     instances.extend(bat(&pose));
 
     let field = m.delivery.field;
@@ -200,7 +201,7 @@ pub fn head_moved(m: &Moment) -> Vec3 {
         .and_then(|p| p.stroked)
         .and_then(|s| s.hit)
         .map(|h| (h.point, h.at));
-    let (pose, body) = swing::play(&m.stance, m.shot, met, m.t);
+    let (pose, body) = swing::play(&m.stance, m.shot, met, m.backlift, m.t);
     let moved = people::head_moved(&m.stance, &pose, &body);
     // Look around the gloves as the hands rise in a drive's follow-through.
     let Some(bat) = m.played.and_then(|p| p.bat) else {
@@ -244,6 +245,7 @@ pub fn build(
                 played: None,
                 stance: Stance::new(session.hands[0]),
                 shot: None,
+                backlift: Backlift::Timed,
                 t: -3.5 + (seconds % 1.0) * 0.0,
                 first_person: false,
                 sides: session.sides,
@@ -258,6 +260,7 @@ pub fn build(
                 played: played.as_ref(),
                 stance,
                 shot,
+                backlift: session.backlift,
                 t,
                 first_person: fp,
                 sides: session.sides,
@@ -281,6 +284,7 @@ pub fn build(
                 played: Some(p),
                 stance,
                 shot,
+                backlift: Backlift::Timed,
                 t,
                 first_person: false,
                 sides: session.sides,
@@ -367,6 +371,7 @@ mod tests {
                 played: Some(&p),
                 stance,
                 shot: Some((shot, stroke)),
+                backlift: Backlift::Timed,
                 t: pressed,
                 first_person: true,
                 sides: Sides::drawn(Default::default(), 0),
@@ -419,6 +424,7 @@ mod tests {
                     played: None,
                     stance,
                     shot: None,
+                    backlift: Backlift::Timed,
                     t,
                     first_person: true,
                     sides: Sides::drawn(Default::default(), 0),

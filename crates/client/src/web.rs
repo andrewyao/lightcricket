@@ -15,8 +15,9 @@ use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEven
 use client::frame;
 use client::nation::Nation;
 use client::native;
+use client::pull::Pull;
 use client::saved::{self, Bests};
-use client::session::{CENTRE, Hint, Input, Phase, Players, Session, Sound};
+use client::session::{Batting, CENTRE, Hint, Input, Phase, Players, Session, Sound};
 use game::difficulty::Difficulty;
 use game::innings::Format;
 use game::shot::Key;
@@ -31,6 +32,11 @@ struct App {
     clock: Clock,
     ground: Vec<Instance>,
     last: f64,
+    /// The finger or mouse button pulling the bat back, by its pointer id.
+    pull: Option<(i32, Pull)>,
+    /// Whether the last stroke came from the keyboard, where the batter
+    /// lifts the bat.
+    keyed: bool,
     mixer: Mixer,
     shown: Vec<(String, String)>,
     /// When each frame of the last second was drawn, for the corner readout.
@@ -98,14 +104,45 @@ impl App {
 
     fn pause(&mut self) {
         if self.pausable() {
+            self.pull = None;
             self.clock.pause();
         }
+    }
+
+    /// How far up the player holds the bat, if they are the one lifting it.
+    fn held(&self) -> Option<f32> {
+        (self.session.batting == Batting::Pull && !self.keyed)
+            .then(|| self.pull.map_or(0.0, |(_, p)| p.lift()))
+    }
+
+    /// A press on the field when batting by pulling: in a replay it moves
+    /// on, else it takes hold of the bat.
+    fn press(&mut self, e: &PointerEvent) {
+        if matches!(self.session.phase, Phase::Replay { .. }) {
+            self.input(Input::Go);
+        } else if self.session.phase == Phase::Ball && self.pull.is_none() {
+            self.pull = Some((e.pointer_id(), Pull::new(place_of(e))));
+        }
+    }
+
+    /// The pull `e` belongs to, moved to where it is now.
+    fn pulling(&mut self, e: &PointerEvent) -> Option<Pull> {
+        let (id, pull) = self.pull.as_mut()?;
+        if *id != e.pointer_id() {
+            return None;
+        }
+        pull.at = place_of(e);
+        Some(*pull)
     }
 
     fn quit(&mut self) {
         self.clock.resume();
         self.input(Input::Back);
     }
+}
+
+fn place_of(e: &PointerEvent) -> [f32; 2] {
+    [e.client_x() as f32, e.client_y() as f32]
 }
 
 fn storage() -> Option<web_sys::Storage> {
@@ -164,6 +201,8 @@ async fn run() -> Result<(), String> {
         clock: Clock::default(),
         ground: frame::ground(),
         last: wall(),
+        pull: None,
+        keyed: false,
         mixer: Mixer::new("lightcricket"),
         shown: Vec::new(),
         frames: VecDeque::new(),
@@ -229,14 +268,33 @@ fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase) -> Option<Input> {
 }
 
 /// The menu's table of how to hit at `level`.
-fn controls(level: Difficulty) -> String {
-    let rows: &[[&str; 4]] = match level {
-        Difficulty::Easy => &[
+fn controls(level: Difficulty, batting: Batting) -> String {
+    let rows: &[[&str; 4]] = match (level, batting) {
+        (Difficulty::Easy, Batting::Pull) => &[
+            ["Keyboard", "<kbd>Space</kbd>", "", ""],
+            ["Mouse, touch", "Pull down, let go", "", ""],
+        ],
+        (_, Batting::Pull) => &[
+            ["", "Hit towards left", "Straight", "Hit towards right"],
+            [
+                "Keyboard",
+                "<kbd>Q</kbd>",
+                "<kbd>W</kbd> or <kbd>Space</kbd>",
+                "<kbd>E</kbd>",
+            ],
+            [
+                "Mouse, touch",
+                "Pull down and right",
+                "Pull down",
+                "Pull down and left",
+            ],
+        ],
+        (Difficulty::Easy, Batting::Click) => &[
             ["Keyboard", "<kbd>Space</kbd>", "", ""],
             ["Mouse", "Either button", "", ""],
             ["Mobile", "The Hit button", "", ""],
         ],
-        Difficulty::Medium | Difficulty::Hard => &[
+        (_, Batting::Click) => &[
             ["", "Hit towards left", "Straight", "Hit towards right"],
             [
                 "Keyboard",
@@ -269,13 +327,33 @@ fn controls(level: Difficulty) -> String {
 }
 
 /// The reminder of how to hit, under the play.
-fn keys_hint(level: Difficulty) -> &'static str {
-    match level {
-        Difficulty::Easy => "<kbd>Space</kbd> or click to hit",
-        Difficulty::Medium | Difficulty::Hard => {
+fn keys_hint(level: Difficulty, batting: Batting) -> &'static str {
+    match (level, batting) {
+        (Difficulty::Easy, Batting::Click) => "<kbd>Space</kbd> or click to hit",
+        (Difficulty::Easy, Batting::Pull) => "<kbd>Space</kbd>, or pull down and let go",
+        (_, Batting::Click) => {
             "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or click left · right"
         }
+        (_, Batting::Pull) => {
+            "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or pull back and let go"
+        }
     }
+}
+
+/// The phone menu's one line on how to hit.
+fn tip(level: Difficulty, batting: Batting) -> &'static str {
+    match (level, batting) {
+        (_, Batting::Click) => "Tap as the marker crosses the green.",
+        (Difficulty::Easy, Batting::Pull) => "Pull down, let go on the green.",
+        (_, Batting::Pull) => "Pull down, let go on the green. Pull left to hit right.",
+    }
+}
+
+/// Whether `e` landed on the field itself, not on a button over it.
+fn on_stage(e: &web_sys::Event) -> bool {
+    e.target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .is_some_and(|t| t.id() == "stage")
 }
 
 fn listen(app: &Rc<RefCell<App>>) {
@@ -285,6 +363,22 @@ fn listen(app: &Rc<RefCell<App>>) {
     let taps = Closure::<dyn FnMut(PointerEvent)>::new(move |e: PointerEvent| {
         if e.pointer_type() == "touch" {
             let _ = document().body().map(|b| b.class_list().add_1("touch"));
+        }
+        if on_stage(&e) {
+            let mut app = a.borrow_mut();
+            if app.session.batting == Batting::Click || app.clock.paused() || e.button() != 0 {
+                return;
+            }
+            // Else the browser follows a touch with a mouse press of its own.
+            e.prevent_default();
+            // A mouse let go outside the window is still let go.
+            if let Some(stage) = element("stage") {
+                let _ = stage.set_pointer_capture(e.pointer_id());
+            }
+            app.mixer.wake();
+            app.keyed = false;
+            app.press(&e);
+            return;
         }
         let Some(el) = e
             .target()
@@ -327,6 +421,34 @@ fn listen(app: &Rc<RefCell<App>>) {
         .expect("taps can be felt");
     taps.forget();
 
+    // The pull, from there: it moves, and it is let go or lost.
+    let a = app.clone();
+    let pulls = Closure::<dyn FnMut(PointerEvent)>::new(move |e: PointerEvent| {
+        let mut app = a.borrow_mut();
+        let Some(pull) = app.pulling(&e) else {
+            return;
+        };
+        match e.type_().as_str() {
+            "pointerup" => {
+                app.pull = None;
+                // Some browsers let sound start only as a finger lifts.
+                app.mixer.wake();
+                if let Some(key) = pull.key(app.session.difficulty) {
+                    let soft = e.shift_key();
+                    app.input(Input::Shot { key, soft });
+                }
+            }
+            "pointercancel" => app.pull = None,
+            _ => {}
+        }
+    });
+    for name in ["pointermove", "pointerup", "pointercancel"] {
+        document()
+            .add_event_listener_with_callback(name, pulls.as_ref().unchecked_ref())
+            .expect("pulls can be felt");
+    }
+    pulls.forget();
+
     let a = app.clone();
     let keys = Closure::<dyn FnMut(KeyboardEvent)>::new(move |e: KeyboardEvent| {
         let mut app = a.borrow_mut();
@@ -360,6 +482,9 @@ fn listen(app: &Rc<RefCell<App>>) {
             return;
         }
         app.mixer.wake();
+        if matches!(i, Input::Shot { .. }) {
+            app.keyed = true;
+        }
         app.input(i);
     });
     window()
@@ -370,18 +495,13 @@ fn listen(app: &Rc<RefCell<App>>) {
     // The mouse on the field: on Easy either button hits; above it the left
     // button hits left, the right button right, Shift softly. In a replay
     // either moves on. Any other button does nothing.
-    let on_stage = |e: &web_sys::Event| {
-        e.target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .is_some_and(|t| t.id() == "stage")
-    };
     let a = app.clone();
     let buttons = Closure::<dyn FnMut(MouseEvent)>::new(move |e: MouseEvent| {
         if !on_stage(&e) {
             return;
         }
         let mut app = a.borrow_mut();
-        if app.clock.paused() {
+        if app.session.batting == Batting::Pull || app.clock.paused() {
             return;
         }
         let Some(key) = mouse_key(e.button(), app.session.difficulty) else {
@@ -483,6 +603,15 @@ fn listen(app: &Rc<RefCell<App>>) {
             a.borrow_mut().input(Input::Players(p));
             return;
         }
+        if let Some(batting) = el.get_attribute("data-batting") {
+            let b = if batting == "pull" {
+                Batting::Pull
+            } else {
+                Batting::Click
+            };
+            a.borrow_mut().input(Input::Batting(b));
+            return;
+        }
         let i = match (
             el.get_attribute("data-difficulty").as_deref(),
             el.id().as_str(),
@@ -540,6 +669,8 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             let t = app.clock.now();
             let dt = ((t - app.last) as f32).clamp(0.0, 0.1);
             app.last = t;
+            let held = app.held();
+            app.session.pull(held);
             let sounds = app.session.tick(t);
             for s in sounds {
                 play(&app.mixer, s);
@@ -712,6 +843,39 @@ fn meter(hint: Option<Hint>) {
     }
 }
 
+/// The pull, drawn from where it began to the finger, gold once letting go
+/// would swing, and an arrow the way it would hit if there is a choice.
+fn draw_pull(pull: Option<Pull>, level: Difficulty) {
+    let set = |id: &str, name: &str, value: String| {
+        if let Some(e) = document().get_element_by_id(id) {
+            let _ = e.set_attribute(name, &value);
+        }
+    };
+    let Some(p) = pull else {
+        return set("pull", "class", "hidden".to_owned());
+    };
+    let ([x, y], [to_x, to_y]) = (p.from, p.at);
+    for (name, value) in [("x1", x), ("y1", y), ("x2", to_x), ("y2", to_y)] {
+        set("pull-line", name, value.to_string());
+    }
+    let key = p.key(level);
+    set(
+        "pull",
+        "class",
+        if key.is_some() { "armed" } else { "" }.to_owned(),
+    );
+    let turn = match key {
+        Some(Key::Left) => Some(-50),
+        Some(Key::Straight) => Some(0),
+        Some(Key::Right) => Some(50),
+        Some(Key::Any) | None => None,
+    };
+    let arrow = turn.map_or("scale(0)".to_owned(), |turn| {
+        format!("translate({x} {y}) rotate({turn})")
+    });
+    set("pull-arrow", "transform", arrow);
+}
+
 fn mark(selector_attr: &str, value: &str, on: bool) {
     if let Ok(list) = document().query_selector_all(&format!("[{selector_attr}=\"{value}\"]")) {
         for i in 0..list.length() {
@@ -831,7 +995,8 @@ fn hud(app: &mut App, now: f64) {
         _ => String::new(),
     };
     let ([hand, hand2], format, players) = (s.hands, s.format, s.players);
-    let difficulty = s.difficulty;
+    let (difficulty, batting) = (s.difficulty, s.batting);
+    let playing = phase == Phase::Ball;
     let mine = s.match_sides();
     let paused = app.clock.paused();
     let pausable = app.pausable();
@@ -841,13 +1006,19 @@ fn hud(app: &mut App, now: f64) {
         native::tell(if awake { "awake" } else { "idle" });
     }
     meter(s.hint(now));
+    draw_pull(app.pull.map(|(_, p)| p).filter(|_| playing), difficulty);
+    if let Some(body) = document().body() {
+        let _ = body
+            .class_list()
+            .toggle_with_force("pulling", batting == Batting::Pull);
+    }
     show("menu", menu);
     show("over", over);
     show("break", between);
     show("scoreboard", !menu);
     show("replay-tag", replay);
     show("keys", !menu && !over && !between);
-    show("pad", pausable && !paused);
+    show("pad", pausable && !paused && batting == Batting::Click);
     show("nudges", matches!(phase, Phase::Ball) && !paused);
     show("pause", pausable && !paused);
     show("paused", paused);
@@ -878,6 +1049,8 @@ fn hud(app: &mut App, now: f64) {
             }
         }
     }
+    mark("data-batting", "click", batting == Batting::Click);
+    mark("data-batting", "pull", batting == Batting::Pull);
     mark("data-players", "1", players == Players::One);
     mark("data-players", "2", players == Players::Two);
     if let Some(e) = element("menu") {
@@ -903,8 +1076,9 @@ fn hud(app: &mut App, now: f64) {
                 .toggle_with_force("easy", difficulty == Difficulty::Easy);
         }
     }
-    put_html(app, "controls", controls(difficulty));
-    put_html(app, "keys-hit", keys_hint(difficulty).to_owned());
+    put_html(app, "controls", controls(difficulty, batting));
+    put(app, "tip", tip(difficulty, batting).to_owned());
+    put_html(app, "keys-hit", keys_hint(difficulty, batting).to_owned());
     for n in Format::OVERS {
         mark("data-overs", &n.to_string(), n == format.overs);
     }

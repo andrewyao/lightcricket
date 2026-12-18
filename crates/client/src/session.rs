@@ -13,6 +13,7 @@ use game::umpire::Dismissal;
 use crate::camera::{self, Cut, Eyes};
 use crate::nation::{Nation, Sides};
 use crate::people::run_up;
+use crate::swing::Backlift;
 
 /// What the player did.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -37,6 +38,7 @@ pub enum Input {
     /// Player 2's side.
     Rival(Nation),
     Players(Players),
+    Batting(Batting),
     /// How many overs the next game lasts.
     Overs(u8),
     /// Whether the batters run between the wickets next game.
@@ -64,6 +66,15 @@ pub enum Players {
     #[default]
     One,
     Two,
+}
+
+/// How a finger or the mouse plays a stroke: the moment it goes down, or
+/// by pulling back and letting go (see `crate::pull`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Batting {
+    #[default]
+    Click,
+    Pull,
 }
 
 /// Something to hear.
@@ -99,6 +110,8 @@ pub const CENTRE: f32 = 0.75;
 
 /// A breath before the bowler sets off.
 const PAUSE: f64 = 1.5;
+/// The least time the bat takes to follow a pull all the way up, or down.
+const LIFT_TIME: f32 = 0.12;
 /// How long the result shows before the replay.
 const BANNER: f32 = 1.6;
 
@@ -106,6 +119,7 @@ const BANNER: f32 = 1.6;
 pub struct Session {
     pub difficulty: Difficulty,
     pub players: Players,
+    pub batting: Batting,
     /// How Player 1 and Player 2 bat. One player bats the first way.
     pub hands: [Hand; 2],
     pub format: Format,
@@ -123,6 +137,12 @@ pub struct Session {
     pub played: Option<Played>,
     pub phase: Phase,
     pub eyes: Eyes,
+    /// What holds the bat up, until a shot is played from there.
+    pub backlift: Backlift,
+    /// How far up the player is pulling the bat, if they are the one
+    /// lifting it.
+    pulled: Option<f32>,
+    ticked: f64,
     seed: u64,
     heard: f32,
 }
@@ -140,6 +160,7 @@ impl Session {
         Session {
             difficulty,
             players: Players::One,
+            batting: Batting::default(),
             hands: [hand; 2],
             format,
             sides: Sides::drawn(Nation::default(), seed),
@@ -152,6 +173,9 @@ impl Session {
             played: None,
             phase: Phase::Menu,
             eyes: Eyes::new(),
+            backlift: Backlift::Timed,
+            pulled: None,
+            ticked: 0.0,
             seed,
             heard: f32::NEG_INFINITY,
         }
@@ -227,6 +251,7 @@ impl Session {
         self.shot = None;
         self.played = None;
         self.eyes = Eyes::new();
+        self.backlift = Backlift::Timed;
         self.heard = f32::NEG_INFINITY;
         self.phase = Phase::Ball;
     }
@@ -243,6 +268,7 @@ impl Session {
                 self.phase = Phase::Menu;
             }
             (Phase::Menu, Input::Difficulty(d)) => self.difficulty = d,
+            (Phase::Menu, Input::Batting(b)) => self.batting = b,
             (Phase::Menu, Input::Hand(h)) => self.hands[0] = h,
             (Phase::Menu, Input::Hand2(h)) => self.hands[1] = h,
             (Phase::Menu, Input::Players(p)) => {
@@ -284,9 +310,35 @@ impl Session {
         }
     }
 
+    /// Puts the bat in the player's hands, pulled this far up (0 to 1), or
+    /// with `None` back in the batter's.
+    pub fn pull(&mut self, lift: Option<f32>) {
+        self.pulled = lift;
+    }
+
+    /// Moves the bat toward where it is held, `dt` seconds on.
+    fn lift(&mut self, t: f32, dt: f32) {
+        if self.shot.is_some() || (self.pulled.is_none() && self.backlift == Backlift::Timed) {
+            return;
+        }
+        let timed = Backlift::Timed.at(t);
+        let to = self.pulled.unwrap_or(timed);
+        let most = dt / LIFT_TIME;
+        let lift = self.backlift.at(t);
+        let lift = lift + (to - lift).clamp(-most, most);
+        self.backlift = if self.pulled.is_none() && lift == timed {
+            Backlift::Timed
+        } else {
+            Backlift::Held(lift)
+        };
+    }
+
     /// Moves the game on to `now`, and says what was heard since.
     pub fn tick(&mut self, now: f64) -> Vec<Sound> {
         let t = self.ball_time(now);
+        let dt = ((now - self.ticked) as f32).clamp(0.0, 0.1);
+        self.ticked = now;
+        self.lift(t, dt);
         match &self.phase {
             Phase::Ball => {
                 if self.played.is_none() && t > self.unplayed_by() {
@@ -626,6 +678,61 @@ mod tests {
         );
         assert_eq!(s.shot, first);
         assert_eq!(s.innings.balls, 1);
+    }
+
+    #[test]
+    fn the_bat_follows_the_pull_and_is_swung_from_there() {
+        let mut s = Session::new(5);
+        s.input(Input::Go, 0.0);
+        let mut now = s.release - 0.5;
+        s.tick(now);
+        s.pull(Some(0.5));
+        let mut last = s.backlift.at(s.ball_time(now));
+        for _ in 0..30 {
+            now += 1.0 / 60.0;
+            s.tick(now);
+            let lift = s.backlift.at(s.ball_time(now));
+            assert!((lift - last).abs() < 0.15, "no jump: {last} to {lift}");
+            last = lift;
+        }
+        assert_eq!(s.backlift, Backlift::Held(0.5));
+        let shot = Input::Shot {
+            key: Key::Any,
+            soft: false,
+        };
+        s.input(shot, s.release - 0.4);
+        assert!(
+            s.shot.is_none(),
+            "let go too soon, and the ball is still on"
+        );
+        s.input(shot, now.max(s.release));
+        assert!(s.shot.is_some());
+        s.pull(Some(0.0));
+        s.tick(now + 0.2);
+        assert_eq!(
+            s.backlift,
+            Backlift::Held(0.5),
+            "the shot keeps its backlift"
+        );
+    }
+
+    #[test]
+    fn the_batter_takes_the_bat_back_without_a_jump() {
+        let mut s = Session::new(5);
+        s.input(Input::Go, 0.0);
+        let mut now = s.release - 0.2;
+        s.pull(Some(0.0));
+        for _ in 0..10 {
+            now += 1.0 / 60.0;
+            s.tick(now);
+        }
+        assert_eq!(s.backlift, Backlift::Held(0.0));
+        s.pull(None);
+        s.tick(now + 0.01);
+        assert!(matches!(s.backlift, Backlift::Held(l) if l < 0.2));
+        s.tick(now + 0.1);
+        s.tick(now + 0.2);
+        assert_eq!(s.backlift, Backlift::Timed);
     }
 
     #[test]
