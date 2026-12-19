@@ -369,12 +369,14 @@ fn hit_key(code: &str, level: Difficulty) -> Option<Key> {
     })
 }
 
-/// The way a mouse `button` hits at `level`: either button any way on
-/// Easy, left and right on the others.
-fn mouse_key(button: i16, level: Difficulty) -> Option<Key> {
+/// The way a mouse `button` hits at `level`: either button any way on Easy.
+/// On the others the main button hits to the half of the field clicked, so
+/// that one button is enough, and the second hits right from anywhere.
+fn mouse_key(button: i16, on_left: bool, level: Difficulty) -> Option<Key> {
     match (level, button) {
         (Difficulty::Easy, 0 | 2) => Some(Key::Any),
-        (_, 0) => Some(Key::Left),
+        (_, 0) if on_left => Some(Key::Left),
+        (_, 0) => Some(Key::Right),
         (_, 2) => Some(Key::Right),
         _ => None,
     }
@@ -456,7 +458,7 @@ fn controls(level: Difficulty, batting: Batting) -> String {
                 "<kbd>W</kbd> or <kbd>Space</kbd>",
                 "<kbd>E</kbd>",
             ],
-            ["Mouse", "Left", "", "Right"],
+            ["Mouse", "Click left half", "", "Click right half"],
             ["Mobile", "Left button", "", "Right button"],
         ],
     };
@@ -643,8 +645,8 @@ fn listen(app: &Rc<RefCell<App>>) {
         .expect("keys can be heard");
     keys.forget();
 
-    // The mouse on the field: on Easy either button hits; above it the left
-    // button hits left, the right button right, Shift softly. In a replay
+    // The mouse on the field: on Easy either button hits; above it a click
+    // hits to its own half, the right button right, Shift softly. In a replay
     // either moves on. Any other button does nothing.
     let a = app.clone();
     let buttons = Closure::<dyn FnMut(MouseEvent)>::new(move |e: MouseEvent| {
@@ -655,7 +657,9 @@ fn listen(app: &Rc<RefCell<App>>) {
         if app.session.batting != Batting::Click || app.clock.paused() {
             return;
         }
-        let Some(key) = mouse_key(e.button(), app.session.difficulty) else {
+        let width = document().body().map_or(0, |b| b.client_width());
+        let on_left = e.client_x() * 2 < width;
+        let Some(key) = mouse_key(e.button(), on_left, app.session.difficulty) else {
             return;
         };
         e.prevent_default();

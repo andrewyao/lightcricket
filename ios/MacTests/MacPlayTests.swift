@@ -35,6 +35,9 @@ final class MacPlayTests: XCTestCase {
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.orderFrontRegardless()
+        // Whoever is at the Mac clicks through it: a stray click would play a
+        // shot, pause the game, or close the window and quit the app.
+        window.ignoresMouseEvents = true
         // Each test starts at the menu.
         try await reload()
     }
@@ -98,6 +101,39 @@ final class MacPlayTests: XCTestCase {
         XCTAssertEqual(quit, true, "the menu bar can quit")
     }
 
+    /// One button is enough: where it clicks is the way it hits.
+    func testClicksHitToTheirOwnHalf() async throws {
+        let left = ["On drive", "Pull", "Hook", "Sweep"]
+        let right = ["Off drive", "Cover drive", "Square drive", "Square cut", "Cut"]
+        for (across, second, way) in [(0.3, false, left), (0.7, false, right), (0.3, true, right)] {
+            try await reload()
+            press(.two)
+            press(.space)
+            // A straight drive can come from either side, so bat on until
+            // one goes to a side.
+            var shot = "Straight drive"
+            while shot.contains("Straight drive") {
+                try await until("the marker is on the green") {
+                    if try await self.js("!!document.querySelector('#replay-tag:not(.hidden), #paused:not(.hidden)')") { self.press(.space) }
+                    return try await self.js(
+                        """
+                        document.getElementById('caption').textContent.includes('km/h')
+                            && parseFloat(document.getElementById('meter-mark').style.top) > 71
+                        """)
+                }
+                click(across: across, second: second)
+                try await until("a shot is played") {
+                    shot = try await self.text("caption")
+                    return shot.contains(", ") && !shot.contains("km/h")
+                }
+                print("SAVED shot", across, second ? "second button" : "main button", shot)
+            }
+            XCTAssertTrue(way.contains { shot.localizedCaseInsensitiveContains($0) }, "\(across), \(second): \(shot)")
+        }
+        try await reload()
+        press(.one)
+    }
+
     func testTheSmallestWindowFitsTheMenu() async throws {
         let was = window.frame
         defer { window.setFrame(was, display: true) }
@@ -130,6 +166,24 @@ final class MacPlayTests: XCTestCase {
     private func press(_ key: Key) {
         window.sendEvent(event(key))
         window.sendEvent(event(key, up: true))
+    }
+
+    /// Straight to the page: a window behind another app spends its first
+    /// click on coming forward.
+    private func click(across: Double, second: Bool) {
+        let at = CGPoint(x: window.contentLayoutRect.width * across, y: window.contentLayoutRect.height * 0.4)
+        let event = { (type: NSEvent.EventType) in
+            NSEvent.mouseEvent(
+                with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: self.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        if second {
+            pitch.web.rightMouseDown(with: event(.rightMouseDown))
+            pitch.web.rightMouseUp(with: event(.rightMouseUp))
+        } else {
+            pitch.web.mouseDown(with: event(.leftMouseDown))
+            pitch.web.mouseUp(with: event(.leftMouseUp))
+        }
     }
 
     private func find(in view: NSView?) -> Pitch? {
@@ -168,7 +222,7 @@ final class MacPlayTests: XCTestCase {
         let deadline = Date(timeIntervalSinceNow: 30)
         while Date() < deadline {
             if try await done() { return }
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(for: .milliseconds(10))
         }
         let seen = window?.occlusionState.contains(.visible) ?? false
         let page = try? await pitch?.web.evaluateJavaScript(
