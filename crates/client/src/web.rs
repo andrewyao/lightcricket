@@ -688,9 +688,10 @@ fn listen(app: &Rc<RefCell<App>>) {
         .expect("keys can be heard");
     keys.forget();
 
-    // The right button is a stroke, not a menu.
+    // The right button is a stroke, not a menu. An app has no use for the
+    // browser's menu anywhere.
     let menu = Closure::<dyn FnMut(MouseEvent)>::new(move |e: MouseEvent| {
-        if on_stage(&e) {
+        if native::present() || on_stage(&e) {
             e.prevent_default();
         }
     });

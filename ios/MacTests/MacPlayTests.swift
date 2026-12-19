@@ -139,6 +139,14 @@ final class MacPlayTests: XCTestCase {
         press(.one)
     }
 
+    func testRightClicksBringUpNoMenu() async throws {
+        for place in ["stage", "menu", "play", "nation"] {
+            let held = try await js(
+                "!document.getElementById('\(place)').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))")
+            XCTAssertTrue(held, "no menu over \(place)")
+        }
+    }
+
     func testTheSmallestWindowFitsTheMenu() async throws {
         let was = window.frame
         defer { window.setFrame(was, display: true) }
