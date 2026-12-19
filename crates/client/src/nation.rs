@@ -4,15 +4,19 @@ use game::rand::Rng;
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum Nation {
+    Afghanistan,
     #[default]
     Australia,
+    Bangladesh,
     England,
     India,
+    Ireland,
     NewZealand,
     Pakistan,
     SouthAfrica,
     SriLanka,
     WestIndies,
+    Zimbabwe,
 }
 
 /// A side's shirt and trousers. The helmet matches the trousers.
@@ -23,41 +27,53 @@ pub struct Strip {
 }
 
 impl Nation {
-    pub const ALL: [Nation; 8] = [
+    pub const ALL: [Nation; 12] = [
+        Nation::Afghanistan,
         Nation::Australia,
+        Nation::Bangladesh,
         Nation::England,
         Nation::India,
+        Nation::Ireland,
         Nation::NewZealand,
         Nation::Pakistan,
         Nation::SouthAfrica,
         Nation::SriLanka,
         Nation::WestIndies,
+        Nation::Zimbabwe,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
+            Nation::Afghanistan => "Afghanistan",
             Nation::Australia => "Australia",
+            Nation::Bangladesh => "Bangladesh",
             Nation::England => "England",
             Nation::India => "India",
+            Nation::Ireland => "Ireland",
             Nation::NewZealand => "New Zealand",
             Nation::Pakistan => "Pakistan",
             Nation::SouthAfrica => "South Africa",
             Nation::SriLanka => "Sri Lanka",
             Nation::WestIndies => "West Indies",
+            Nation::Zimbabwe => "Zimbabwe",
         }
     }
 
     /// How the menu names it.
     pub fn slug(self) -> &'static str {
         match self {
+            Nation::Afghanistan => "afghanistan",
             Nation::Australia => "australia",
+            Nation::Bangladesh => "bangladesh",
             Nation::England => "england",
             Nation::India => "india",
+            Nation::Ireland => "ireland",
             Nation::NewZealand => "new-zealand",
             Nation::Pakistan => "pakistan",
             Nation::SouthAfrica => "south-africa",
             Nation::SriLanka => "sri-lanka",
             Nation::WestIndies => "west-indies",
+            Nation::Zimbabwe => "zimbabwe",
         }
     }
 
@@ -67,14 +83,18 @@ impl Nation {
 
     pub fn strip(self) -> Strip {
         let (shirt, trousers) = match self {
+            Nation::Afghanistan => ([0.02, 0.27, 0.7], [0.68, 0.05, 0.09]),
             Nation::Australia => ([0.98, 0.8, 0.08], [0.02, 0.32, 0.18]),
+            Nation::Bangladesh => ([0.0, 0.4, 0.28], [0.76, 0.07, 0.12]),
             Nation::England => ([0.72, 0.06, 0.1], [0.04, 0.08, 0.26]),
             Nation::India => ([0.08, 0.33, 0.85], [0.04, 0.12, 0.42]),
+            Nation::Ireland => ([0.36, 0.78, 0.28], [0.03, 0.09, 0.24]),
             Nation::NewZealand => ([0.04, 0.04, 0.045], [0.03, 0.03, 0.035]),
             Nation::Pakistan => ([0.12, 0.62, 0.22], [0.02, 0.3, 0.12]),
             Nation::SouthAfrica => ([0.02, 0.36, 0.24], [0.9, 0.72, 0.1]),
             Nation::SriLanka => ([0.06, 0.16, 0.5], [0.95, 0.75, 0.1]),
             Nation::WestIndies => ([0.36, 0.06, 0.24], [0.22, 0.03, 0.14]),
+            Nation::Zimbabwe => ([0.84, 0.09, 0.07], [0.5, 0.03, 0.03]),
         };
         Strip { shirt, trousers }
     }
@@ -135,6 +155,23 @@ mod tests {
     fn slugs_name_one_side_each() {
         for n in Nation::ALL {
             assert_eq!(Nation::from_slug(n.slug()), Some(n));
+        }
+    }
+
+    #[test]
+    fn both_menu_lists_offer_every_side_in_order() {
+        let page = include_str!("../index.html");
+        for list in ["nation", "nation2"] {
+            let from = page.find(&format!("<select id=\"{list}\">")).unwrap();
+            let to = from + page[from..].find("</select>").unwrap();
+            let offered: Vec<_> = page[from..to]
+                .lines()
+                .filter(|l| l.contains("<option"))
+                .map(str::trim)
+                .collect();
+            let sides = Nation::ALL
+                .map(|n| format!("<option value=\"{}\">{}</option>", n.slug(), n.name()));
+            assert_eq!(offered, sides, "{list}");
         }
     }
 }

@@ -22,7 +22,7 @@ Light Cricket puts you behind the bat. Watch the bowler run in, pick the line, a
 
 - Bat in first person, with replays of the big moments
 - Face five bowlers: an opening quick, a swing bowler, a seamer, an off-spinner and a leg-spinner
-- Choose from eight countries, and bat left- or right-handed
+- Choose from twelve countries, and bat left- or right-handed
 - Play two or five overs on Easy, Medium or Hard
 - Pass the phone for a two-player match
 - Beat your best score at each level and length
