@@ -9,7 +9,7 @@ use crate::difficulty::Difficulty;
 use crate::fielding::{self, Chase, Fate};
 use crate::ground::{self, ROPE};
 use crate::rand::Rng;
-use crate::shot::{self, Shot, Stroke, Stroked};
+use crate::shot::{self, Shot, Stroked};
 use crate::stance::Stance;
 use crate::umpire::{self, Dismissal};
 
@@ -68,14 +68,12 @@ pub fn play(
     let flight = &delivery.flight;
     let stroked = shot.map(|s| shot::play(flight, &stance, s, difficulty.tolerance(), rng));
     let hit = stroked.and_then(|s| s.hit);
-    // Back and across for a cut, pull or hook, the legs are out of the
-    // ball's way: it reaches the bat first.
-    let back = stroked
-        .is_some_and(|s| matches!(s.stroke, Stroke::SquareCut | Stroke::Pull | Stroke::Hook));
-    let pads = if back && hit.is_some() {
+    // A bat that finds the ball is in front of the pads, or the legs are
+    // back and across out of its way.
+    let pads = if hit.is_some() {
         None
     } else {
-        umpire::hits_pads(flight, &stance, 0.0, hit.map_or(f32::INFINITY, |h| h.at))
+        umpire::hits_pads(flight, &stance, 0.0, f32::INFINITY)
     };
     let mut played = Played {
         delivery: delivery.clone(),

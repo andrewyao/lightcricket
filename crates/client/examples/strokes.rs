@@ -37,7 +37,7 @@ const SUITED: [(Stroke, f32, f32, f32, Key); 9] = [
 
 const CELL: [u32; 2] = [480, 360];
 /// Seconds from the bat meeting the ball.
-const MOMENTS: [f32; 5] = [-0.22, -0.1, 0.0, 0.15, 0.5];
+const MOMENTS: [f32; 5] = [-0.13, -0.06, 0.0, 0.15, 0.5];
 
 fn main() {
     let out = PathBuf::from(

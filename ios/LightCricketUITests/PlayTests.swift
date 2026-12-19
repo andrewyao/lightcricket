@@ -64,8 +64,7 @@ final class PlayTests: XCTestCase {
             XCTAssertTrue(text(level).waitForExistence(timeout: 10))
             let pause = app.buttons["Pause"].firstMatch
             XCTAssertTrue(pause.isHittable)
-            XCTAssertTrue(app.buttons["◀ Left"].firstMatch.isHittable)
-            XCTAssertTrue(app.buttons["Right ▶"].firstMatch.isHittable)
+            XCTAssertTrue(app.buttons["Hit"].firstMatch.isHittable)
 
             // Tap the field above the buttons through the run-up until a swing registers.
             let field = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.45))

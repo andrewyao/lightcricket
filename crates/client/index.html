@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Light Cricket</title>
-    <link data-trunk rel="icon" href="favicon.svg" />
+    <link data-trunk rel="icon" href="favicon.png" />
     <link data-trunk rel="rust" data-bin="client" data-wasm-opt="z" data-initializer="loading.mjs" />
     <link data-trunk rel="copy-dir" href="../art/assets" />
     <style>
@@ -50,11 +50,11 @@
       #keys { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 14px; font-size: 13px; color: var(--muted); white-space: nowrap; }
       kbd { display: inline-block; min-width: 18px; text-align: center; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.25); color: var(--ink); font: 700 12px system-ui, sans-serif; }
       .card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px - 2 * max(var(--top), var(--bottom))); overflow-y: auto; box-sizing: border-box; padding: 22px 26px; }
-      /* The touch pad: two wide zones along the bottom, a tap in each a
-         stroke that way. Shown on touch screens, keys elsewhere. */
+      /* The touch pad: one wide button along the bottom. How far across it
+         a tap lands, marked by the glow, guides the ball that far round. Shown on touch screens, keys elsewhere. */
       #pad { position: fixed; left: 0; right: 0; bottom: 0; height: 30vh; display: none; padding: 0 8px calc(8px + var(--bottom)); gap: 8px; box-sizing: border-box; }
-      #pad .zone { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.25); background: rgba(10, 22, 18, 0.18); color: var(--ink); font: 800 18px system-ui, sans-serif; touch-action: none; }
-      #pad .zone:active { background: rgba(242, 193, 78, 0.3); }
+      #pad .zone { flex: 1; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 18px 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.25); background: rgba(10, 22, 18, 0.18); color: var(--ink); font: 800 18px system-ui, sans-serif; touch-action: none; }
+      #pad .zone:active { background: radial-gradient(circle at var(--at, 50%) 50%, rgba(242, 193, 78, 0.6), rgba(242, 193, 78, 0.12) 45%); }
       #nudges { position: fixed; left: 0; right: 0; bottom: calc(30vh + 8px); display: none; justify-content: space-between; padding: 0 10px; pointer-events: none; }
       #nudges .pair { display: flex; gap: 6px; }
       #nudges button { pointer-events: auto; min-width: 48px; height: 46px; padding: 0 10px; border-color: rgba(255,255,255,0.25); background: rgba(10, 22, 18, 0.18); font-size: 18px; font-weight: 600; }
@@ -124,7 +124,6 @@
       .controls.easy { grid-template-columns: auto 1fr; }
       .controls .head { font-weight: 700; }
       .controls .what { color: var(--muted); }
-      #pad.easy .zone[data-key="left"], #pad.easy .zone[data-key="right"], #pad:not(.easy) .zone[data-key="any"] { display: none; }
       #menu:not(.two) .two-only, #menu.two .one-only { display: none !important; }
       #break-result { font-size: 20px; font-weight: 700; margin: 4px 0 8px; }
       #result { font-size: 26px; font-weight: 800; margin: 4px 0 8px; }
@@ -178,9 +177,7 @@
       <span><kbd>Esc</kbd> pause</span>
     </div>
     <div id="pad" class="hidden">
-      <button class="zone" data-key="left">◀ Left</button>
-      <button class="zone" data-key="any">Hit</button>
-      <button class="zone" data-key="right">Right ▶</button>
+      <button class="zone" data-key="guide" aria-label="Hit"><span>◀</span><span>Hit</span><span>▶</span></button>
     </div>
     <div id="drag" class="hidden" aria-hidden="true">
       <svg viewBox="0 0 92 190"><path d="M30 6 Q30 0 36 0 L56 0 Q62 0 62 6 L62 112 L86 112 Q94 112 89 119 L51 184 Q46 192 41 184 L3 119 Q-2 112 6 112 L30 112 Z" /></svg>

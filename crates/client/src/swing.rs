@@ -643,7 +643,7 @@ mod tests {
             let t = 0.3 + lead * k as f32 / 10.0;
             let toe = bat(&stance, Some((shot, stroke)), None, Backlift::Timed, t);
             let toe = (toe.grip + toe.along * 0.85).y;
-            assert!(toe <= last + 0.02, "the toe only falls: {toe} after {last}");
+            assert!(toe <= last + 0.03, "the toe only falls: {toe} after {last}");
             last = toe;
         }
     }

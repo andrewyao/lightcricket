@@ -88,6 +88,9 @@ fn wall() -> f64 {
     window().performance().map_or(0.0, |p| p.now()) / 1000.0
 }
 
+/// The longest an event is believed to have waited, in seconds.
+const MOST_HELD_UP: f64 = 0.1;
+
 /// The game's clock: the page's, less the time spent paused. It stands
 /// still while paused, so a ball picks up where it stopped.
 #[derive(Debug, Default)]
@@ -99,6 +102,14 @@ struct Clock {
 impl Clock {
     fn now(&self) -> f64 {
         self.paused_at.unwrap_or_else(wall) - self.lost
+    }
+
+    /// When `e` happened, not when the page got round to it: a frame being
+    /// drawn can hold an event up. Never later than now, nor long before.
+    fn of(&self, e: &web_sys::Event) -> f64 {
+        let now = wall();
+        let happened = (e.time_stamp() / 1000.0).clamp(now - MOST_HELD_UP, now);
+        self.now() - (now - happened)
     }
 
     fn paused(&self) -> bool {
@@ -118,7 +129,11 @@ impl Clock {
 
 impl App {
     fn input(&mut self, i: Input) {
-        let t = self.clock.now();
+        self.input_at(i, self.clock.now());
+    }
+
+    /// The same, for what the player did at `t`.
+    fn input_at(&mut self, i: Input, t: f64) {
         self.hold();
         self.session.input(i, t);
     }
@@ -188,7 +203,7 @@ impl App {
         } else if self.session.phase == Phase::Ball && self.held.is_none() && !self.hovers(e) {
             let at = place_of(e);
             let held = if self.session.batting == Batting::Push {
-                Held::Push(Push::new(at, self.clock.now()))
+                Held::Push(Push::new(at, self.clock.of(e)))
             } else {
                 Held::Pull(Pull::new(at))
             };
@@ -203,7 +218,7 @@ impl App {
 
     /// Moves the bat with the mouse, no button down.
     fn hover(&mut self, e: &PointerEvent) {
-        let (at, now) = (place_of(e), self.clock.now());
+        let (at, now) = (place_of(e), self.clock.of(e));
         if self.clock.paused() || self.session.phase != Phase::Ball {
             self.mouse = Some(Push::new(at, now));
             return;
@@ -237,7 +252,7 @@ impl App {
     /// Moves what is held to where `e` has it, or lets it go there. A pull
     /// hits as it is let go, a push as it is flicked.
     fn drag(&mut self, e: &PointerEvent) {
-        let now = self.clock.now();
+        let now = self.clock.of(e);
         if e.pointer_type() == "mouse" {
             self.mouse = Some(Push::new(place_of(e), now));
         }
@@ -449,7 +464,7 @@ fn controls(level: Difficulty, batting: Batting) -> String {
         (Difficulty::Easy, Batting::Click) => &[
             ["Keyboard", "<kbd>Space</kbd>", "", ""],
             ["Mouse", "Either button", "", ""],
-            ["Mobile", "The Hit button", "", ""],
+            ["Mobile", "Hit, left to right", "", ""],
         ],
         (_, Batting::Click) => &[
             ["", "Hit towards left", "Straight", "Hit towards right"],
@@ -460,7 +475,7 @@ fn controls(level: Difficulty, batting: Batting) -> String {
                 "<kbd>E</kbd>",
             ],
             ["Mouse", "Click left half", "", "Click right half"],
-            ["Mobile", "Left button", "", "Right button"],
+            ["Mobile", "Hit, on its left", "Its middle", "On its right"],
         ],
     };
     // Easy has one way to hit, so no header row naming the ways.
@@ -522,8 +537,8 @@ fn on_stage(e: &web_sys::Event) -> bool {
 }
 
 fn listen(app: &Rc<RefCell<App>>) {
-    // The touch pad: where a finger lands picks the way to hit, and in a
-    // replay a tap moves on. The arrows move the stance.
+    // The touch pad: how far across it a finger lands guides the ball that
+    // far round, and in a replay a tap moves on. The arrows move the stance.
     let a = app.clone();
     let taps = Closure::<dyn FnMut(PointerEvent)>::new(move |e: PointerEvent| {
         if e.pointer_type() == "touch" {
@@ -552,7 +567,8 @@ fn listen(app: &Rc<RefCell<App>>) {
                 } else {
                     Input::Go
                 };
-                app.input(input);
+                let at = app.clock.of(&e);
+                app.input_at(input, at);
                 return;
             }
             if e.button() != 0 {
@@ -591,21 +607,20 @@ fn listen(app: &Rc<RefCell<App>>) {
             (_, Some("up")) => Input::Nudge(0, 1),
             (_, Some("down")) => Input::Nudge(0, -1),
             (Some(_), _) if app.session.phase != Phase::Ball => Input::Go,
-            (Some("left"), _) => Input::Shot {
-                key: Key::Left,
-                soft: false,
-            },
-            (Some("right"), _) => Input::Shot {
-                key: Key::Right,
-                soft: false,
-            },
-            (Some("any"), _) => Input::Shot {
-                key: Key::Any,
-                soft: false,
-            },
+            (Some(_), _) => {
+                let place = el.get_bounding_client_rect();
+                let x = f64::from(e.client_x()) - place.left();
+                let across = (x / place.width().max(1.0)).clamp(0.0, 1.0) as f32;
+                let _ = el.set_attribute("style", &format!("--at: {:.0}%", across * 100.0));
+                Input::Shot {
+                    key: Key::guided(across * 2.0 - 1.0, app.session.stance.hand),
+                    soft: false,
+                }
+            }
             _ => return,
         };
-        app.input(i);
+        let at = app.clock.of(&e);
+        app.input_at(i, at);
     });
     document()
         .add_event_listener_with_callback("pointerdown", taps.as_ref().unchecked_ref())
@@ -665,7 +680,8 @@ fn listen(app: &Rc<RefCell<App>>) {
         if matches!(i, Input::Shot { .. }) {
             app.keyed = true;
         }
-        app.input(i);
+        let at = app.clock.of(&e);
+        app.input_at(i, at);
     });
     window()
         .add_event_listener_with_callback("keydown", keys.as_ref().unchecked_ref())
@@ -852,6 +868,8 @@ fn play(mixer: &Mixer, sound: Sound) {
         Sound::Bat(sweet) => native::tell(&format!("bat {sweet:.2}")),
         Sound::Pads => native::tell("pads"),
         Sound::Stumps => native::tell("stumps"),
+        Sound::Boundary { six: true } => native::tell("six"),
+        Sound::Boundary { six: false } => native::tell("four"),
         Sound::Crowd(_) => {}
     }
     let tones: Vec<Tone> = match sound {
@@ -895,6 +913,7 @@ fn play(mixer: &Mixer, sound: Sound) {
             tone(Wave::Triangle, 980.0, 760.0, 0.0, 0.18, 0.35),
             tone(Wave::Triangle, 1300.0, 1100.0, 0.06, 0.14, 0.25),
         ],
+        Sound::Boundary { .. } => return,
         // A distant murmur, swelling and gone: never a hiss.
         Sound::Crowd(loud) => vec![
             tone(Wave::Noise, 0.0, 0.0, 0.0, 1.3, 0.1 * loud)
@@ -1131,7 +1150,7 @@ fn hud(app: &mut App, now: f64) {
     let over = matches!(phase, Phase::Over);
     let between = matches!(phase, Phase::Break);
     let replay = matches!(phase, Phase::Replay { .. });
-    let i = &s.innings;
+    let i = s.scoreboard(now);
     let score = format!("{}/{}", i.runs, i.wickets);
     let overs = format!("{}.{}/{} ov", i.balls / 6, i.balls % 6, i.format.overs);
     let left = i.balls_left();
@@ -1250,12 +1269,10 @@ fn hud(app: &mut App, now: f64) {
     ] {
         sync_list(id, side, other);
     }
-    for id in ["pad", "controls"] {
-        if let Some(e) = element(id) {
-            let _ = e
-                .class_list()
-                .toggle_with_force("easy", difficulty == Difficulty::Easy);
-        }
+    if let Some(e) = element("controls") {
+        let _ = e
+            .class_list()
+            .toggle_with_force("easy", difficulty == Difficulty::Easy);
     }
     put_html(app, "controls", controls(difficulty, batting));
     put(app, "tip", tip(difficulty, batting).to_owned());

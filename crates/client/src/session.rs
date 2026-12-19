@@ -91,7 +91,7 @@ pub enum Coach {
     Flick,
 }
 
-/// Something to hear.
+/// Something to hear, or on the iPhone to feel.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Sound {
     /// Bat on ball: 0 to 1, how sweetly.
@@ -99,6 +99,10 @@ pub enum Sound {
     Pads,
     Stumps,
     Crowd(f32),
+    /// A four or a six, as its banner shows: felt, not heard.
+    Boundary {
+        six: bool,
+    },
 }
 
 /// When to press, as a slider: shown from the start of the run-up, a
@@ -141,6 +145,8 @@ pub struct Session {
     /// drawn each game bowls; with two, the sides swap at the break.
     pub sides: Sides,
     pub innings: Innings,
+    /// The innings as it stood before this ball.
+    before: Innings,
     /// Player 1's innings, once it is over.
     pub first: Option<Innings>,
     pub stance: Stance,
@@ -187,6 +193,7 @@ impl Session {
             hands: [hand; 2],
             format,
             sides: Sides::drawn(Nation::default(), seed),
+            before: innings.clone(),
             innings,
             first: None,
             stance: Stance::new(hand),
@@ -269,6 +276,7 @@ impl Session {
                 return;
             }
         }
+        self.before = self.innings.clone();
         self.delivery = self.innings.bowl();
         let (_, run) = run_up(self.delivery.bowler);
         self.release = now + PAUSE + f64::from(run);
@@ -451,6 +459,13 @@ impl Session {
                 _ => {}
             }
         }
+        if now(Some(p.dead)) {
+            match p.outcome {
+                Outcome::Six => out.push(Sound::Boundary { six: true }),
+                Outcome::Four => out.push(Sound::Boundary { six: false }),
+                _ => {}
+            }
+        }
         out
     }
 
@@ -489,6 +504,20 @@ impl Session {
                 format!("{other} win! Player 1 won by {by} run{}", plural(by))
             }
             Status::Batting | Status::Closed => String::new(),
+        }
+    }
+
+    /// The innings as the scoreboard has it: a ball counts once its result
+    /// is announced, not while it is still in play.
+    pub fn scoreboard(&self, now: f64) -> &Innings {
+        let announced = self
+            .played
+            .as_ref()
+            .is_some_and(|p| self.ball_time(now) >= p.dead);
+        if self.phase == Phase::Ball && !announced {
+            &self.before
+        } else {
+            &self.innings
         }
     }
 
@@ -578,7 +607,7 @@ impl Session {
         let scale = CENTRE / LEAD_IN;
         let at = |s: f32| (CENTRE + (s - ideal) * scale).clamp(0.0, 1.0);
         let early = self.difficulty.tolerance().window;
-        let late = shot::late_window(early, stroke);
+        let late = shot::late_window(&self.delivery.flight, &self.stance, stroke, early);
         Some(Hint {
             marker: at(self.ball_time(now)),
             early: early * scale,
@@ -748,6 +777,76 @@ mod tests {
         s.input(Input::Players(Players::Two), 0.0);
         s.input(Input::Go, 0.0);
         assert!(s.caption(0.0).unwrap().starts_with("Player 1 · "));
+    }
+
+    #[test]
+    fn a_boundary_is_felt_once_as_its_banner_shows_and_nothing_else_is() {
+        let (mut sixes, mut fours, mut others) = (0, 0, 0);
+        for seed in 0..80 {
+            let mut s = Session::new(seed);
+            s.input(Input::Go, 0.0);
+            let Some((ideal, _)) = shot::ideal(&s.delivery.flight, &s.stance) else {
+                continue;
+            };
+            let off = (seed % 5) as f32 * 0.03;
+            let key = Key::Any;
+            let mut now = s.release + f64::from(ideal - off);
+            s.input(Input::Shot { key, soft: false }, now);
+            let outcome = s.played.as_ref().unwrap().outcome;
+            let first = s.delivery.clone();
+            let mut felt = Vec::new();
+            while s.phase == Phase::Ball && s.delivery == first {
+                now += 1.0 / 60.0;
+                for sound in s.tick(now) {
+                    if let Sound::Boundary { six } = sound {
+                        assert!(s.banner(now).is_some(), "with the banner");
+                        felt.push(six);
+                    }
+                }
+            }
+            let want = match outcome {
+                Outcome::Six => vec![true],
+                Outcome::Four => vec![false],
+                _ => vec![],
+            };
+            assert_eq!(felt, want, "seed {seed}: {outcome:?}");
+            match outcome {
+                Outcome::Six => sixes += 1,
+                Outcome::Four => fours += 1,
+                _ => others += 1,
+            }
+        }
+        assert!(sixes > 0 && fours > 0 && others > 0);
+    }
+
+    #[test]
+    fn the_scoreboard_waits_for_the_result_to_be_announced() {
+        let (mut scored, mut out) = (0, 0);
+        for seed in 0..60 {
+            let mut s = Session::new(seed);
+            s.input(Input::Go, 0.0);
+            let mut now = s.release + 0.5;
+            // Every third ball is left alone.
+            if seed % 3 != 0 {
+                let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
+                now = s.release + f64::from(ideal);
+                let key = Key::Any;
+                s.input(Input::Shot { key, soft: false }, now);
+            }
+            while s.phase == Phase::Ball && s.innings.balls < 2 && s.banner(now).is_none() {
+                let board = s.scoreboard(now);
+                assert_eq!((board.runs, board.wickets, board.balls), (0, 0, 0));
+                now += 1.0 / 60.0;
+                s.tick(now);
+            }
+            let board = s.scoreboard(now);
+            assert_eq!(board.balls, 1, "seed {seed}: counted with the banner");
+            assert_eq!(board.runs, s.innings.runs);
+            assert_eq!(board.wickets, s.innings.wickets);
+            scored += u32::from(board.runs > 0);
+            out += u32::from(board.wickets > 0);
+        }
+        assert!(scored > 0 && out > 0, "{scored} scored, {out} out");
     }
 
     #[test]

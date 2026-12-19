@@ -10,7 +10,9 @@
 //! A press sets when the bat comes down. Anywhere within the window the
 //! level allows, and the room around the bat's middle, it meets the ball
 //! as well as it can; only the time and distance past them cost it. Then
-//! chance varies it.
+//! chance varies it. The press is the flick of the wrists, not the start
+//! of the stride: it comes just before the ball does, and a late one meets
+//! the ball deeper, nearer the stumps.
 
 use glam::{Vec2, Vec3};
 
@@ -60,6 +62,17 @@ pub enum Stroke {
 
 impl Key {
     pub const ALL: [Key; 2] = [Key::Left, Key::Right];
+
+    /// The ball guided `across`: from -1, square to the screen's left,
+    /// through 0, back past the bowler, to 1, square to its right. To leg
+    /// it is swung hard; to the off side it is kept along the ground.
+    pub fn guided(across: f32, hand: Hand) -> Key {
+        let left = (-across.clamp(-1.0, 1.0) * GUIDED_MOST).round() as i16;
+        Key::Toward {
+            left,
+            long: f32::from(left) * hand.side() > 0.0,
+        }
+    }
 
     /// The strokes a press might become, for a `hand`ed batter: for a
     /// side key, the straight drive and every stroke that goes this key's
@@ -145,6 +158,8 @@ enum Swing {
     Over,
 }
 
+/// Degrees off straight a ball is guided, at most.
+const GUIDED_MOST: f32 = 80.0;
 /// Radians off straight the straight key's strokes go, at most.
 const STRAIGHT: f32 = 0.5;
 /// Radians from the way of the swing its strokes go, at most.
@@ -171,8 +186,8 @@ pub struct Spec {
     pub loft: f32,
     /// The bat's speed through the ball, m/s.
     pub bat_speed: f32,
-    /// Seconds from the press to the bat meeting the ball: longer for the
-    /// strokes with a stride in them.
+    /// Seconds from the press, the flick of the wrists, to the bat meeting
+    /// the ball: a little longer for the full swing of a drive.
     pub lead: f32,
     /// How much more room than usual it gets.
     pub room: f32,
@@ -233,11 +248,11 @@ impl Stroke {
         match self {
             Stroke::StraightDrive => Spec {
                 bat_speed: 32.0,
-                ..drive(-0.04, 2.0, 0.0, 0.12, 0.3)
+                ..drive(-0.04, 2.0, 0.0, 0.12, 0.12)
             },
-            Stroke::OffDrive => drive(-0.15, 1.95, -0.3, 0.12, 0.28),
-            Stroke::CoverDrive => drive(-0.32, 1.85, -0.75, 0.12, 0.26),
-            Stroke::OnDrive => drive(0.09, 1.9, 0.45, 0.12, 0.28),
+            Stroke::OffDrive => drive(-0.15, 1.95, -0.3, 0.12, 0.115),
+            Stroke::CoverDrive => drive(-0.32, 1.85, -0.75, 0.12, 0.11),
+            Stroke::OnDrive => drive(0.09, 1.9, 0.45, 0.12, 0.115),
             Stroke::SquareDrive => Spec {
                 contact_z: 1.6,
                 // Wide of off, the bat coming through at about 45 degrees.
@@ -249,7 +264,7 @@ impl Stroke {
                 yaw: -1.3,
                 loft: 0.084,
                 bat_speed: 30.0,
-                lead: 0.22,
+                lead: 0.1,
                 room: 1.3,
                 lengths: [0.6, 1.0, 0.95, 0.75],
             },
@@ -265,7 +280,7 @@ impl Stroke {
                 yaw: -1.65,
                 loft: 0.06,
                 bat_speed: 29.0,
-                lead: 0.15,
+                lead: 0.09,
                 room: 1.5,
                 lengths: [0.5, 0.65, 0.85, 1.0],
             },
@@ -281,7 +296,7 @@ impl Stroke {
                 yaw: 1.75,
                 loft: 0.096,
                 bat_speed: 25.0,
-                lead: 0.2,
+                lead: 0.1,
                 room: 1.4,
                 lengths: [0.6, 0.9, 0.85, 0.7],
             },
@@ -297,7 +312,7 @@ impl Stroke {
                 yaw: 1.5,
                 loft: 0.22,
                 bat_speed: 32.0,
-                lead: 0.2,
+                lead: 0.1,
                 room: 1.5,
                 lengths: [0.5, 0.6, 0.85, 1.0],
             },
@@ -313,7 +328,7 @@ impl Stroke {
                 yaw: 2.2,
                 loft: 0.4,
                 bat_speed: 31.0,
-                lead: 0.16,
+                lead: 0.09,
                 room: 1.5,
                 lengths: [0.5, 0.55, 0.75, 1.0],
             },
@@ -386,10 +401,24 @@ pub fn lead(stroke: Stroke) -> f32 {
 /// The quickest the bat comes down from ready to the ball.
 pub const QUICKEST: f32 = 0.06;
 
-/// How late a press `window` forgives for `stroke`: never so late that
-/// the bat could not come down in time.
-pub fn late_window(window: f32, stroke: Stroke) -> f32 {
-    window.min(lead(stroke) - QUICKEST)
+/// How much nearer the stumps than its own place a late stroke may still
+/// meet the ball, metres.
+const DEEPER: f32 = 1.0;
+
+/// When `flight` comes to the place `stroke` meets it from `stance`, and
+/// the last moment a late bat may still meet it, deeper.
+fn reachable(flight: &Flight, stance: &Stance, stroke: Stroke) -> Option<(f32, f32)> {
+    let plane = stroke.spec().contact_z + stance.forward;
+    let cross = flight.crossing(plane, 0.0)?;
+    let deepest = flight.crossing(plane - DEEPER, 0.0).unwrap_or(cross);
+    Some((cross, deepest))
+}
+
+/// How late a press `window` forgives for `stroke` to `flight`: never so
+/// late that the bat could not come down before the ball is too deep.
+pub fn late_window(flight: &Flight, stance: &Stance, stroke: Stroke, window: f32) -> f32 {
+    let deeper = reachable(flight, stance, stroke).map_or(0.0, |(cross, deepest)| deepest - cross);
+    window.min(lead(stroke) - QUICKEST + deeper)
 }
 
 /// How `stroke` would meet `flight` from `stance`: the press that brings
@@ -414,7 +443,7 @@ const CUT_WIDTH: f32 = 0.18;
 
 /// Seconds of timing a metre off the bat's line counts as, when choosing
 /// between strokes.
-const LINE_SECONDS: f32 = 0.3;
+const LINE_SECONDS: f32 = 0.1;
 
 /// The stroke `shot` plays to `flight`: of its key's strokes that suit
 /// the ball and whose line it passes within their room, the one whose
@@ -685,7 +714,6 @@ fn attempt(
     };
     let soft = shot.soft;
     let swing = shot.pressed + lead(stroke);
-    let plane = spec.contact_z + stance.forward;
     let meeting = Meeting {
         spec,
         soft,
@@ -699,7 +727,7 @@ fn attempt(
         outside: false,
         incoming: Vec3::NEG_Z,
     };
-    let Some(cross) = flight.crossing(plane, 0.0) else {
+    let Some((cross, deepest)) = reachable(flight, stance, stroke) else {
         return Attempt {
             timing: Timing {
                 error: f32::INFINITY,
@@ -712,8 +740,10 @@ fn attempt(
             best: None,
         };
     };
+    // A bat that cannot be down by then meets the ball where it has got to.
+    let meets = (shot.pressed + QUICKEST).clamp(cross, deepest);
     // Snap to a sample, so the ball's flight off the bat follows on.
-    let i = ((cross - flight.start) / crate::ball::DT).floor() as usize;
+    let i = ((meets - flight.start) / crate::ball::DT).floor() as usize;
     let at = flight.time(i);
     let point = flight.samples[i];
     let local = stance.local(point);
@@ -743,7 +773,7 @@ fn attempt(
     // Anywhere in the window the bat finds the ball's best moment: only
     // the time past it counts.
     let error = if timing.error > 0.0 {
-        (timing.error - late_window(window, stroke)).max(0.0)
+        (timing.error - late_window(flight, stance, stroke, window)).max(0.0)
     } else {
         (timing.error + window).min(0.0)
     };
@@ -1300,6 +1330,50 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_guided_ball_goes_farther_round_the_farther_across_it_is_pressed() {
+        let mut rng = Rng::new(3);
+        for hand in [Hand::Right, Hand::Left] {
+            let stance = Stance::new(hand);
+            let mut went = |across: f32| {
+                let key = Key::guided(across, hand);
+                let (mut met, mut right) = (0, 0.0);
+                for i in 0..300 {
+                    let x = -0.3 + (i % 50) as f32 * 0.01;
+                    let d = ball_at(x * hand.side(), 2.0 + (i % 9) as f32, 120.0);
+                    let Some((pressed, _)) = ideal_on(&d.flight, &stance, Some(key)) else {
+                        continue;
+                    };
+                    let shot = Shot {
+                        key,
+                        soft: false,
+                        pressed,
+                    };
+                    let tolerance = Difficulty::Easy.tolerance();
+                    let s = play(&d.flight, &stance, shot, tolerance, &mut rng);
+                    if let Some(Hit {
+                        contact: Contact::Middled { .. },
+                        vel,
+                        ..
+                    }) = s.hit
+                    {
+                        met += 1;
+                        right -= vel.x.atan2(vel.z).to_degrees();
+                    }
+                }
+                assert!(met > 100, "{hand:?} {across}: {met} met");
+                right / met as f32
+            };
+            let ways: Vec<f32> = (-5..=5).map(|k| went(k as f32 / 5.0)).collect();
+            assert!(ways[5].abs() < 8.0, "the middle goes straight: {ways:?}");
+            assert!(
+                ways.windows(2)
+                    .all(|w| (6.0..28.0).contains(&(w[1] - w[0]))),
+                "{hand:?}: no jump, no dead spot: {ways:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_soft_stroke_has_more_room_and_less_power() {
         let d = ball_at(-0.08, 3.0, 130.0);
         let stance = Stance::new(Hand::Right);
@@ -1439,6 +1513,30 @@ pub(crate) mod tests {
                 s.stroke,
                 s.hit
             );
+        }
+    }
+
+    #[test]
+    fn there_is_time_to_see_the_ball_before_the_moment_to_press() {
+        // A person takes about a quarter of a second to react.
+        const SEEN: f32 = 0.3;
+        let mut rng = Rng::new(11);
+        let stance = Stance::new(Hand::Right);
+        for difficulty in Difficulty::ALL {
+            for style in &crate::delivery::ATTACK {
+                for _ in 0..200 {
+                    let d = Delivery::bowled_by(&mut rng, difficulty, style, false, stance.hand);
+                    let Some((at, stroke)) = ideal(&d.flight, &stance) else {
+                        continue;
+                    };
+                    assert!(
+                        at >= SEEN,
+                        "{difficulty:?} {}: {stroke:?} off {:.0} km/h wants a press at {at:.3}s",
+                        style.name,
+                        d.kmh
+                    );
+                }
+            }
         }
     }
 

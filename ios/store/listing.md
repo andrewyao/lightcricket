@@ -33,9 +33,9 @@ Play anywhere: on a plane, on the train, with no signal. There are no ads, no pu
 
 Light Cricket is a complete 3D game. All of its code and assets are inside the app, and it can be played from start to finish in airplane mode. It needs no account and collects no data.
 
-Choose Easy and tap Play. Tap Hit as the marker crosses the green band. On Medium and Hard, tap the left or right half of the field or use the Left and Right buttons. The four arrows adjust your stance before a shot.
+Choose Easy and tap Play. Tap Hit as the marker crosses the green band. On Medium and Hard, the side of the Hit button you tap guides the ball: left, right, or the middle for straight. The four arrows adjust your stance before a shot.
 
-The app gives haptic feedback when the ball meets the bat, the pads or the stumps, and keeps the player's choices between launches.
+The app gives haptic feedback when the ball meets the bat, the pads or the stumps, and for fours and sixes, and keeps the player's choices between launches.
 
 The country names only label the sides. The game is not affiliated with any cricket board or tournament, and it shows no real players, teams' logos or sponsors.
 

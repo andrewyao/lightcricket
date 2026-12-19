@@ -6,7 +6,8 @@
 //! cargo run --release -p game --example tally -- [balls] [easy|medium|hard]
 //!
 //! With TALLY_PUSH set they swing the stroke's own way instead, 10 degrees
-//! either side.
+//! either side. With TALLY_HUMAN set they press no sooner than `REACTION`
+//! after the ball is bowled, however soon the moment comes.
 
 use std::collections::BTreeMap;
 
@@ -14,12 +15,14 @@ use game::difficulty::Difficulty;
 use game::innings::{Format, Innings};
 use game::play::Outcome;
 use game::rand::{Rng, normal};
-use game::shot::{Contact, Key, Shot, ideal};
+use game::shot::{Contact, Key, Shot, ideal, late_window};
 use game::stance::{Hand, Stance};
 use game::umpire::Dismissal;
 
 /// A good club batter's spread on the moment, seconds.
 const JITTER: f32 = 0.07;
+/// The soonest a person who waits to see the ball can press, seconds.
+const REACTION: f32 = 0.3;
 /// Off the bat, landing farther than this is in the air.
 const AERIAL: f32 = 12.0;
 
@@ -32,6 +35,11 @@ fn main() {
         _ => Difficulty::Medium,
     };
     let jitter: f32 = args.next().and_then(|n| n.parse().ok()).unwrap_or(JITTER);
+    let soonest = if std::env::var_os("TALLY_HUMAN").is_some() {
+        REACTION
+    } else {
+        f32::NEG_INFINITY
+    };
     let format = Format {
         overs: std::env::var("TALLY_OVERS")
             .ok()
@@ -52,6 +60,8 @@ fn main() {
     let mut catches: BTreeMap<String, u32> = BTreeMap::new();
     // Sixes off a press on the line (the sure six), and the rest.
     let mut sixes = [0u32; 2];
+    // Presses, those past the sweet time, and those past the slider's band.
+    let (mut presses, mut late, mut too_late) = (0u32, 0u32, 0u32);
     for n in 0..balls {
         if n % 60 == 0 {
             inn = Innings::new(difficulty, hand, n as u64);
@@ -71,8 +81,15 @@ fn main() {
                     .expect("every stroke has a key")
             },
             soft: false,
-            pressed: at + normal(&mut rng) * jitter,
+            pressed: (at + normal(&mut rng) * jitter).max(soonest),
         });
+        if let (Some(shot), Some((at, stroke))) = (shot, ideal(&d.flight, &stance)) {
+            let off = shot.pressed - at;
+            let tolerance = difficulty.tolerance();
+            presses += 1;
+            late += u32::from(off > tolerance.sweet);
+            too_late += u32::from(off > late_window(&d.flight, &stance, stroke, tolerance.window));
+        }
         let p = inn.play(&d, stance, shot);
         if p.outcome == Outcome::Six {
             sixes[usize::from(!p.stroked.is_some_and(|s| s.perfect))] += 1;
@@ -166,6 +183,11 @@ fn main() {
         runs as f32 * 6.0 / balls as f32
     );
     let pc = |n: u32, of: u32| 100.0 * n as f32 / of.max(1) as f32;
+    println!(
+        "late: {:.1}% past the sweet time, {:.1}% past the band",
+        pc(late, presses),
+        pc(too_late, presses)
+    );
     let mut v: Vec<_> = outcomes.into_iter().collect();
     v.sort_by_key(|e| std::cmp::Reverse(e.1));
     for (k, c) in v {
@@ -223,7 +245,7 @@ fn main() {
                     .find(|k| k.strokes(hand).contains(&stroke))
                     .expect("every stroke has a key"),
                 soft: false,
-                pressed: at + normal(&mut rng) * jitter,
+                pressed: (at + normal(&mut rng) * jitter).max(soonest),
             });
             inn.play(&d, stance, shot);
         }

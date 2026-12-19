@@ -1,83 +1,51 @@
-// Draws the app icon: the favicon's ball, on the outfield.
-//   swift ios/Design/make_icon.swift ios/LightCricket/Assets.xcassets/AppIcon.appiconset/AppIcon.png
-// With `mac` after the path, on the rounded tile that a Mac icon draws for itself.
+// Run "swift ios/Design/make_icon.swift" after replacing the 1024px iPhone artwork.
 import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-let out = URL(fileURLWithPath: CommandLine.arguments[1])
-let mac = CommandLine.arguments.contains("mac")
-let size = 1024
-let space = CGColorSpace(name: CGColorSpace.sRGB)!
-// The App Store refuses an iPhone icon with an alpha channel.
-let ctx = CGContext(
-    data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-    bitmapInfo: (mac ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue)!
+let ios = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+let source = ios.appending(path: "LightCricket/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+let mac = ios.appending(path: "Mac/Assets.xcassets/AppIcon.appiconset")
+let favicon = ios.deletingLastPathComponent().appending(path: "crates/client/favicon.png")
+guard let file = CGImageSourceCreateWithURL(source as CFURL, nil),
+    let artwork = CGImageSourceCreateImageAtIndex(file, 0, nil),
+    artwork.width == 1024, artwork.height == 1024,
+    [.none, .noneSkipFirst, .noneSkipLast].contains(artwork.alphaInfo)
+else { fatalError("Expected an opaque 1024 × 1024 RGB icon at \(source.path)") }
 
-func rgb(_ hex: Int) -> CGColor {
-    let part = { (shift: Int) in CGFloat((hex >> shift) & 0xff) / 255 }
-    return CGColor(colorSpace: space, components: [part(16), part(8), part(0), 1])!
+func canvas(_ size: Int) -> CGContext {
+    let ctx = CGContext(
+        data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.interpolationQuality = .high
+    return ctx
 }
 
-if mac {
-    let tile = CGPath(
-        roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerWidth: 185, cornerHeight: 185,
-        transform: nil)
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 20, color: CGColor(gray: 0, alpha: 0.3))
-    ctx.setFillColor(rgb(0x276a32))
-    ctx.addPath(tile)
-    ctx.fillPath()
-    ctx.restoreGState()
-    ctx.addPath(tile)
-    ctx.clip()
-    ctx.translateBy(x: 100, y: 100)
-    ctx.scaleBy(x: 824.0 / 1024, y: 824.0 / 1024)
+func write(_ image: CGImage, size: Int, to url: URL) {
+    let ctx = canvas(size)
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+    let output = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(output, ctx.makeImage()!, nil)
+    guard CGImageDestinationFinalize(output) else { fatalError("Could not write \(url.path)") }
 }
 
-// Mown stripes.
-for i in 0..<8 {
-    ctx.setFillColor(rgb(i % 2 == 0 ? 0x2f7a3b : 0x276a32))
-    ctx.fill(CGRect(x: i * 128, y: 0, width: 128, height: size))
-}
+write(artwork, size: 64, to: favicon)
 
-// The favicon's 32-unit square, y down, inset so the ball clears the corners.
-let scale: CGFloat = 25
-ctx.translateBy(x: 512, y: 512)
-ctx.scaleBy(x: scale, y: -scale)
-ctx.translateBy(x: -16, y: -16)
-
-let ball = CGRect(x: 1, y: 1, width: 30, height: 30)
+// Mac icons include their own rounded tile and shadow. Render once before downsampling.
+let ctx = canvas(1024)
+let bounds = CGRect(x: 100, y: 100, width: 824, height: 824)
+let tile = CGPath(roundedRect: bounds, cornerWidth: 185, cornerHeight: 185, transform: nil)
 ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -18), blur: 50, color: rgb(0x0b1a14))
-ctx.setFillColor(rgb(0xc4261d))
-ctx.fillEllipse(in: ball)
+ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 20, color: CGColor(gray: 0, alpha: 0.3))
+ctx.addPath(tile)
+ctx.fillPath()
 ctx.restoreGState()
-
-ctx.addEllipse(in: ball)
+ctx.addPath(tile)
 ctx.clip()
-let leather = CGGradient(
-    colorsSpace: space, colors: [rgb(0xf0503f), rgb(0xc4261d), rgb(0x7d120f)] as CFArray, locations: [0, 0.55, 1])!
-let light = CGPoint(x: 1 + 0.36 * 30, y: 1 + 0.3 * 30)
-ctx.drawRadialGradient(
-    leather, startCenter: light, startRadius: 0, endCenter: light, endRadius: 24, options: .drawsAfterEndLocation)
-
-ctx.translateBy(x: 16, y: 16)
-ctx.rotate(by: 35 * .pi / 180)
-ctx.translateBy(x: -16, y: -16)
-ctx.setStrokeColor(rgb(0xf3f1e8))
-func line(_ x: CGFloat, _ top: CGFloat, _ bottom: CGFloat, _ width: CGFloat, dash: [CGFloat]) {
-    ctx.setLineWidth(width)
-    ctx.setLineDash(phase: 0, lengths: dash)
-    ctx.move(to: CGPoint(x: x, y: top))
-    ctx.addLine(to: CGPoint(x: x, y: bottom))
-    ctx.strokePath()
+ctx.draw(artwork, in: bounds)
+let icon = ctx.makeImage()!
+for size in [16, 32, 64, 128, 256, 512, 1024] {
+    write(icon, size: size, to: mac.appending(path: "\(size).png"))
 }
-line(16, 1, 31, 2, dash: [])
-line(11.5, 4.5, 27.5, 1.8, dash: [1.8, 1.9])
-line(20.5, 4.5, 27.5, 1.8, dash: [1.8, 1.9])
-
-let file = CGImageDestinationCreateWithURL(out as CFURL, UTType.png.identifier as CFString, 1, nil)!
-CGImageDestinationAddImage(file, ctx.makeImage()!, nil)
-guard CGImageDestinationFinalize(file) else { fatalError("could not write \(out.path)") }
