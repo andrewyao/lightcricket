@@ -8,6 +8,7 @@
     <link data-trunk rel="icon" href="favicon.svg" />
     <link data-trunk rel="rust" data-bin="client" data-wasm-opt="z" />
     <link data-trunk rel="copy-dir" href="../art/assets" />
+    <link data-trunk rel="copy-dir" href="phone" />
     <style>
       :root { --panel: rgba(10, 22, 18, 0.78); --ink: #f3f1e8; --muted: rgba(243, 241, 232, 0.7); --gold: #f2c14e; --red: #ff6b5b;
         /* What a notch, a Dynamic Island or a home bar covers. */
@@ -81,6 +82,27 @@
       @media (prefers-reduced-motion: reduce) { #bat.swung #bat-blade { animation-duration: 0.01s; } }
       body.holding #stage { cursor: none; }
       #drag.up { rotate: 180deg; }
+      /* The phone as the bat: its face is the screen, dark, the back wood. */
+      #phone { z-index: 1; }
+      body:has(#phone:not(.hidden)) #menu { visibility: hidden; }
+      #phone[data-part="code"] [data-for]:not([data-for="code"]), #phone[data-part="guard"] [data-for]:not([data-for="guard"]), #phone[data-part="bat"] [data-for]:not([data-for="bat"]), #phone[data-part="none"] [data-for]:not([data-for="none"]) { display: none; }
+      #phone-code { width: 260px; height: 260px; margin: 12px auto; border-radius: 12px; overflow: hidden; background: #fff; }
+      #phone-code svg { display: block; width: 100%; height: 100%; }
+      #phone-link { font-size: 12px; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+      #phone-scene { height: 340px; perspective: 900px; display: grid; place-items: center; }
+      #phone-bat { position: relative; width: 0; height: 0; transform-style: preserve-3d; }
+      #phone-bat > * { position: absolute; box-sizing: border-box; border: 1px solid rgba(0,0,0,0.45); }
+      #phone-bat .front, #phone-bat .back { left: -30px; top: -150px; width: 60px; height: 140px; border-radius: 8px 8px 4px 4px; }
+      #phone-bat .front { background: #2f7fd6; transform: translateZ(8px); }
+      #phone-bat .back { background: #e3c48d; transform: rotateY(180deg) translateZ(8px); }
+      #phone-bat .left, #phone-bat .right { left: -8px; top: -146px; width: 16px; height: 132px; background: #c9a468; }
+      #phone-bat .left { transform: rotateY(-90deg) translateZ(30px); }
+      #phone-bat .right { transform: rotateY(90deg) translateZ(30px); }
+      #phone-bat .toe { left: -26px; top: -158px; width: 52px; height: 16px; background: #b98f52; transform: rotateX(90deg); }
+      #phone-bat b { left: -7px; top: -12px; width: 14px; height: 74px; border-radius: 7px; background: #26323a; }
+      #phone-dial { width: 72px; height: 72px; }
+      #phone-dial circle { fill: none; stroke: var(--muted); stroke-width: 2; }
+      #phone-dial path { fill: #2f7fd6; }
       #drag svg { width: 100%; height: 100%; display: block; fill: #fff; }
       @keyframes drag { from { transform: translateY(-14px); opacity: 0.15; } 55% { opacity: 0.5; } to { transform: translateY(26px); opacity: 0.1; } }
       @media (prefers-reduced-motion: reduce) { #drag { animation: none; } }
@@ -236,6 +258,10 @@
         <button data-batting="pull">Pull (Advanced)</button>
         <button data-batting="push">Push</button>
       </div>
+      <!-- The phone as the bat is put away for now. -->
+      <div class="row desktop-only hidden"><span class="label">Phone bat</span>
+        <button id="phone-open">Try your phone as the bat</button>
+      </div>
       <div id="controls" class="controls desktop-only"></div>
       <dl class="help desktop-only">
         <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Nudge your stance across</dd>
@@ -244,6 +270,26 @@
       <p id="tip" class="touch-only"></p>
       <p id="best" class="hidden"></p>
       <button id="play" class="go">Play <kbd>Space</kbd></button>
+    </div>
+    <!-- The phone as the bat (phone/link.js): pairing, guard, then the bat. -->
+    <div id="phone" class="card panel hidden" data-part="code">
+      <h1>Phone as bat</h1>
+      <div data-for="code">
+        <p>Scan this with your iPhone's camera. Keep it on the same Wi-Fi as this Mac.</p>
+        <div id="phone-code"></div>
+        <p id="phone-link"></p>
+      </div>
+      <p data-for="none">Phone pairing isn't available here.</p>
+      <p data-for="guard">Connected. Stand side-on and hold the phone by its bottom end, with the top end down and the screen facing this Mac. Keep still for the beep.</p>
+      <div data-for="bat">
+        <div id="phone-scene"><div id="phone-bat"><i class="front"></i><i class="back"></i><i class="left"></i><i class="right"></i><i class="toe"></i><b></b></div></div>
+        <div class="row"><svg id="phone-dial" viewBox="-50 -50 100 100"><circle r="47" /><g id="phone-way"><path d="M-4 20 V-22 H-13 L0 -42 L13 -22 H4 V20 Z" /></g></svg>
+          <p>Face <strong id="phone-face"></strong><br />Delay <strong id="phone-delay"></strong></p></div>
+      </div>
+      <div class="row">
+        <button data-for="bat" id="phone-again">Take guard again</button>
+        <button id="phone-close">Back <kbd>Esc</kbd></button>
+      </div>
     </div>
     <div id="paused" class="card panel hidden">
       <h1>Paused</h1>
@@ -267,6 +313,8 @@
       </div>
       <button id="again" class="go">Play again <kbd>Space</kbd></button>
     </div>
+    <script src="phone/qrcode.js" defer></script>
+    <script type="module" src="phone/link.js"></script>
     <script>if (matchMedia("(pointer: coarse)").matches) document.body.classList.add("touch");</script>
     <script>
       // iOS now and then takes a tap for a hover and sends no click, so a

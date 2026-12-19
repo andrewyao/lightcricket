@@ -6,6 +6,7 @@ fmt:
 
 test:
     cargo test --workspace
+    node --test scripts/phone/*.test.mjs
 
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
@@ -20,6 +21,11 @@ web:
 # Play it at http://127.0.0.1:8080
 serve:
     cd crates/client && trunk serve --release --address 127.0.0.1 --port 8080
+
+# Play with a phone as the bat: the Mac and the phone on the same Wi-Fi.
+phone:
+    cd crates/client && trunk build --release --no-sri true --public-url / --dist ../../target/phone/web
+    node scripts/phone/serve.mjs target/phone/web
 
 # The web client, built into the iPhone app's bundle.
 ios-web:
