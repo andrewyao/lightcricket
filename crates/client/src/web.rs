@@ -466,8 +466,11 @@ fn controls(level: Difficulty, batting: Batting) -> String {
     } else {
         (4, true)
     };
+    // The Mac app has no phone to speak of, and the iPhone app no table.
+    let app = native::present();
+    let rows = rows.iter().filter(|row| !(app && row[0] == "Mobile"));
     let mut html = String::new();
-    for (i, row) in rows.iter().enumerate() {
+    for (i, row) in rows.enumerate() {
         for (j, cell) in row[..cols].iter().enumerate() {
             let class = match (i, j) {
                 (0, _) if head => "head",

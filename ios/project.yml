@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: com.andrewyao
   deploymentTarget:
     iOS: "17.0"
+    macOS: "14.0"
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -45,7 +46,59 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+  # The same App Store entry as the iPhone app, so the same bundle ID.
+  LightCricketMac:
+    type: application
+    platform: macOS
+    sources:
+      - Mac
+      - LightCricket/BundleScheme.swift
+      - LightCricket/PrivacyInfo.xcprivacy
+      - path: web
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: Light Cricket
+        PRODUCT_MODULE_NAME: LightCricketMac
+        # `just mac-test` adds a suffix, to keep its scores out of the player's.
+        PRODUCT_BUNDLE_IDENTIFIER: com.andrewyao.lightcricket$(ID_SUFFIX)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_HARDENED_RUNTIME: YES
+    info:
+      path: Mac/Info.plist
+      properties:
+        CFBundleDisplayName: Light Cricket
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.sports-games
+    entitlements:
+      path: Mac/LightCricketMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        # A sandboxed web view's processes die without it, though nothing here uses the network.
+        com.apple.security.network.client: true
+  LightCricketMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [MacTests]
+    dependencies:
+      - target: LightCricketMac
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.andrewyao.lightcricket.mactests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Light Cricket.app/Contents/MacOS/Light Cricket
+        BUNDLE_LOADER: $(TEST_HOST)
 schemes:
+  LightCricketMac:
+    build:
+      targets:
+        LightCricketMac: all
+        LightCricketMacTests: [test]
+    test:
+      targets: [LightCricketMacTests]
   LightCricket:
     build:
       targets:

@@ -1,21 +1,39 @@
 // Draws the app icon: the favicon's ball, on the outfield.
 //   swift ios/Design/make_icon.swift ios/LightCricket/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+// With `mac` after the path, on the rounded tile that a Mac icon draws for itself.
 import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
+let mac = CommandLine.arguments.contains("mac")
 let size = 1024
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
-// The App Store refuses an icon with an alpha channel.
+// The App Store refuses an iPhone icon with an alpha channel.
 let ctx = CGContext(
     data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    bitmapInfo: (mac ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue)!
 
 func rgb(_ hex: Int) -> CGColor {
     let part = { (shift: Int) in CGFloat((hex >> shift) & 0xff) / 255 }
     return CGColor(colorSpace: space, components: [part(16), part(8), part(0), 1])!
+}
+
+if mac {
+    let tile = CGPath(
+        roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerWidth: 185, cornerHeight: 185,
+        transform: nil)
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 20, color: CGColor(gray: 0, alpha: 0.3))
+    ctx.setFillColor(rgb(0x276a32))
+    ctx.addPath(tile)
+    ctx.fillPath()
+    ctx.restoreGState()
+    ctx.addPath(tile)
+    ctx.clip()
+    ctx.translateBy(x: 100, y: 100)
+    ctx.scaleBy(x: 824.0 / 1024, y: 824.0 / 1024)
 }
 
 // Mown stripes.

@@ -33,6 +33,15 @@ ios: ios-web
 ios-test: ios-web
     cd ios && xcodegen && xcodebuild -project LightCricket.xcodeproj -scheme LightCricket -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' -destination 'platform=iOS Simulator,name=iPhone SE (3rd generation)' -derivedDataPath build test -quiet
 
+# The Mac app, signed only to run on this Mac.
+mac: ios-web
+    cd ios && xcodegen && xcodebuild -project LightCricket.xcodeproj -scheme LightCricketMac -derivedDataPath build CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build -quiet
+    open "ios/build/Build/Products/Debug/Light Cricket.app"
+
+# Plays a game in the Mac app, in a window that opens by itself.
+mac-test: ios-web
+    cd ios && xcodegen && xcodebuild -project LightCricket.xcodeproj -scheme LightCricketMac -destination 'platform=macOS' -derivedDataPath build CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ID_SUFFIX=.test test -quiet
+
 # Headless PNGs of the stadium, the stance, and the replay cameras.
 scenes out="target/scenes":
     cargo run --release -p client --example scenes -- {{out}}
