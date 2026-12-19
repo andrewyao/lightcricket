@@ -2,6 +2,8 @@
 //! replay, and the result. It holds no clock of its own: every call says
 //! what time it is, in seconds.
 
+use glam::Vec2;
+
 use game::delivery::Delivery;
 use game::difficulty::Difficulty;
 use game::innings::{Format, Innings, Status};
@@ -142,6 +144,8 @@ pub struct Session {
     /// Player 1's innings, once it is over.
     pub first: Option<Innings>,
     pub stance: Stance,
+    step_to: Stance,
+    step_velocity: Vec2,
     pub delivery: Delivery,
     /// The clock when the ball leaves the hand.
     pub release: f64,
@@ -186,6 +190,8 @@ impl Session {
             innings,
             first: None,
             stance: Stance::new(hand),
+            step_to: Stance::new(hand),
+            step_velocity: Vec2::ZERO,
             delivery,
             release: 0.0,
             shot: None,
@@ -214,10 +220,6 @@ impl Session {
             .seed
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
-        // A match always starts with Player 1 batting.
-        if self.first.take().is_some() {
-            self.sides = self.swapped();
-        }
         let [hand, _] = self.hands;
         self.innings = match self.players {
             Players::One => Innings::of(self.format, self.difficulty, hand, self.seed),
@@ -271,6 +273,8 @@ impl Session {
         let (_, run) = run_up(self.delivery.bowler);
         self.release = now + PAUSE + f64::from(run);
         self.stance = Stance::new(self.innings.hand);
+        self.step_to = self.stance;
+        self.step_velocity = Vec2::ZERO;
         self.shot = None;
         self.played = None;
         self.eyes = Eyes::new();
@@ -282,7 +286,7 @@ impl Session {
     pub fn input(&mut self, input: Input, now: f64) {
         let t = self.ball_time(now);
         match (&self.phase, input) {
-            (_, Input::Back) => {
+            (_, Input::Back) | (Phase::Over, Input::Go) => {
                 self.sides = self.match_sides();
                 self.first = None;
                 if self.players == Players::One {
@@ -312,14 +316,13 @@ impl Session {
                 }
             }
             (Phase::Break, Input::Go) => self.second_innings(now),
-            (Phase::Menu | Phase::Over, Input::Overs(n)) if Format::OVERS.contains(&n) => {
+            (Phase::Menu, Input::Overs(n)) if Format::OVERS.contains(&n) => {
                 self.format.overs = n;
             }
-            (Phase::Menu | Phase::Over, Input::Running(on)) => self.format.running = on,
-            (Phase::Menu | Phase::Over, Input::Go) => self.start(now),
-            (Phase::Over, Input::Difficulty(d)) => self.difficulty = d,
+            (Phase::Menu, Input::Running(on)) => self.format.running = on,
+            (Phase::Menu, Input::Go) => self.start(now),
             (Phase::Replay { .. }, Input::Go) => self.next_ball(now),
-            (Phase::Ball, Input::Nudge(x, z)) if self.played.is_none() => self.stance.nudge(x, z),
+            (Phase::Ball, Input::Nudge(x, z)) if self.played.is_none() => self.step_to.nudge(x, z),
             (Phase::Ball, Input::Shot { key, soft }) if self.played.is_none() && t > -0.3 => {
                 let shot = Shot {
                     key,
@@ -358,6 +361,20 @@ impl Session {
         };
     }
 
+    /// A critically damped step keeps its velocity when an arrow repeats or
+    /// reverses. The camera, bat and shot calculation share the same stance.
+    fn step(&mut self, dt: f32) {
+        const RATE: f32 = 34.0;
+        let target = Vec2::new(self.step_to.across, self.step_to.forward);
+        let offset = Vec2::new(self.stance.across, self.stance.forward) - target;
+        let change = (self.step_velocity + RATE * offset) * dt;
+        let decay = (-RATE * dt).exp();
+        let pos = target + (offset + change) * decay;
+        self.step_velocity = (self.step_velocity - RATE * change) * decay;
+        self.stance.across = pos.x;
+        self.stance.forward = pos.y;
+    }
+
     /// Moves the game on to `now`, and says what was heard since.
     pub fn tick(&mut self, now: f64) -> Vec<Sound> {
         let t = self.ball_time(now);
@@ -366,8 +383,11 @@ impl Session {
         self.lift(t, dt);
         match &self.phase {
             Phase::Ball => {
-                if self.played.is_none() && t > self.unplayed_by() {
-                    self.played = Some(self.innings.play(&self.delivery, self.stance, None));
+                if self.played.is_none() {
+                    self.step(dt);
+                    if t > self.unplayed_by() {
+                        self.played = Some(self.innings.play(&self.delivery, self.stance, None));
+                    }
                 }
                 let sounds = self.sounds(t);
                 self.heard = t;
@@ -602,6 +622,48 @@ fn worth_a_replay(outcome: Outcome) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steps_ease_into_position_and_stop_when_a_shot_is_played() {
+        let mut s = Session::new(3);
+        s.input(Input::Go, 0.0);
+        s.input(Input::Nudge(1, 1), 0.0);
+        let target = s.step_to;
+        assert_eq!(s.stance, Stance::default());
+        s.tick(0.04);
+        assert!(s.stance.across > 0.0 && s.stance.across < target.across);
+        assert!(s.stance.forward > 0.0 && s.stance.forward < target.forward);
+
+        let mut slower = s.clone();
+        slower.tick(0.12);
+        for frame in 5..=12 {
+            s.tick(f64::from(frame) / 100.0);
+        }
+        assert!(s.stance.feet().abs_diff_eq(slower.stance.feet(), 1e-6));
+        for frame in 13..=50 {
+            s.tick(f64::from(frame) / 100.0);
+        }
+        assert!(s.stance.feet().abs_diff_eq(target.feet(), 1e-6));
+
+        s.tick(s.release);
+        s.input(Input::Nudge(-1, -1), s.release);
+        s.tick(s.release + 0.04);
+        let planted = s.stance;
+        assert!(planted.across < target.across && planted.forward < target.forward);
+        s.input(
+            Input::Shot {
+                key: Key::Any,
+                soft: false,
+            },
+            s.release + 0.04,
+        );
+        s.tick(s.release + 0.12);
+        assert_eq!(s.played.as_ref().unwrap().stance, planted);
+        assert_eq!(s.stance, planted);
+        s.next_ball(s.release + 1.0);
+        s.tick(s.release);
+        assert_eq!(s.stance, Stance::default());
+    }
 
     #[test]
     fn a_ball_left_alone_runs_from_run_up_to_the_next_ball() {
@@ -915,7 +977,10 @@ mod tests {
         leave_the_innings(&mut s, &mut now);
         assert_eq!(s.phase, Phase::Over);
         assert_eq!(s.result(), "India win! Player 1 won by 12 runs");
-        // Again: Player 1 bats first once more.
+        s.input(Input::Go, now);
+        assert_eq!(s.phase, Phase::Menu);
+        assert!(s.first.is_none());
+        // Starting from the menu puts Player 1 back on strike.
         s.input(Input::Go, now);
         assert_eq!(s.sides.batting, Nation::India);
         assert_eq!(s.innings.target, None);

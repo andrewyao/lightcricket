@@ -119,7 +119,7 @@ fn follow(stroke: Stroke) -> (Key, Key) {
             let h = if stroke == Stroke::Hook { 1.42 } else { 1.19 };
             (
                 key([0.42, h, 1.26], [0.88, 0.12, 0.45]),
-                key([0.46, h + 0.15, 1.1], [0.44, 0.48, -0.76]),
+                key([0.51, h + 0.05, 1.21], [0.54, 0.38, -0.76]),
             )
         }
         Stroke::Sweep => (
@@ -132,11 +132,16 @@ fn follow(stroke: Stroke) -> (Key, Key) {
         ),
         Stroke::SquareDrive => (
             key([-0.05, 1.05, 1.25], [-0.47, 0.08, 0.88]),
-            key([0.12, 1.41, 1.19], [0.1, 0.98, -0.18]),
+            key([0.25, 1.35, 1.29], [0.28, 0.96, -0.18]),
         ),
         _ => (
             key([0.10, 1.02, 1.31], [0.01, 0.23, 0.97]),
-            key([0.26, 1.47, 1.32], [0.36, 0.86, -0.36]),
+            // Finish outside the helmet, leaving room for the top elbow.
+            if matches!(stroke, Stroke::OffDrive | Stroke::CoverDrive) {
+                key([0.38, 1.42, 1.35], [0.52, 0.8, -0.32])
+            } else {
+                key([0.18, 1.42, 1.35], [0.14, 0.92, -0.36])
+            },
         ),
     }
 }

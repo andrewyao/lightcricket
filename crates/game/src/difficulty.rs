@@ -72,9 +72,22 @@ impl Difficulty {
         }
     }
 
-    /// The runs to chase in `format`: about what a good club batter makes
-    /// an over, so the chase is close.
+    /// The runs to chase in `format`. The short chases are set by hand, a
+    /// little under what a good club batter makes; the rest are about what
+    /// one makes, so the chase is close.
     pub fn target(self, format: Format) -> u16 {
+        let short = match (format.overs, self) {
+            (2, Difficulty::Easy) => Some(18),
+            (2, Difficulty::Medium) => Some(16),
+            (2, Difficulty::Hard) => Some(15),
+            (5, Difficulty::Easy) => Some(45),
+            (5, Difficulty::Medium) => Some(40),
+            (5, Difficulty::Hard) => Some(38),
+            _ => None,
+        };
+        if let Some(runs) = short.filter(|_| format.running) {
+            return runs;
+        }
         // Runs an over with running, and without: boundaries only.
         let (running, boundaries) = match self {
             Difficulty::Easy => (13.0, 10.0),
@@ -139,6 +152,20 @@ impl Difficulty {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_chases_ask_for_the_runs_chosen_for_them() {
+        let targets = |overs| {
+            Difficulty::ALL.map(|d| {
+                d.target(Format {
+                    overs,
+                    running: true,
+                })
+            })
+        };
+        assert_eq!(targets(2), [18, 16, 15]);
+        assert_eq!(targets(5), [45, 40, 38]);
+    }
 
     #[test]
     fn harder_levels_give_less_room_and_more_chance() {

@@ -243,8 +243,8 @@ impl Stroke {
                 // Wide of off, the bat coming through at about 45 degrees.
                 bat: [
                     Vec2::new(-0.8, 0.15),
-                    Vec2::new(-0.58, 0.45),
-                    Vec2::new(-0.4, 0.75),
+                    Vec2::new(-0.5, 0.45),
+                    Vec2::new(-0.24, 0.75),
                 ],
                 yaw: -1.3,
                 loft: 0.084,
@@ -260,7 +260,7 @@ impl Stroke {
                 bat: [
                     Vec2::new(-1.2, 0.5),
                     Vec2::new(-0.8, 0.78),
-                    Vec2::new(-0.35, 1.05),
+                    Vec2::new(-0.21, 1.05),
                 ],
                 yaw: -1.65,
                 loft: 0.06,
@@ -409,8 +409,8 @@ pub fn fit(flight: &Flight, stance: &Stance, stroke: Stroke) -> Option<(f32, f32
 }
 
 /// How far to the off side of the stance the ball must pass, at the cut's
-/// contact, to be cut: about a ball's width outside off stump.
-const CUT_WIDTH: f32 = 0.3;
+/// contact, to be cut: just outside off stump.
+const CUT_WIDTH: f32 = 0.18;
 
 /// Seconds of timing a metre off the bat's line counts as, when choosing
 /// between strokes.
@@ -961,7 +961,7 @@ pub(crate) mod tests {
                 .into_iter()
                 .find(|k| k.strokes(hand).contains(&Stroke::SquareCut))
                 .expect("a key cuts");
-            let (mut in_line, mut wide) = (0, 0);
+            let (mut in_line, mut near, mut wide) = (0, 0, 0);
             for i in 0..=30 {
                 // Short, from wide of off to the pads.
                 let d = ball_at((-1.0 + i as f32 * 0.05) * hand.side(), 8.0, 135.0);
@@ -976,15 +976,20 @@ pub(crate) mod tests {
                     choose(&d.flight, &stance, shot, tolerance) == Stroke::SquareCut
                 });
                 // At the body or on the stumps: never cut.
-                if passes > -0.25 {
+                if passes > -0.15 {
                     assert!(!cut, "{hand:?} cut a ball passing at {passes}");
                     in_line += 1;
+                }
+                // Near off stump: cut without stepping away first.
+                if (-0.28..-0.2).contains(&passes) && cut {
+                    near += 1;
                 }
                 if passes < -0.6 && cut {
                     wide += 1;
                 }
             }
             assert!(in_line > 5, "{hand:?}: {in_line} in line");
+            assert!(near > 0, "{hand:?} cut nothing near off stump");
             assert!(wide > 3, "{hand:?} cut only {wide} wide short balls");
         }
     }

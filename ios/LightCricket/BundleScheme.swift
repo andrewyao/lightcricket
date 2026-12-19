@@ -32,7 +32,7 @@ final class BundleScheme: NSObject, WKURLSchemeHandler {
     /// Modules and streamed wasm are refused under any other type.
     private func mime(_ file: URL) -> String {
         switch file.pathExtension {
-        case "js": "text/javascript"
+        case "js", "mjs": "text/javascript"
         case "wasm": "application/wasm"
         case let ext: UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
         }

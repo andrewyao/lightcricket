@@ -42,13 +42,17 @@ final class MacPlayTests: XCTestCase {
         try await reload()
     }
 
-    func testAGameIsPlayedAndRemembered() async throws {
+    func testAGameReturnsToTheMenu() async throws {
         press(.one)
         _ = try await js("document.querySelector('[data-overs=\"2\"]').click(), true")
         try await Task.sleep(for: .seconds(1))
         try await snap("1 menu")
         press(.space)
         try await shows("pause")
+        let level = try await text("level")
+        XCTAssertEqual(level, "Easy")
+        let aligned = try await js("document.getElementById('scoreboard').offsetHeight === document.getElementById('pause').offsetHeight")
+        XCTAssertTrue(aligned)
         let frames = try await pitch.web.callAsyncJavaScript(
             """
             const gpu = !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
@@ -67,11 +71,12 @@ final class MacPlayTests: XCTestCase {
         }
         try await shows("over")
         try await snap("3 result")
-        let best = try await text("over-best")
-        XCTAssertTrue(best.contains("Best on Easy, 2 overs"), best)
-
-        try await reload()
-        try await until("the menu has the best") { try await self.text("best") == best }
+        let finish = try await text("finish")
+        XCTAssertTrue(finish.contains("Quit to Menu"))
+        press(.space)
+        try await shows("menu")
+        let noBest = try await js("!document.getElementById('menu').innerText.includes('Best on')")
+        XCTAssertTrue(noBest)
     }
 
     func testKeysAndShortcuts() async throws {
@@ -151,8 +156,6 @@ final class MacPlayTests: XCTestCase {
         press(.one)
         _ = try await js("document.querySelector('[data-players=\"1\"]').click(), true")
         try await Task.sleep(for: .milliseconds(200))
-        let saved = try await text("best")
-        print("SAVED", saved)
         XCTAssertTrue(fits, "Play is in view at \(window.contentMinSize)")
     }
 

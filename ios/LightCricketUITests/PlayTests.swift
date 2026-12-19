@@ -4,9 +4,10 @@ import XCTest
 final class PlayTests: XCTestCase {
     private let app = XCUIApplication()
 
-    func testAGameIsPlayedAndRemembered() {
+    func testAGameAndSavedSettings() {
         continueAfterFailure = false
         open()
+        app.buttons["1 Player"].firstMatch.tap()
         app.buttons["Easy"].firstMatch.tap()
         app.buttons["2"].firstMatch.tap()
         snap("1 menu")
@@ -14,6 +15,13 @@ final class PlayTests: XCTestCase {
         app.buttons["Play"].firstMatch.tap()
         let hit = app.buttons["Hit"].firstMatch
         XCTAssertTrue(hit.waitForExistence(timeout: 15), "the touch pad shows")
+        XCTAssertTrue(text("Easy").exists)
+        XCTAssertTrue(text("from 12 balls").exists)
+        for direction in ["left", "up", "down", "right"] {
+            let step = app.buttons["Step \(direction)"].firstMatch
+            XCTAssertTrue(step.isHittable)
+            step.tap()
+        }
         snap("2 play")
         // Any tap swings or skips a replay, so tapping on ends the game.
         let over = app.staticTexts["Stumps"].firstMatch
@@ -22,13 +30,12 @@ final class PlayTests: XCTestCase {
             if hit.exists, hit.isHittable { hit.tap() }
         }
         XCTAssertTrue(over.exists, "the game ends")
-        XCTAssertTrue(text("Best on Easy, 2 overs").waitForExistence(timeout: 5), "the result card has the best")
+        XCTAssertFalse(text("Best on").exists)
         snap("3 result")
-
-        app.terminate()
-        open()
-        XCTAssertTrue(text("Best on Easy, 2 overs").waitForExistence(timeout: 5), "the best survives a relaunch")
-        snap("4 relaunched")
+        app.buttons["Quit to Menu"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Play"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(text("Best on").exists)
+        snap("4 menu")
 
         app.buttons["Hard"].firstMatch.tap()
         app.buttons["5"].firstMatch.tap()
@@ -41,6 +48,39 @@ final class PlayTests: XCTestCase {
         app.buttons["Pause"].firstMatch.tap()
         XCTAssertTrue(text("Hard").waitForExistence(timeout: 5), "the level survives a relaunch")
         snap("6 paused")
+    }
+
+    func testFieldTapsChooseASide() {
+        continueAfterFailure = false
+        open()
+        let left = ["On drive", "Pull", "Hook", "Sweep"]
+        let right = ["Off drive", "Cover drive", "Square drive", "Square cut"]
+        app.buttons["1 Player"].firstMatch.tap()
+        let leftHanded = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == 'Left hand' OR value == 'Left hand'")).firstMatch.exists
+        for (level, x) in [("Medium", 0.25), ("Hard", 0.75)] {
+            app.buttons[level].firstMatch.tap()
+            app.buttons["Play"].firstMatch.tap()
+            XCTAssertTrue(text(level).waitForExistence(timeout: 10))
+            let pause = app.buttons["Pause"].firstMatch
+            XCTAssertTrue(pause.isHittable)
+            XCTAssertTrue(app.buttons["◀ Left"].firstMatch.isHittable)
+            XCTAssertTrue(app.buttons["Right ▶"].firstMatch.isHittable)
+
+            // Tap the field above the buttons through the run-up until a swing registers.
+            let field = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.45))
+            let shot = app.staticTexts.matching(NSPredicate(
+                format: "label CONTAINS ', ' AND NOT label CONTAINS 'km/h'")).firstMatch
+            let deadline = Date(timeIntervalSinceNow: 20)
+            while !shot.exists, Date() < deadline { field.tap() }
+            XCTAssertTrue(shot.exists)
+            let strokes = (x < 0.5) != leftHanded ? left : right
+            let caption = shot.label
+            XCTAssertTrue((strokes + ["Straight drive"]).contains { caption.hasPrefix($0 + ",") }, caption)
+            pause.tap()
+            app.buttons["Quit to menu"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["Play"].firstMatch.waitForExistence(timeout: 5))
+        }
     }
 
     func testPlayWorksStraightAfterALaunch() {

@@ -149,9 +149,6 @@ fn smooth(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
 }
 
-/// Where the bowler's feet are at release, and how they run.
-const STRIDE_Z: f32 = 19.4;
-const STRIDE_X: f32 = -0.5;
 /// The delivery stride's length, in seconds before release.
 const STRIDE: f32 = 0.35;
 const FOLLOW: f32 = 1.4;
@@ -197,7 +194,12 @@ pub fn bowler(kind: Bowler, t: f32) -> Figure {
     } else {
         0.0
     };
-    let feet = Vec3::new(STRIDE_X + veer, 0.0, STRIDE_Z + to_go);
+    // The quick is taller and releases further in front of the crease.
+    let (height, stride_z, lean, dip) = match kind {
+        Bowler::Pace => (2.0, 18.92, 0.06, 0.0),
+        Bowler::Spin => (SCALE, 19.35, 0.26, 0.17),
+    };
+    let feet = Vec3::new(-0.57 + veer, 0.0, stride_z + to_go);
     let mut f = person(
         1,
         feet,
@@ -209,22 +211,38 @@ pub fn bowler(kind: Bowler, t: f32) -> Figure {
             ..Pose::default()
         },
     );
-    // The action: the bowling arm wheels from low behind, up over the
-    // head, to release, and down across the body.
-    let u = (t + 0.32) / 0.6;
-    let weight = smooth((t + 0.55) / 0.2) * (1.0 - smooth((t - 0.5) / 0.4));
+    f.scale = height;
+    // Gather side-on, lead with the left arm, then pull it down as the
+    // bowling shoulder comes over. The wrist target must allow for the
+    // collarbone rising, or the arm folds at the top of the arc.
+    let weight = smooth((t + 0.55) / 0.2) * (1.0 - smooth((t - 0.28) / 0.35));
     if weight > 0.0 {
-        let phi = 3.9 - 4.9 * u.clamp(0.0, 1.0);
-        let across = 0.45 * smooth((u - 0.7) / 0.3);
-        let right = Vec3::new(-0.12 + across, phi.sin(), phi.cos());
-        let left = Vec3::new(0.15, 0.85, 0.45)
-            .lerp(Vec3::new(0.35, -0.55, -0.25), smooth((u - 0.25) / 0.4));
+        let plant = smooth((t + 0.24) / 0.17) * (1.0 - smooth((t - 0.055) / 0.19));
+        f.pose.speed *= 1.0 - plant;
+        // Brace over a fixed left foot while the trailing leg kicks back.
+        let front = Vec3::new(-0.69, 0.09, stride_z - 0.1);
+        let back = feet + Vec3::new(0.16, 0.35 + 0.22 * smooth((t + 0.04) / 0.16), 0.58);
+        let leg = leg_length(&f);
+        let step = |j, target: Vec3| {
+            let at = Vec3::from(figure::joint(&f, j)?.translation);
+            Some(Quat::from_rotation_y(-f.yaw) * (target - at) * (plant / leg))
+        };
+        let turn = smooth((t + 0.23) / 0.37);
+        let swing = smooth((t + 0.35) / 0.64);
+        let phi = 4.25 - 5.25 * swing - dip * turn;
+        let across = smooth(t / 0.24);
+        let right = Vec3::new(-0.14 + 0.94 * across, phi.sin(), phi.cos()).normalize() * 1.35;
+        let left = Vec3::new(0.18, 1.12, 0.52)
+            .lerp(Vec3::new(0.12, -0.69, 0.18), smooth((t + 0.31) / 0.3));
         f.pose.hands = Hands::Reach(Reach {
             left: Some(left),
             right: Some(right),
             right_elbow: Vec3::new(-1.0, 0.0, -0.3),
-            twist: -0.7 + 1.4 * smooth((u - 0.2) / 0.7),
-            lean: 0.55 * smooth((u - 0.5) / 0.5),
+            twist: -0.88 + 1.55 * turn,
+            lean: -0.2 + (lean + 0.2) * smooth((t + 0.15) / 0.16) + 0.52 * smooth(t / 0.22),
+            crouch: dip * 0.46 * plant,
+            feet: [step(Joint::LeftFoot, front), step(Joint::RightFoot, back)],
+            look: Some(0.0),
             weight,
             ..Reach::default()
         });
@@ -236,8 +254,12 @@ pub fn bowler(kind: Bowler, t: f32) -> Figure {
 /// the release point as it leaves.
 pub fn ball_in_hand(kind: Bowler, t: f32) -> Vec3 {
     let f = bowler(kind, t);
-    let hand = figure::joint(&f, Joint::RightHand).map_or(release(kind), |a| a.translation.into());
-    hand.lerp(release(kind), smooth((t + 0.08) / 0.08))
+    let at = |j| figure::joint(&f, j).map(|a| Vec3::from(a.translation));
+    let (Some(wrist), Some(elbow)) = (at(Joint::RightHand), at(Joint::RightElbow)) else {
+        return release(kind);
+    };
+    let palm = wrist + (wrist - elbow).normalize_or_zero() * 0.09;
+    palm.lerp(release(kind), smooth((t + 0.015) / 0.015))
 }
 
 /// How much of its length the batter's bottom arm reaches before the body
@@ -296,19 +318,28 @@ pub fn batter(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
     f
 }
 
-/// The batter as they see themself, only their arms drawn: turned less than
-/// `body`, so that no shoulder comes round into view.
+/// In first person draw only the arms. Let both shoulders follow the
+/// swing so the bottom hand can reach across on a pull or hook.
 pub fn batter_within(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
-    let body = Body {
-        hips: body.hips.min(0.6),
-        twist: body.twist.min(0.95),
-        ..*body
+    let (mut f, mut reach) = posture(stance, body);
+    let side = stance.hand.side();
+    // Keep the leading elbow ahead of the shoulder on the backlift.
+    // As the chest turns through the ball the elbows open out sideways.
+    let open = smooth((body.hips + body.twist - 1.05) / 1.25);
+    let lead = Vec3::new(0.55 * side, -0.9, 0.18).lerp(Vec3::new(0.05 * side, -0.85, -1.0), open);
+    let rear = Vec3::new(-0.7 * side, -1.0, -0.15).lerp(Vec3::new(-0.54 * side, -0.82, 1.2), open);
+    [reach.left_elbow, reach.right_elbow] = if side > 0.0 {
+        [lead, rear]
+    } else {
+        [rear, lead]
     };
-    let (mut f, reach) = posture(stance, &body);
     // The idle stands lopsided, which would put a left-hander's eye inside
     // their sleeve: their front shoulder goes where a right-hander's is.
-    let there = front_shoulder(&Stance::new(Hand::Right));
-    f.feet += stance.hand.mirror(there - front_shoulder(stance));
+    if stance.hand == Hand::Left {
+        let there = front_shoulder(&Stance::new(Hand::Right));
+        let here = front_shoulder(&Stance::new(Hand::Left));
+        f.feet += stance.hand.mirror(there - here);
+    }
     let [left, right] = pose.held(stance.hand);
     f.pose.hands = reaching(&f, Some(left), Some(right), reach);
     f.outfit = Outfit::Arms;
@@ -758,26 +789,14 @@ pub fn gloves(f: &Figure, holds: [(Vec3, Vec3); 2]) -> [Placed; 2] {
 
 /// The glove cuffs bridge the wrist joints to the palms on the handle.
 pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose) {
-    let Hands::Reach(reach) = f.pose.hands else {
-        return;
-    };
     let [left, right] = pose.held(if f.yaw < 0.0 { Hand::Right } else { Hand::Left });
-    for (shoulder, palm, pole) in [
-        (Joint::LeftShoulder, left, reach.left_elbow),
-        (Joint::RightShoulder, right, reach.right_elbow),
-    ] {
-        let Some(joint) = figure::joint(f, shoulder) else {
+    for (joint, palm) in [(Joint::LeftElbow, left), (Joint::RightElbow, right)] {
+        let Some(joint) = figure::joint(f, joint) else {
             continue;
         };
-        let start = Vec3::from(joint.translation);
-        let axis = (palm - start).normalize_or(Vec3::NEG_Y);
-        let bend = (Quat::from_rotation_y(f.yaw) * pole)
-            .reject_from_normalized(axis)
-            .normalize_or_zero();
-        let half = start.distance(palm) * 0.5;
-        let elbow = start.lerp(palm, 0.5) + bend * (0.285 * 0.285 - half * half).max(0.).sqrt();
-        let back = (elbow - palm).normalize_or(-axis);
-        let wrist = palm + back * (start.distance(palm) - 0.44).clamp(0.088, 0.18);
+        let elbow = Vec3::from(joint.translation);
+        let back = (elbow - palm).normalize_or(Vec3::NEG_Z);
+        let wrist = palm + back * (elbow.distance(palm) - 0.15).clamp(0.088, 0.18);
         out.push(along(
             Shape::Cylinder,
             palm,
@@ -1043,6 +1062,54 @@ mod tests {
     use game::umpire::Dismissal;
 
     #[test]
+    fn the_bowling_arm_stays_straight_and_releases_from_the_hand() {
+        art::installed();
+        for kind in [Bowler::Pace, Bowler::Spin] {
+            for i in -22..=12 {
+                let t = i as f32 * 0.01;
+                let f = bowler(kind, t);
+                let at = |j| Vec3::from(figure::joint(&f, j).unwrap().translation);
+                let elbow = at(Joint::RightElbow);
+                let wrist = at(Joint::RightHand);
+                let bend = (elbow - at(Joint::RightShoulder)).angle_between(wrist - elbow);
+                assert!(bend.to_degrees() < 10.0, "{kind:?} at {t}");
+                if i == 0 {
+                    assert!(wrist.y > at(Joint::Head).y);
+                    assert!(wrist.distance(release(kind)) < 0.12);
+                    assert!(at(Joint::LeftFoot).y < 0.11);
+                }
+                if i <= 0 {
+                    assert!(wrist.distance(ball_in_hand(kind, t)) < 0.12);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn first_person_arms_move_with_the_stance() {
+        art::installed();
+        for hand in [Hand::Left, Hand::Right] {
+            let start = Stance::new(hand);
+            let mut step = start;
+            step.nudge(2, 3);
+            let arms = |s: &Stance| {
+                let (pose, body) = swing::play(s, None, None, swing::Backlift::Timed, -1.5);
+                let f = batter_within(s, &pose, &body);
+                [
+                    Joint::LeftElbow,
+                    Joint::RightElbow,
+                    Joint::LeftHand,
+                    Joint::RightHand,
+                ]
+                .map(|j| Vec3::from(figure::joint(&f, j).unwrap().translation) - s.eyes())
+            };
+            for (before, after) in arms(&start).into_iter().zip(arms(&step)) {
+                assert!(before.abs_diff_eq(after, 1e-5));
+            }
+        }
+    }
+
+    #[test]
     fn standing_shoes_rest_flat_on_the_outfield() {
         art::installed();
         let f = person(0, Vec3::ZERO, PI, Pose::default());
@@ -1291,6 +1358,7 @@ mod tests {
                     pressed: 0.1,
                 };
                 let mut last: Option<[Vec3; 2]> = None;
+                let mut elbows: Option<[Vec3; 2]> = None;
                 for i in 0..=220 {
                     let t = 0.1 + i as f32 * 0.01;
                     let (pose, body) = swing::play(
@@ -1330,6 +1398,22 @@ mod tests {
                         );
                     }
                     last = Some(now);
+                    if t >= 0.6 {
+                        let first = batter_within(&stance, &pose, &body);
+                        let at = |j| Vec3::from(figure::joint(&first, j).unwrap().translation);
+                        assert!(at(Joint::LeftHand).distance(left) < 0.07);
+                        assert!(at(Joint::RightHand).distance(right) < 0.07);
+                        let now = [at(Joint::LeftElbow), at(Joint::RightElbow)];
+                        if let Some(was) = elbows {
+                            for (before, after) in was.into_iter().zip(now) {
+                                assert!(
+                                    before.distance(after) < 0.09,
+                                    "{hand:?} {stroke:?} at {t}"
+                                );
+                            }
+                        }
+                        elbows = Some(now);
+                    }
                 }
             }
         }

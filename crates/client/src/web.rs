@@ -321,7 +321,9 @@ async fn run() -> Result<(), String> {
         .dyn_into()
         .map_err(|_| "the stage is not a canvas")?;
     fit(&canvas);
+    loaded(0.6);
     let installed = art::ready().await.map_err(|e| format!("{e:?}"))?;
+    loaded(0.85);
     let gpu = Gpu::from_canvas(canvas.clone(), installed)
         .await
         .map_err(|e| e.to_string())?;
@@ -369,10 +371,9 @@ fn hit_key(code: &str, level: Difficulty) -> Option<Key> {
     })
 }
 
-/// The way a mouse `button` hits at `level`: either button any way on Easy.
-/// On the others the main button hits to the half of the field clicked, so
-/// that one button is enough, and the second hits right from anywhere.
-fn mouse_key(button: i16, on_left: bool, level: Difficulty) -> Option<Key> {
+/// A tap or primary click picks its half of the field. A secondary click
+/// always hits right. On Easy any of these lets the batter pick the shot.
+fn field_key(button: i16, on_left: bool, level: Difficulty) -> Option<Key> {
     match (level, button) {
         (Difficulty::Easy, 0 | 2) => Some(Key::Any),
         (_, 0) if on_left => Some(Key::Left),
@@ -506,7 +507,7 @@ fn keys_hint(level: Difficulty, batting: Batting) -> &'static str {
 /// The phone menu's one line on how to hit.
 fn tip(level: Difficulty, batting: Batting) -> &'static str {
     match (level, batting) {
-        (_, Batting::Click) => "Tap as the marker crosses the green.",
+        (_, Batting::Click) => "",
         (Difficulty::Easy, Batting::Pull) => "Pull down, let go on the green.",
         (_, Batting::Pull) => "Pull down, let go on the green. Pull left to hit right.",
         (_, Batting::Push) => "Flick up on the green. Flick left to hit left.",
@@ -522,7 +523,7 @@ fn on_stage(e: &web_sys::Event) -> bool {
 
 fn listen(app: &Rc<RefCell<App>>) {
     // The touch pad: where a finger lands picks the way to hit, and in a
-    // replay a tap moves on. The arrows beside it step across.
+    // replay a tap moves on. The arrows move the stance.
     let a = app.clone();
     let taps = Closure::<dyn FnMut(PointerEvent)>::new(move |e: PointerEvent| {
         if e.pointer_type() == "touch" {
@@ -530,7 +531,31 @@ fn listen(app: &Rc<RefCell<App>>) {
         }
         if on_stage(&e) {
             let mut app = a.borrow_mut();
-            if app.session.batting == Batting::Click || app.clock.paused() || e.button() != 0 {
+            if app.clock.paused() || !app.pausable() {
+                return;
+            }
+            // Time a shot at finger-down, before WebKit synthesizes a mouse
+            // press on release. The same event handles a real mouse.
+            if app.session.batting == Batting::Click {
+                let width = document().body().map_or(0, |b| b.client_width());
+                let on_left = e.client_x() * 2 < width;
+                let Some(key) = field_key(e.button(), on_left, app.session.difficulty) else {
+                    return;
+                };
+                e.prevent_default();
+                app.mixer.wake();
+                let input = if app.session.phase == Phase::Ball {
+                    Input::Shot {
+                        key,
+                        soft: e.shift_key(),
+                    }
+                } else {
+                    Input::Go
+                };
+                app.input(input);
+                return;
+            }
+            if e.button() != 0 {
                 return;
             }
             // Else the browser follows a touch with a mouse press of its own.
@@ -563,6 +588,8 @@ fn listen(app: &Rc<RefCell<App>>) {
         ) {
             (_, Some("left")) => Input::Nudge(1, 0),
             (_, Some("right")) => Input::Nudge(-1, 0),
+            (_, Some("up")) => Input::Nudge(0, 1),
+            (_, Some("down")) => Input::Nudge(0, -1),
             (Some(_), _) if app.session.phase != Phase::Ball => Input::Go,
             (Some("left"), _) => Input::Shot {
                 key: Key::Left,
@@ -645,41 +672,6 @@ fn listen(app: &Rc<RefCell<App>>) {
         .expect("keys can be heard");
     keys.forget();
 
-    // The mouse on the field: on Easy either button hits; above it a click
-    // hits to its own half, the right button right, Shift softly. In a replay
-    // either moves on. Any other button does nothing.
-    let a = app.clone();
-    let buttons = Closure::<dyn FnMut(MouseEvent)>::new(move |e: MouseEvent| {
-        if !on_stage(&e) {
-            return;
-        }
-        let mut app = a.borrow_mut();
-        if app.session.batting != Batting::Click || app.clock.paused() {
-            return;
-        }
-        let width = document().body().map_or(0, |b| b.client_width());
-        let on_left = e.client_x() * 2 < width;
-        let Some(key) = mouse_key(e.button(), on_left, app.session.difficulty) else {
-            return;
-        };
-        e.prevent_default();
-        app.mixer.wake();
-        let i = if app.session.phase == Phase::Ball {
-            Input::Shot {
-                key,
-                soft: e.shift_key(),
-            }
-        } else if matches!(app.session.phase, Phase::Replay { .. }) {
-            Input::Go
-        } else {
-            return;
-        };
-        app.input(i);
-    });
-    document()
-        .add_event_listener_with_callback("mousedown", buttons.as_ref().unchecked_ref())
-        .expect("the mouse can be heard");
-    buttons.forget();
     // The right button is a stroke, not a menu.
     let menu = Closure::<dyn FnMut(MouseEvent)>::new(move |e: MouseEvent| {
         if on_stage(&e) {
@@ -774,7 +766,7 @@ fn listen(app: &Rc<RefCell<App>>) {
             (Some("easy"), _) => Input::Difficulty(Difficulty::Easy),
             (Some("medium"), _) => Input::Difficulty(Difficulty::Medium),
             (Some("hard"), _) => Input::Difficulty(Difficulty::Hard),
-            (_, "play" | "again" | "next") => Input::Go,
+            (_, "play" | "finish" | "next") => Input::Go,
             _ => return,
         };
         let mut app = a.borrow_mut();
@@ -948,6 +940,14 @@ fn element(id: &str) -> Option<HtmlElement> {
 fn set_text(id: &str, text: &str) {
     if let Some(e) = element(id) {
         e.set_text_content(Some(text));
+    }
+}
+
+/// Moves the loading bar to `share` of its length. `loading.mjs` moves it up
+/// to a half, as the game itself downloads.
+fn loaded(share: f32) {
+    if let Some(e) = element("loading-bar") {
+        let _ = e.style().set_property("--loaded", &share.to_string());
     }
 }
 
@@ -1130,7 +1130,6 @@ fn hud(app: &mut App, now: f64) {
     let menu = matches!(phase, Phase::Menu);
     let over = matches!(phase, Phase::Over);
     let between = matches!(phase, Phase::Break);
-    let two = s.players == Players::Two;
     let replay = matches!(phase, Phase::Replay { .. });
     let i = &s.innings;
     let score = format!("{}/{}", i.runs, i.wickets);
@@ -1138,7 +1137,8 @@ fn hud(app: &mut App, now: f64) {
     let left = i.balls_left();
     let need = match i.needed() {
         Some(0) => String::new(),
-        Some(needed) => format!("{needed} off {left}"),
+        Some(needed) if left == 1 => format!("Need {needed} from 1 ball"),
+        Some(needed) => format!("Need {needed} from {left} balls"),
         None if left == 1 => "1 ball left".to_owned(),
         None => format!("{left} balls left"),
     };
@@ -1154,18 +1154,9 @@ fn hud(app: &mut App, now: f64) {
     };
     let caption = s.caption(now).unwrap_or_default();
     let result = s.result();
-    let (level_of, length) = if over {
-        (i.difficulty, i.format.overs)
-    } else {
-        (s.difficulty, s.format.overs)
-    };
-    let best = match app.bests.get(level_of, length) {
-        Some(runs) if !two => format!("Best on {}, {length} overs: {runs}", level_of.name()),
-        _ => String::new(),
-    };
     let break_result = match &s.first {
         Some(f) if between => format!(
-            "{} (Player 1) made {}/{}. {} (Player 2) need {} off {} balls.",
+            "{} (Player 1) made {}/{}. {} (Player 2) need {} from {} balls.",
             s.sides.batting.name(),
             f.runs,
             f.wickets,
@@ -1212,14 +1203,13 @@ fn hud(app: &mut App, now: f64) {
     }
     show("pause", pausable && !paused);
     show("paused", paused);
+    put(app, "level", difficulty.name().to_owned());
     put(app, "score", score);
     put(app, "need", need);
     put(app, "overs", overs);
     put(app, "banner", banner);
     put(app, "caption", caption);
     put(app, "result", result);
-    put(app, "best", best.clone());
-    put(app, "over-best", best);
     put(app, "break-result", break_result);
     put(app, "stakes", stakes);
     for (d, name) in [

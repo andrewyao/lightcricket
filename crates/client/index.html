@@ -6,32 +6,36 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Light Cricket</title>
     <link data-trunk rel="icon" href="favicon.svg" />
-    <link data-trunk rel="rust" data-bin="client" data-wasm-opt="z" />
+    <link data-trunk rel="rust" data-bin="client" data-wasm-opt="z" data-initializer="loading.mjs" />
     <link data-trunk rel="copy-dir" href="../art/assets" />
     <style>
       :root { --panel: rgba(10, 22, 18, 0.78); --ink: #f3f1e8; --muted: rgba(243, 241, 232, 0.7); --gold: #f2c14e; --red: #ff6b5b;
         /* What a notch, a Dynamic Island or a home bar covers. */
-        --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px); }
+        --bar: 54px; --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px); }
       html, body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1a14; color: var(--ink); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
       #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
       .hidden { display: none !important; }
       .panel { background: var(--panel); border-radius: 12px; padding: 10px 14px; backdrop-filter: blur(6px); }
-      #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; color: var(--muted); }
+      #loading { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; font-size: 18px; color: var(--muted); }
+      #loading-bar { width: 200px; height: 6px; border-radius: 3px; overflow: hidden; background: rgba(255,255,255,0.14); }
+      /* Scaled, not widened: that keeps moving while the page is busy. */
+      #loading-bar::before { content: ""; display: block; height: 100%; border-radius: 3px; background: var(--gold); transform-origin: left; transform: scaleX(var(--loaded, 0)); transition: transform 0.4s ease-out; }
       /* As on television: one strip that stays, one caption that changes. */
       #hud { position: fixed; top: calc(14px + var(--top)); left: 14px; width: 360px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-      #scoreboard { width: 100%; box-sizing: border-box; display: flex; align-items: baseline; gap: 9px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      #scoreboard { width: 100%; height: var(--bar); box-sizing: border-box; display: flex; align-items: center; gap: 9px; white-space: nowrap; font-variant-numeric: tabular-nums; }
       #score { font-size: 30px; line-height: 1.1; font-weight: 800; }
-      #overs { color: var(--muted); font-size: 14px; }
-      #need { margin-left: auto; font-size: 20px; font-weight: 700; }
+      #match { font-size: 14px; line-height: 1.2; color: var(--muted); }
+      #level { font-size: 12px; font-weight: 700; color: var(--gold); }
+      #need { margin-left: auto; font-size: 17px; font-weight: 700; }
       #caption { font-size: 16px; font-weight: 600; padding: 7px 14px; }
       /* Long words wrap short of the slider. */
       #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); width: calc(2 * min(22vw, 260px) - 40px); text-align: center; line-height: 1.1; }
       /* Frames a second and triangles a frame, as in every light app. */
       #perf { position: fixed; right: 10px; bottom: 8px; z-index: 5; font-size: 11px; opacity: 0.5; color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
       /* Two bars, drawn rather than a glyph, which phones turn into an emoji. */
-      #pause { position: fixed; top: calc(14px + var(--top)); right: 14px; z-index: 6; width: 44px; height: 44px; padding: 0; display: flex; gap: 5px; justify-content: center; align-items: center; background: var(--panel); backdrop-filter: blur(6px); }
-      #pause span { width: 5px; height: 16px; border-radius: 1px; background: var(--ink); }
+      #pause { position: fixed; top: calc(14px + var(--top)); right: 14px; z-index: 6; width: var(--bar); height: var(--bar); border-radius: 12px; padding: 0; display: flex; gap: 5px; justify-content: center; align-items: center; background: var(--panel); backdrop-filter: blur(6px); }
+      #pause span { width: 6px; height: 21px; border-radius: 1px; background: var(--ink); }
       #pause.hidden { display: none; }
       .quit { width: 100%; margin-top: 8px; padding: 10px; font-size: 16px; }
       #replay-tag { position: fixed; right: 14px; bottom: 30px; color: var(--red); font-weight: 900; letter-spacing: 0.2em; }
@@ -52,13 +56,14 @@
       #pad .zone { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.25); background: rgba(10, 22, 18, 0.18); color: var(--ink); font: 800 18px system-ui, sans-serif; touch-action: none; }
       #pad .zone:active { background: rgba(242, 193, 78, 0.3); }
       #nudges { position: fixed; left: 0; right: 0; bottom: calc(30vh + 8px); display: none; justify-content: space-between; padding: 0 10px; pointer-events: none; }
-      #nudges button { pointer-events: auto; font-size: 20px; padding: 8px 16px; }
+      #nudges .pair { display: flex; gap: 6px; }
+      #nudges button { pointer-events: auto; min-width: 48px; height: 46px; padding: 0 10px; border-color: rgba(255,255,255,0.25); background: rgba(10, 22, 18, 0.18); font-size: 18px; font-weight: 600; }
+      #nudges button:active { color: var(--gold); border-color: var(--gold); }
       /* `touch` is set at load on touch screens and on the first touch. */
       body.touch #pad:not(.hidden), body.touch #nudges:not(.hidden) { display: flex; }
       body.touch #keys { display: none !important; }
-      /* Batting by pull or push: the whole field takes the drag, so what is
-         written over it lets it through. */
-      body.dragging :is(#hud, #banner, #meter, #keys, #replay-tag) { pointer-events: none; }
+      /* Let field taps and drags through the non-interactive overlays. */
+      #hud, #banner, #meter, #keys, #replay-tag { pointer-events: none; }
       body.dragging #nudges { bottom: calc(24px + var(--bottom)); }
       /* How to pull, or push, shown on the pitch until it is learned. */
       #drag { position: fixed; left: 50%; top: 56%; width: 92px; height: min(26vh, 190px); margin-left: -46px; pointer-events: none; opacity: 0.45; animation: drag 1.5s ease-in-out infinite; }
@@ -86,9 +91,15 @@
       @media (prefers-reduced-motion: reduce) { #drag { animation: none; } }
       /* On a phone the strip runs up to the pause button, and the slider
          keeps to the right edge, clear of the field and the buttons. */
-      body.touch #hud { width: auto; right: 70px; max-width: 420px; }
+      body.touch #hud { width: auto; right: calc(22px + var(--bar)); max-width: 420px; }
       body.touch #banner { top: 38%; width: calc(100vw - 104px); }
       body.touch #meter { left: auto; right: 16px; top: 44%; height: min(34vh, 280px); }
+      @media (max-width: 440px) {
+        #scoreboard { padding: 6px 9px; gap: 6px; }
+        #score { font-size: clamp(21px, 6.4vw, 27px); }
+        #match { font-size: 12px; }
+        #need { font-size: clamp(13px, 3.8vw, 16px); white-space: normal; text-align: right; line-height: 1.15; }
+      }
       /* Phones get a short menu: no intro, key caps, ten-over game or
          keyboard help. */
       body.touch .desktop-only, body.touch button kbd, body:not(.touch) .touch-only { display: none !important; }
@@ -134,11 +145,17 @@
   </head>
   <body>
     <canvas id="stage"></canvas>
-    <div id="loading">Rolling the pitch…</div>
+    <div id="loading">
+      <div>Rolling the pitch…</div>
+      <div id="loading-bar" role="progressbar" aria-label="Loading"></div>
+    </div>
     <div id="hud">
       <div id="scoreboard" class="panel hidden">
         <div id="score"></div>
-        <div id="overs"></div>
+        <div id="match">
+          <div id="level"></div>
+          <div id="overs"></div>
+        </div>
         <div id="need"></div>
       </div>
       <div id="caption" class="panel hidden"></div>
@@ -177,8 +194,14 @@
       </svg></div>
     </div>
     <div id="nudges" class="hidden">
-      <button data-nudge="left">◀ step</button>
-      <button data-nudge="right">step ▶</button>
+      <div class="pair">
+        <button data-nudge="left" aria-label="Step left">◀ Step</button>
+        <button data-nudge="up" aria-label="Step up">▲</button>
+      </div>
+      <div class="pair">
+        <button data-nudge="down" aria-label="Step down">▼</button>
+        <button data-nudge="right" aria-label="Step right">Step ▶</button>
+      </div>
     </div>
     <div id="menu" class="card panel hidden">
       <h1>Light Cricket</h1>
@@ -246,11 +269,10 @@
       </div>
       <div id="controls" class="controls desktop-only"></div>
       <dl class="help desktop-only">
-        <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Nudge your stance across</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Step left, right, forward or back</dd>
         <dt>Timing</dt><dd>Hit the greenest part of the band.</dd>
       </dl>
       <p id="tip" class="touch-only"></p>
-      <p id="best" class="hidden"></p>
       <button id="play" class="go">Play <kbd>Space</kbd></button>
     </div>
     <div id="paused" class="card panel hidden">
@@ -267,13 +289,7 @@
     <div id="over" class="card panel hidden">
       <h1>Stumps</h1>
       <div id="result"></div>
-      <p id="over-best" class="hidden"></p>
-      <div class="row">
-        <button data-difficulty="easy">Easy <kbd>1</kbd></button>
-        <button data-difficulty="medium">Medium <kbd>2</kbd></button>
-        <button data-difficulty="hard">Hard <kbd>3</kbd></button>
-      </div>
-      <button id="again" class="go">Play again <kbd>Space</kbd></button>
+      <button id="finish" class="go">Quit to Menu <kbd>Space</kbd></button>
     </div>
     <script>if (matchMedia("(pointer: coarse)").matches) document.body.classList.add("touch");</script>
     <script>
