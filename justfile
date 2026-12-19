@@ -29,6 +29,18 @@ ios-web:
 ios: ios-web
     cd ios && xcodegen && xcodebuild -project LightCricket.xcodeproj -scheme LightCricket -destination 'generic/platform=iOS Simulator' -derivedDataPath build build -quiet
 
+# The iPhone app, installed and opened on the paired iPhone. Unlock it first.
+phone: ios-web
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ios
+    xcodegen
+    id=$(xcodebuild -project LightCricket.xcodeproj -scheme LightCricket -showdestinations 2>/dev/null | sed -n 's/.*platform:iOS, arch:[^,]*, id:\([^,]*\), name:.*/\1/p' | head -1)
+    [ -n "$id" ] || { echo "No iPhone found: connect and unlock it." >&2; exit 1; }
+    xcodebuild -project LightCricket.xcodeproj -scheme LightCricket -destination "id=$id" -derivedDataPath build -allowProvisioningUpdates -allowProvisioningDeviceRegistration build -quiet
+    xcrun devicectl device install app --device "$id" build/Build/Products/Debug-iphoneos/LightCricket.app
+    xcrun devicectl device process launch --device "$id" com.andrewyao.lightcricket
+
 # Plays a game on the largest and smallest iPhones, in simulators of those names.
 ios-test: ios-web
     cd ios && xcodegen && xcodebuild -project LightCricket.xcodeproj -scheme LightCricket -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' -destination 'platform=iOS Simulator,name=iPhone SE (3rd generation)' -derivedDataPath build test -quiet
