@@ -69,6 +69,21 @@ impl Eyes {
         self.last = (focus, want);
     }
 
+    /// Watches from behind the batter instead: still while the ball comes,
+    /// then after it off the bat.
+    pub fn follow_from_behind(&mut self, at: Vec3, focus: Focus, dt: f32) {
+        if focus == Focus::Shot {
+            self.follow(BEHIND, at, focus, dt);
+        } else {
+            self.look = (BEHIND_LOOKS - BEHIND).normalize();
+            self.last = (Focus::Bowler, self.look);
+        }
+    }
+
+    pub fn view_from_behind(&self, aspect: f32) -> View {
+        lens(BEHIND, BEHIND + self.direction(), aspect, BEHIND_FOV)
+    }
+
     fn direction(&self) -> Vec3 {
         if self.last.0 == Focus::Shot {
             return self.look;
@@ -223,15 +238,18 @@ pub fn replay(angle: Angle, played: &Played, t: f32, aspect: f32) -> View {
     }
 }
 
-/// The batter from behind the stumps, three metres back and three up, the
-/// way they face the bowler: a phone swung at the screen goes the same way.
+/// Behind the batter: three metres back from the stumps and three up.
+const BEHIND: Vec3 = Vec3::new(0.0, 3.0, -3.0);
+/// The field of view from there in play, degrees: from the batter's feet to
+/// over the bowler's head.
+const BEHIND_FOV: f32 = 50.0;
+/// Where it looks as the ball comes, that high at that range.
+const BEHIND_LOOKS: Vec3 = Vec3::new(0.0, 1.0, 3.2);
+
+/// The batter from behind, close, the way they face the bowler: a phone
+/// swung at the screen goes the same way.
 pub fn behind(aspect: f32) -> View {
-    lens(
-        Vec3::new(0.0, 3.0, -3.0),
-        Vec3::new(0.0, 0.95, 1.0),
-        aspect,
-        42.0,
-    )
+    lens(BEHIND, Vec3::new(0.0, 0.95, 1.0), aspect, 42.0)
 }
 
 /// Slowly round the ground, for the menu.
@@ -260,6 +278,35 @@ mod tests {
             let view = eyes.view(&stance, Vec3::ZERO, 16.0 / 9.0);
             let [u, v] = view.project(ball, [1280, 720]).unwrap();
             assert!(eyes.look.x > 0.0 && (0.0..1280.0).contains(&u) && (0.0..720.0).contains(&v));
+        }
+    }
+
+    #[test]
+    fn from_behind_the_batter_and_the_bowler_are_seen_then_the_ball_hit() {
+        for aspect in [16.0 / 9.0, 1.0] {
+            let mut eyes = Eyes::new();
+            let size = [(720.0 * aspect) as u32, 720];
+            let sees = |eyes: &Eyes, p: Vec3| {
+                let view = eyes.view_from_behind(aspect);
+                view.project(p, size).is_some_and(|[u, v]| {
+                    (0.0..size[0] as f32).contains(&u) && (0.0..720.0).contains(&v)
+                })
+            };
+            eyes.follow_from_behind(Vec3::new(0.0, 0.5, 1.0), Focus::Delivery, 1.0 / 60.0);
+            for p in [
+                Vec3::new(0.3, 0.0, 0.8),
+                Vec3::new(0.3, 2.4, 1.0),
+                Vec3::new(0.5, 0.0, 19.0),
+                Vec3::new(0.5, 2.5, 19.0),
+            ] {
+                assert!(sees(&eyes, p), "{aspect} {p}");
+            }
+            for ball in [Vec3::new(-40.0, 9.0, 20.0), Vec3::new(30.0, 1.0, -8.0)] {
+                for _ in 0..60 {
+                    eyes.follow_from_behind(ball, Focus::Shot, 1.0 / 60.0);
+                }
+                assert!(sees(&eyes, ball), "{aspect} {ball}");
+            }
         }
     }
 

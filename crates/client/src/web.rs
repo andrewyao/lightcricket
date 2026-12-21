@@ -19,7 +19,9 @@ use client::phone::{self, Offset, Phone, Reading};
 use client::pull::Pull;
 use client::push::{Push, Swing};
 use client::saved::{self, Bests};
-use client::session::{Batting, CENTRE, Coach, Hint, Input, Phase, Players, Session, Sound};
+use client::session::{
+    Batting, CENTRE, Coach, Hint, Input, Person, Phase, Players, Session, Sound,
+};
 use game::difficulty::Difficulty;
 use game::innings::Format;
 use game::shot::{Key, Shot, Stroke};
@@ -129,8 +131,6 @@ impl Paired {
 
 struct App {
     gpu: Gpu,
-    /// The batter in the corner of a desktop's screen, once it is set up.
-    corner: Option<(Gpu, HtmlCanvasElement)>,
     session: Session,
     clock: Clock,
     ground: Vec<Instance>,
@@ -585,7 +585,6 @@ async fn run() -> Result<(), String> {
     let bests = saved::restore(&saved, &mut session);
     let app = Rc::new(RefCell::new(App {
         gpu,
-        corner: None,
         session,
         clock: Clock::default(),
         ground: frame::ground(),
@@ -605,15 +604,7 @@ async fn run() -> Result<(), String> {
         paired: None,
     }));
     listen(&app);
-    animate(app.clone(), canvas);
-    // After the game shows, which need not wait for it, nor go without if it
-    // fails.
-    if let Some(small) = element("batter-view").and_then(|e| e.dyn_into().ok()) {
-        let small: HtmlCanvasElement = small;
-        if let Ok(gpu) = Gpu::from_canvas(small.clone(), installed).await {
-            app.borrow_mut().corner = Some((gpu, small));
-        }
-    }
+    animate(app, canvas);
     Ok(())
 }
 
@@ -1023,6 +1014,14 @@ fn listen(app: &Rc<RefCell<App>>) {
             a.borrow_mut().input(Input::Players(p));
             return;
         }
+        if let Some(person) = el.get_attribute("data-view") {
+            let p = match person.as_str() {
+                "third" => Person::Third,
+                _ => Person::First,
+            };
+            a.borrow_mut().input(Input::Person(p));
+            return;
+        }
         if let Some(batting) = el.get_attribute("data-batting") {
             let b = match batting.as_str() {
                 "pull" => Batting::Pull,
@@ -1110,7 +1109,6 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             } = &mut *app;
             let (view, scene) = frame::build(session, ground, t, dt, aspect);
             gpu.draw(&view, &scene.draw());
-            batter(&mut app, t);
             perf(&mut app, wall());
             keep(&mut app);
             hud(&mut app, t);
@@ -1121,38 +1119,6 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
     }));
     if let Some(f) = tick.borrow().as_ref() {
         let _ = window().request_animation_frame(f.as_ref().unchecked_ref());
-    }
-}
-
-/// Draws the batter in the corner, on a desktop with a ball in play, and
-/// under them the phone's last swing beside what the ball asked for.
-fn batter(app: &mut App, now: f64) {
-    let App {
-        corner,
-        session,
-        ground,
-        ..
-    } = app;
-    let Some((gpu, canvas)) = corner else { return };
-    let on = !session.touch && session.phase == Phase::Ball;
-    show("batter", on);
-    if !on {
-        return;
-    }
-    if fit(canvas) {
-        gpu.resize(canvas.width(), canvas.height());
-    }
-    if let Some((view, scene)) = frame::batter(session, ground, now, gpu.aspect()) {
-        gpu.draw(&view, &scene.draw());
-    }
-    let compared = session.compared();
-    show("compared", compared.is_some());
-    if let Some(c) = compared {
-        if let Some(e) = element("compared") {
-            let _ = e.class_list().toggle_with_force("same", c.same);
-        }
-        put(app, "compared-you", c.you);
-        put(app, "compared-ball", c.ball);
     }
 }
 
@@ -1490,7 +1456,7 @@ fn hud(app: &mut App, now: f64) {
         _ => String::new(),
     };
     let ([hand, hand2], format, players) = (s.hands, s.format, s.players);
-    let (difficulty, batting) = (s.difficulty, s.batting);
+    let (difficulty, batting, person) = (s.difficulty, s.batting, s.person);
     let coach = s.coaching();
     let mine = s.match_sides();
     let paused = app.clock.paused();
@@ -1558,6 +1524,8 @@ fn hud(app: &mut App, now: f64) {
             }
         }
     }
+    mark("data-view", "first", person == Person::First);
+    mark("data-view", "third", person == Person::Third);
     mark("data-batting", "click", batting == Batting::Click);
     mark("data-batting", "pull", batting == Batting::Pull);
     mark("data-batting", "push", batting == Batting::Push);

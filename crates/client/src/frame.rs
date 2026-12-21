@@ -13,7 +13,7 @@ use crate::camera::{self, Angle, Eyes, Focus};
 use crate::kit::{ball, bat, wicket};
 use crate::nation::Sides;
 use crate::people;
-use crate::session::{Phase, Session};
+use crate::session::{Person, Phase, Session};
 use crate::stadium;
 use crate::swing::{self, Backlift};
 
@@ -252,11 +252,25 @@ pub fn build(
             };
             (camera::orbit(seconds, aspect), scene(ground, &m, seconds))
         }
-        Phase::Practice { .. } => batter(session, ground, now, aspect)
-            .unwrap_or_else(|| (camera::orbit(seconds, aspect), Scene::default())),
+        Phase::Practice { .. } => {
+            let m = Moment {
+                delivery: &session.delivery,
+                played: None,
+                stance: session.stance,
+                shot: session.stroke(),
+                backlift: session.backlift,
+                t: session.ball_time(now),
+                first_person: false,
+                sides: session.sides,
+            };
+            (camera::behind(aspect), scene(ground, &m, seconds))
+        }
         Phase::Ball => {
-            let (delivery, played, stance, shot, t, fp) =
-                moment(session, session.ball_time(now), true);
+            let (delivery, played, stance, shot, t, fp) = moment(
+                session,
+                session.ball_time(now),
+                session.person == Person::First,
+            );
             let m = Moment {
                 delivery: &delivery,
                 played: played.as_ref(),
@@ -267,6 +281,14 @@ pub fn build(
                 first_person: fp,
                 sides: session.sides,
             };
+            if session.person == Person::Third {
+                let (at, focus) = watching(&m);
+                session.eyes.follow_from_behind(at, focus, dt);
+                return (
+                    session.eyes.view_from_behind(aspect),
+                    scene(ground, &m, seconds),
+                );
+            }
             track(&mut session.eyes, &m, dt);
             (
                 session.eyes.view(&stance, head_moved(&m), aspect),
@@ -302,30 +324,6 @@ pub fn build(
             (camera::replay(cut.angle, p, t, aspect), s)
         }
     }
-}
-
-/// The batter from behind while a ball is in play or the player practises:
-/// in the corner of the screen, or all of it.
-pub fn batter(
-    session: &Session,
-    ground: &[Instance],
-    now: f64,
-    aspect: f32,
-) -> Option<(View, Scene)> {
-    if !matches!(session.phase, Phase::Ball | Phase::Practice { .. }) {
-        return None;
-    }
-    let m = Moment {
-        delivery: &session.delivery,
-        played: session.played.as_ref(),
-        stance: session.stance,
-        shot: session.stroke(),
-        backlift: session.backlift,
-        t: session.ball_time(now),
-        first_person: false,
-        sides: session.sides,
-    };
-    Some((camera::behind(aspect), scene(ground, &m, now as f32)))
 }
 
 /// The ground, built once.

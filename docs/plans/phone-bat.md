@@ -125,7 +125,7 @@ Added after the first deploy (2026-12-21):
 - How the phone is swung counts, by level (`Tolerance::manner`): nothing on Easy, half on Medium, in full on Hard. `shot::Manner` holds the bat's speed, the turn of its face (a wrist roll past 20 degrees), and how flat it was swung against the ball's height. A click or a key plays as before.
 - A flick of the wrist is full power. Swinging harder never helps and costs control, and the phone says "Gently!": nobody should swing a phone hard enough to drop it. Keep it so when tuning.
 - A game batted with a phone starts with 20 seconds of practice (`Phase::Practice`): the batter fills the screen, seen from 3 m behind the stumps and 3 m up, plays what the phone swings, and the swing is named. Space or a click starts the game sooner.
-- A desktop shows the batter, from the same camera, in the bottom left corner, on its own small canvas, and after a phone's swing what it was beside what the ball asked for.
+- Every way of batting can be watched in first person or in third (`Person`), from behind the stumps, chosen on the menu or while paused. In third person the camera turns after the ball once it is hit.
 
 Still to do:
 - Real phones, iOS and Android, over HTTPS. An HTTPS page can't open a `ws://` relay, so the relay needs its own `wss://` address, passed as `?relay=`. Tune the thresholds at the top of `crates/client/src/phone.rs`: STIR, QUICK, GENTLE, HARD, POWER, TOO_HARD, ROLLS, RISE, FLAT, DECIDE. The tests' backlifts are smooth, unlike a hand's. Look at RISE first: a bat swung down past the feet always comes up a little in front, which may loft too many drives.

@@ -6,7 +6,7 @@ use game::innings::Format;
 use game::stance::Hand;
 
 use crate::nation::Nation;
-use crate::session::{Input, Phase, Players, Session};
+use crate::session::{Input, Person, Phase, Players, Session};
 
 const LEVELS: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard];
 
@@ -44,8 +44,12 @@ pub fn save(s: &Session, bests: &Bests) -> String {
         Players::One => 1,
         Players::Two => 2,
     };
+    let view = match s.person {
+        Person::First => "first",
+        Person::Third => "third",
+    };
     let mut line = format!(
-        "players={players} nation={} hand={hand} level={} overs={}",
+        "players={players} nation={} hand={hand} level={} overs={} view={view}",
         s.match_sides().batting.slug(),
         s.difficulty.name(),
         s.format.overs,
@@ -80,6 +84,8 @@ fn choice(key: &str, value: &str) -> Option<Input> {
         ("hand", "right") => Input::Hand(Hand::Right),
         ("nation", _) => Input::Nation(Nation::from_slug(value)?),
         ("level", _) => Input::Difficulty(level(value)?),
+        ("view", "first") => Input::Person(Person::First),
+        ("view", "third") => Input::Person(Person::Third),
         ("overs", _) => Input::Overs(value.parse().ok()?),
         _ => return None,
     })
@@ -113,6 +119,7 @@ mod tests {
             Input::Hand(Hand::Left),
             Input::Difficulty(Difficulty::Hard),
             Input::Overs(5),
+            Input::Person(Person::Third),
         ] {
             s.input(i, 0.0);
         }
@@ -128,6 +135,7 @@ mod tests {
         assert_eq!(back.hands[0], Hand::Left);
         assert_eq!(back.difficulty, Difficulty::Hard);
         assert_eq!(back.format.overs, 5);
+        assert_eq!(back.person, Person::Third);
         assert_eq!(found.get(Difficulty::Easy, 2), Some(31));
         assert_eq!(found.get(Difficulty::Hard, 5), Some(18));
         assert_eq!(found.get(Difficulty::Hard, 2), None);

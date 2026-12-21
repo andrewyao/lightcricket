@@ -48,18 +48,19 @@ pub enum Input {
     Rival(Nation),
     Players(Players),
     Batting(Batting),
+    Person(Person),
     /// How many overs the next game lasts.
     Overs(u8),
     /// Whether the batters run between the wickets next game.
     Running(bool),
 }
 
-/// A swing of the phone beside the stroke the ball asked for.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Compared {
-    pub you: String,
-    pub ball: String,
-    pub same: bool,
+/// Where a ball is watched from: the batter's own eyes, or behind them.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Person {
+    #[default]
+    First,
+    Third,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -192,6 +193,7 @@ pub struct Session {
     pub played: Option<Played>,
     pub phase: Phase,
     pub eyes: Eyes,
+    pub person: Person,
     /// Whether the player has a touch screen rather than a mouse.
     pub touch: bool,
     /// Whether the player bats with a finger or the mouse, not the keys.
@@ -238,6 +240,7 @@ impl Session {
             played: None,
             phase: Phase::Menu,
             eyes: Eyes::new(),
+            person: Person::default(),
             touch: false,
             backlift: Backlift::Timed,
             by_hand: true,
@@ -375,6 +378,13 @@ impl Session {
                     self.sides = Sides::drawn(self.sides.batting, self.seed);
                 }
                 self.phase = Phase::Menu;
+            }
+            // From the paused card, too.
+            (_, Input::Person(p)) => {
+                if self.person != p {
+                    self.person = p;
+                    self.eyes = Eyes::new();
+                }
             }
             (Phase::Menu, Input::Difficulty(d)) => self.difficulty = d,
             (Phase::Menu, Input::Batting(b)) => self.batting = b,
@@ -726,22 +736,6 @@ impl Session {
                 let off = s.pressed - ideal;
                 (at(s.pressed), -early <= off && off <= late)
             }),
-        })
-    }
-
-    /// What the phone was last swung like, what the ball asked for, and
-    /// whether they are the same, once it has been swung.
-    pub fn compared(&self) -> Option<Compared> {
-        let shot = self.shot?;
-        let flat = shot.how.flat?;
-        let hand = self.stance.hand;
-        let (_, stroke) = shot::ideal(&self.delivery.flight, &self.stance)?;
-        let level = flat > LEVEL;
-        let you = swing_words(shot, hand)?;
-        Some(Compared {
-            you,
-            ball: format!("{}, {}", stroke.name(), bat_words(stroke.level())),
-            same: level == stroke.level() && shot.key.strokes(hand).contains(&stroke),
         })
     }
 
@@ -1098,44 +1092,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn a_phone_swing_is_set_beside_what_the_ball_asked_for() {
-        let mut seen = [false; 2];
-        for seed in 0..40 {
-            let mut s = Session::new(seed);
-            s.input(Input::Batting(Batting::Phone), 0.0);
-            s.input(Input::Go, 0.0);
-            s.input(Input::Go, 0.0);
-            assert_eq!(s.compared(), None, "nothing swung yet");
-            let (ideal, stroke) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
-            let swung = Input::Swung {
-                key: Key::Toward {
-                    left: 0,
-                    long: false,
-                },
-                soft: false,
-                how: Manner {
-                    power: 0.8,
-                    face: -0.3,
-                    flat: Some(0.1),
-                },
-            };
-            s.input(swung, s.release + f64::from(ideal));
-            let c = s.compared().unwrap();
-            assert_eq!(c.you, "straight bat, down the line, 80% power, face open");
-            assert!(c.ball.starts_with(stroke.name()), "{}", c.ball);
-            let straight = matches!(stroke, Stroke::StraightDrive);
-            if straight {
-                assert!(c.same, "{c:?}");
-            }
-            if stroke.level() {
-                assert!(!c.same, "{c:?}");
-            }
-            seen[usize::from(stroke.level())] = true;
-        }
-        assert_eq!(seen, [true; 2], "balls of both kinds");
     }
 
     #[test]
