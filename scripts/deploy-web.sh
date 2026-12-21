@@ -31,5 +31,6 @@ rm -rf "$CRICKET"
 cp -R "$DIST" "$CRICKET"
 cp -R "$ROOT/ios/site" "$CRICKET/app"
 
+echo "==> The phone-bat relay deploys apart from the site: just relay"
 echo "==> Done. Review the diff in $SITE_DIR and commit/push there yourself:"
 echo "    cd $SITE_DIR && git status"

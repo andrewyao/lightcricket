@@ -8,6 +8,7 @@
     <link data-trunk rel="icon" href="favicon.png" />
     <link data-trunk rel="rust" data-bin="client" data-wasm-opt="z" data-initializer="loading.mjs" />
     <link data-trunk rel="copy-dir" href="../art/assets" />
+    <link data-trunk rel="copy-file" href="bat.html" />
     <style>
       :root { --panel: rgba(10, 22, 18, 0.78); --ink: #f3f1e8; --muted: rgba(243, 241, 232, 0.7); --gold: #f2c14e; --red: #ff6b5b;
         /* What a notch, a Dynamic Island or a home bar covers. */
@@ -127,6 +128,17 @@
       #menu:not(.two) .two-only, #menu.two .one-only { display: none !important; }
       #break-result { font-size: 20px; font-weight: 700; margin: 4px 0 8px; }
       #result { font-size: 26px; font-weight: 800; margin: 4px 0 8px; }
+      /* Batting with a phone: the code to scan, and how it stands. */
+      body.native .web-only { display: none !important; }
+      #pairing:not(.hidden) { display: flex; gap: 16px; align-items: center; margin: 4px 0 12px; }
+      #pair-qr { flex: none; width: 150px; height: 150px; border-radius: 8px; overflow: hidden; }
+      #pair-qr svg { display: block; width: 100%; height: 100%; }
+      #pair-status { color: var(--gold); font-weight: 700; margin: 0 0 6px; }
+      .pair-how { font-size: 13px; }
+      #pair-url { font-size: 11px; word-break: break-all; opacity: 0.6; -webkit-user-select: text; user-select: text; }
+      #phone-lost { color: var(--red); }
+      .go:disabled { opacity: 0.45; cursor: not-allowed; }
+      @media (max-width: 440px) { #pairing:not(.hidden) { flex-direction: column; } }
       /* Phones: three ways to bat fit on one line. */
       @media (max-width: 440px) {
         .card .row button[data-batting] { padding: 6px 7px; }
@@ -257,11 +269,20 @@
         <button data-overs="5">5</button>
         <button data-overs="10" class="desktop-only">10</button>
       </div>
-      <!-- Pull and Push are put away for now: everyone bats by clicking. -->
-      <div class="row hidden"><span class="label">Batting</span>
-        <button data-batting="click">Click</button>
-        <button data-batting="pull">Pull (Advanced)</button>
-        <button data-batting="push">Push</button>
+      <!-- Pull and Push are put away for now. A phone bats only in a browser. -->
+      <div class="row web-only"><span class="label">Batting</span>
+        <button data-batting="click"><span class="desktop-only">Mouse</span><span class="touch-only">Touch</span></button>
+        <button data-batting="phone">Phone bat</button>
+        <button data-batting="pull" class="hidden">Pull (Advanced)</button>
+        <button data-batting="push" class="hidden">Push</button>
+      </div>
+      <div id="pairing" class="hidden">
+        <div id="pair-qr"></div>
+        <div>
+          <p id="pair-status"></p>
+          <p class="pair-how">Open the camera on your phone and scan the code. Hold the phone like the handle of a bat: drive down through the line, pull or cut flat, and finish high to loft it.</p>
+          <p id="pair-url"></p>
+        </div>
       </div>
       <div id="controls" class="controls desktop-only"></div>
       <dl class="help desktop-only">
@@ -274,6 +295,7 @@
     <div id="paused" class="card panel hidden">
       <h1>Paused</h1>
       <p id="stakes"></p>
+      <p id="phone-lost" class="hidden">The phone has lost the game: it is reconnecting. Keep its page open.</p>
       <button id="resume" class="go">Resume <kbd>Space</kbd></button>
       <button id="quit" class="quit">Quit to menu <kbd>Q</kbd></button>
     </div>

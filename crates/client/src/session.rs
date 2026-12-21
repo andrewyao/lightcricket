@@ -73,14 +73,20 @@ pub enum Players {
 
 /// How a finger or the mouse plays a stroke: the moment it goes down, by
 /// pulling back and letting go (see `crate::pull`), or by a flick the way
-/// to hit (see `crate::push`).
+/// to hit (see `crate::push`). Or a phone, swung as the bat (see
+/// `crate::phone`).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum Batting {
     #[default]
     Click,
     Pull,
     Push,
+    Phone,
 }
+
+/// How much longer a ball is waited on when batting with a phone, in
+/// seconds: its swings are told of a little after they are made.
+pub const PHONE_GRACE: f32 = 0.3;
 
 /// The next step of a pull or a push, for a batter who has not timed one
 /// yet.
@@ -89,6 +95,7 @@ pub enum Coach {
     Drag,
     LetGo,
     Flick,
+    Swing,
 }
 
 /// Something to hear, or on the iPhone to feel.
@@ -425,10 +432,15 @@ impl Session {
 
     /// When a ball not played at has gone past the bat.
     fn unplayed_by(&self) -> f32 {
-        self.delivery
+        let by = self
+            .delivery
             .flight
             .crossing(-0.3, 0.0)
-            .unwrap_or(self.delivery.flight.end())
+            .unwrap_or(self.delivery.flight.end());
+        match self.batting {
+            Batting::Phone => by + PHONE_GRACE,
+            _ => by,
+        }
     }
 
     fn sounds(&self, t: f32) -> Vec<Sound> {
@@ -582,6 +594,7 @@ impl Session {
                 Coach::LetGo => "Let go on the green",
                 Coach::Flick if self.touch => "Flick up on the green",
                 Coach::Flick => "Flick the mouse up on the green",
+                Coach::Swing => "Swing the phone on the green",
             };
             return Some(words.to_owned());
         }
@@ -629,6 +642,7 @@ impl Session {
             Batting::Pull if self.pulled? < pull::ARMED => Some(Coach::Drag),
             Batting::Pull => Some(Coach::LetGo),
             Batting::Push => Some(Coach::Flick),
+            Batting::Phone => Some(Coach::Swing),
         }
     }
 
@@ -895,6 +909,36 @@ mod tests {
         );
         assert_eq!(s.shot, first);
         assert_eq!(s.innings.balls, 1);
+    }
+
+    #[test]
+    fn a_phone_swing_told_of_late_still_plays_the_ball() {
+        let swing = Input::Shot {
+            key: Key::Toward {
+                left: 0,
+                long: false,
+            },
+            soft: false,
+        };
+        for (batting, played) in [(Batting::Click, false), (Batting::Phone, true)] {
+            let mut s = Session::new(5);
+            s.input(Input::Batting(batting), 0.0);
+            s.input(Input::Go, 0.0);
+            let by = s
+                .delivery
+                .flight
+                .crossing(-0.3, 0.0)
+                .unwrap_or(s.delivery.flight.end());
+            let mut now = s.release;
+            while s.ball_time(now) < by + 0.1 {
+                now += 1.0 / 60.0;
+                s.tick(now);
+            }
+            // Swung on time, told of 0.2 s after the ball went by.
+            let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
+            s.input(swing, s.release + f64::from(ideal));
+            assert_eq!(s.shot.is_some(), played, "{batting:?}");
+        }
     }
 
     #[test]

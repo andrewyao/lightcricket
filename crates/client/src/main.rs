@@ -1,6 +1,8 @@
 //! The web shell: the page, the keys, the frame loop, and the speakers.
 
 #[cfg(target_arch = "wasm32")]
+mod link;
+#[cfg(target_arch = "wasm32")]
 mod web;
 
 fn main() {

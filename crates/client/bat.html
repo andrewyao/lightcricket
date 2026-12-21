@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Light Cricket Bat</title>
+    <style>
+      :root { --panel: rgba(10, 22, 18, 0.78); --ink: #f3f1e8; --muted: rgba(243, 241, 232, 0.7); --gold: #f2c14e; --red: #ff6b5b; }
+      html, body { margin: 0; height: 100%; background: #0b1a14; color: var(--ink); font: 17px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+      body { display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 18px; box-sizing: border-box; padding: max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); text-align: center; }
+      h1 { margin: 0; font-size: 34px; color: var(--gold); }
+      #say { font-size: 22px; font-weight: 700; min-height: 2.8em; }
+      #how { color: var(--muted); margin: 0; }
+      #link { font-size: 14px; color: var(--muted); }
+      #link.on { color: var(--gold); }
+      #link.off { color: var(--red); }
+      button { font: inherit; font-size: 22px; font-weight: 800; padding: 22px; border-radius: 16px; border: none; background: var(--gold); color: #1b1606; }
+      button.quiet { background: rgba(255,255,255,0.1); color: var(--ink); border: 1px solid rgba(255,255,255,0.28); font-size: 18px; padding: 14px; }
+      .hidden { display: none !important; }
+      body.hit { animation: hit 0.25s ease-out; }
+      @keyframes hit { from { background: #3d3410; } to { background: #0b1a14; } }
+    </style>
+  </head>
+  <body>
+    <h1>Light Cricket</h1>
+    <div id="say">Bat with this phone</div>
+    <p id="how">Hold it like the handle of a bat, the top of the phone where the blade would be.</p>
+    <button id="start">Start</button>
+    <button id="aim" class="hidden">Aim</button>
+    <div id="link"></div>
+    <script>
+      // The phone as the bat: says which way it points, about sixty times a
+      // second, to the game through the pairing relay. The game reads the
+      // swings (crates/client/src/phone.rs); this page only reports.
+      const params = new URLSearchParams(location.hash.slice(1));
+      const room = params.get("room") ?? "";
+      const relay = params.get("relay") ?? new URL("pair/", location.href).href.replace(/^http/, "ws");
+      const $ = (id) => document.getElementById(id);
+      const say = (text) => { $("say").textContent = text; };
+      const link = (text, how) => { $("link").textContent = text; $("link").className = how ?? ""; };
+
+      let socket = null;
+      let tries = 0;
+      let batch = [];
+      let lock = null;
+
+      function send(message) {
+        if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+      }
+
+      function connect() {
+        link("Connecting…");
+        socket = new WebSocket(`${relay.replace(/\/?$/, "/")}${room}?role=bat`);
+        socket.onopen = () => { tries = 0; link("Connected to the relay"); };
+        socket.onmessage = (e) => {
+          let m;
+          try { m = JSON.parse(e.data); } catch { return; }
+          if ("ping" in m) send({ pong: m.ping, at: performance.now() / 1000 });
+          if (m.peer === "joined") link("Connected to the game", "on");
+          if (m.peer === "left") link("The game has gone", "off");
+          if (typeof m.say === "string") say(m.say);
+          if ("aimed" in m) {
+            say(m.aimed ? "Ready: swing at the ball" : "Point the top of the phone at the screen, then tap Aim");
+          }
+          if (m.buzz) {
+            navigator.vibrate?.(m.buzz);
+            document.body.classList.remove("hit");
+            void document.body.offsetWidth;
+            document.body.classList.add("hit");
+          }
+        };
+        socket.onclose = (e) => {
+          if (e.code === 4000) return; // This page opened again elsewhere.
+          link("Lost the game: reconnecting…", "off");
+          tries += 1;
+          setTimeout(connect, Math.min(500 * 2 ** tries, 8000));
+        };
+      }
+
+      function read(e) {
+        if (e.alpha === null || e.beta === null) return;
+        batch.push([e.timeStamp / 1000, e.alpha, e.beta]);
+        if (batch.length >= 2) {
+          send({ r: batch });
+          batch = [];
+        }
+      }
+
+      async function awake() {
+        try { lock = await navigator.wakeLock?.request("screen"); } catch { lock = null; }
+      }
+
+      $("start").onclick = async () => {
+        if (!room) {
+          say("Scan the code on the game's screen to pair");
+          return;
+        }
+        // iOS asks once, and only from a tap.
+        for (const ask of [window.DeviceOrientationEvent, window.DeviceMotionEvent]) {
+          if (typeof ask?.requestPermission === "function") {
+            try {
+              if ((await ask.requestPermission()) !== "granted") {
+                say("Motion needs allowing: reload and tap Allow");
+                return;
+              }
+            } catch {
+              say("Motion needs allowing: reload and tap Allow");
+              return;
+            }
+          }
+        }
+        if (!("DeviceOrientationEvent" in window)) {
+          say("This phone can't tell which way it points");
+          return;
+        }
+        window.addEventListener("deviceorientation", read);
+        awake();
+        connect();
+        $("start").classList.add("hidden");
+        $("aim").classList.remove("hidden");
+        $("how").textContent = "Point the top of the phone at the screen, held level, and tap Aim. Then take your stance and swing.";
+        say("Point the top of the phone at the screen, then tap Aim");
+      };
+
+      $("aim").onclick = () => {
+        // Aimed where it points now: the latest reading goes first.
+        if (batch.length) send({ r: batch });
+        batch = [];
+        send({ aim: 1 });
+      };
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && socket && !lock) awake();
+      });
+    </script>
+  </body>
+</html>

@@ -12,6 +12,7 @@ art = { path = "../art" }
 lightrender.workspace = true
 lightaudio.workspace = true
 glam.workspace = true
+qrcodegen = "1.8"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1"
@@ -28,8 +29,11 @@ web-sys = { version = "0.3", features = [
     "HtmlInputElement",
     "HtmlSelectElement",
     "KeyboardEvent",
+    "Location",
+    "MessageEvent",
     "Performance",
     "Window",
+    "Crypto",
     "CssStyleDeclaration",
     "DomTokenList",
     "Event",
@@ -38,6 +42,8 @@ web-sys = { version = "0.3", features = [
     "Navigator",
     "PointerEvent",
     "Storage",
+    "UrlSearchParams",
+    "WebSocket",
 ] }
 
 [lints]

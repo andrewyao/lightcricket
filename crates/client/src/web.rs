@@ -15,6 +15,7 @@ use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEven
 use client::frame;
 use client::nation::Nation;
 use client::native;
+use client::phone::{self, Offset, Phone, Reading};
 use client::pull::Pull;
 use client::push::{Push, Swing};
 use client::saved::{self, Bests};
@@ -23,6 +24,8 @@ use game::difficulty::Difficulty;
 use game::innings::Format;
 use game::shot::{Key, Shot, Stroke};
 use game::stance::Hand;
+
+use crate::link::{self, Link, Said};
 
 /// The frame callback, which asks for itself again.
 type Frame = Closure<dyn FnMut()>;
@@ -44,6 +47,62 @@ struct Bat {
     back: f32,
     /// Whether letting go would swing it.
     armed: bool,
+}
+
+/// A phone batting, and the way to it.
+struct Paired {
+    link: Link,
+    phone: Phone,
+    offset: Offset,
+    /// Whether the phone is on the other end.
+    joined: bool,
+    /// When the phone was last pinged, on the page's clock.
+    pinged: f64,
+    /// What the phone was last told to show.
+    said: String,
+    /// The QR code to the phone's page, drawn.
+    qr: String,
+}
+
+/// Seconds between pings of the phone, to keep its clock against ours.
+const PING_EVERY: f64 = 1.0;
+/// The longest a phone's word is believed to have taken, in seconds.
+const MOST_LATE: f64 = 0.35;
+
+impl Paired {
+    fn new() -> Paired {
+        let link = Link::new();
+        Paired {
+            qr: phone::qr_svg(&link.bat_url()).unwrap_or_default(),
+            link,
+            phone: Phone::default(),
+            offset: Offset::default(),
+            joined: false,
+            pinged: f64::NEG_INFINITY,
+            said: String::new(),
+        }
+    }
+
+    /// Whether the phone can bat: there, aimed, and its clock known.
+    fn ready(&self) -> bool {
+        self.joined && self.phone.aimed() && self.offset.round_trip().is_some()
+    }
+
+    /// How the pairing stands, in a line.
+    fn status(&self) -> String {
+        match (self.link.open(), self.joined, self.phone.aimed()) {
+            (false, _, _) if self.link.lost() => "Can't reach the relay: trying again…".to_owned(),
+            (false, _, _) => "Reaching the relay…".to_owned(),
+            (true, false, _) => "Scan the code with your phone's camera".to_owned(),
+            (true, true, false) => {
+                "Phone found: point its top at the screen and tap Aim".to_owned()
+            }
+            (true, true, true) => match self.offset.round_trip() {
+                Some(trip) => format!("Phone ready · {:.0} ms", trip * 1000.0),
+                None => "Phone ready".to_owned(),
+            },
+        }
+    }
 }
 
 struct App {
@@ -73,6 +132,8 @@ struct App {
     saved: String,
     /// Whether the app was last told to keep the screen awake.
     awake: bool,
+    /// The phone, when it is the bat.
+    paired: Option<Paired>,
 }
 
 fn window() -> web_sys::Window {
@@ -107,9 +168,14 @@ impl Clock {
     /// When `e` happened, not when the page got round to it: a frame being
     /// drawn can hold an event up. Never later than now, nor long before.
     fn of(&self, e: &web_sys::Event) -> f64 {
+        self.at(e.time_stamp() / 1000.0, MOST_HELD_UP)
+    }
+
+    /// The game's time for `happened` on the page's clock, believed no more
+    /// than `most` seconds ago.
+    fn at(&self, happened: f64, most: f64) -> f64 {
         let now = wall();
-        let happened = (e.time_stamp() / 1000.0).clamp(now - MOST_HELD_UP, now);
-        self.now() - (now - happened)
+        self.now() - (now - happened.clamp(now - most, now))
     }
 
     fn paused(&self) -> bool {
@@ -134,6 +200,11 @@ impl App {
 
     /// The same, for what the player did at `t`.
     fn input_at(&mut self, i: Input, t: f64) {
+        let unpaired = self.session.batting == Batting::Phone
+            && !self.paired.as_ref().is_some_and(Paired::ready);
+        if unpaired && self.session.phase == Phase::Menu && i == Input::Go {
+            return;
+        }
         self.hold();
         self.session.input(i, t);
     }
@@ -163,7 +234,8 @@ impl App {
     /// swung from.
     fn bat(&mut self) -> Option<Bat> {
         let playing = self.session.phase == Phase::Ball && !self.clock.paused();
-        if !playing || self.keyed || self.session.batting == Batting::Click {
+        let drawn = matches!(self.session.batting, Batting::Pull | Batting::Push);
+        if !playing || self.keyed || !drawn {
             self.bat = None;
         } else if self.session.shot.is_none() {
             let pushed = |p: &Push| Bat {
@@ -189,8 +261,14 @@ impl App {
     /// Tells the session who lifts the bat, and how far up the player has it.
     fn hold(&mut self) {
         let by_hand = !self.keyed;
-        let lift = (by_hand && self.session.batting == Batting::Pull)
-            .then(|| self.pull().map_or(0.0, |p| p.lift()));
+        let lift = match self.session.batting {
+            Batting::Pull if by_hand => Some(self.pull().map_or(0.0, |p| p.lift())),
+            Batting::Phone if by_hand => self
+                .paired
+                .as_ref()
+                .and_then(|p| p.phone.lift(self.clock.now())),
+            _ => None,
+        };
         self.session.by_hand = by_hand;
         self.session.pull(lift);
     }
@@ -291,6 +369,98 @@ impl App {
         self.clock.resume();
         self.input(Input::Back);
     }
+
+    /// Hears the phone, when it bats, and plays what it swings.
+    fn phone(&mut self) {
+        if self.session.batting != Batting::Phone || native::present() {
+            self.paired = None;
+            return;
+        }
+        let page = wall();
+        let hand = self.session.stance.hand;
+        let App { paired, clock, .. } = self;
+        let paired = paired.get_or_insert_with(Paired::new);
+        let mut struck = Vec::new();
+        for (said, came) in paired.link.poll(page) {
+            match said {
+                Said::Joined => {
+                    paired.joined = true;
+                    paired.pinged = f64::NEG_INFINITY;
+                    paired.said.clear();
+                    if paired.phone.aimed() {
+                        paired.link.send(r#"{"aimed":true}"#);
+                    }
+                }
+                Said::Left => paired.joined = false,
+                Said::Pong { sent, at } => paired.offset.pong(sent, at, came),
+                Said::Aim => {
+                    let aimed = paired.phone.aim();
+                    paired.link.send(&format!(r#"{{"aimed":{aimed}}}"#));
+                    paired.said.clear();
+                }
+                Said::Readings(readings) => {
+                    for (t, alpha, beta) in readings {
+                        let Some(happened) = paired.offset.page(t) else {
+                            continue;
+                        };
+                        let at = clock.at(happened, MOST_LATE);
+                        struck.extend(paired.phone.read(Reading { at, alpha, beta }, hand));
+                    }
+                }
+            }
+        }
+        if paired.joined && page - paired.pinged >= PING_EVERY {
+            paired.pinged = page;
+            paired.link.send(&format!(r#"{{"ping":{page}}}"#));
+        }
+        let ready = paired.ready();
+        let now = clock.now();
+        let words = match self.session.phase {
+            Phase::Menu => "Ready: press Play on the screen".to_owned(),
+            _ => self
+                .session
+                .banner(now)
+                .filter(|b| !b.is_empty())
+                .or_else(|| self.session.caption(now))
+                .unwrap_or_default(),
+        };
+        if let Some(p) = self
+            .paired
+            .as_mut()
+            .filter(|p| p.ready() && p.said != words)
+        {
+            p.link
+                .send(&format!(r#"{{"say":{}}}"#, link::quoted(&words)));
+            p.said = words;
+        }
+        if self.session.phase == Phase::Ball && !self.clock.paused() {
+            for s in struck {
+                self.keyed = false;
+                self.hold();
+                let key = s.swing.key;
+                self.session
+                    .input(Input::Shot { key, soft: s.soft }, s.swing.at);
+            }
+        }
+        // A phone lost in play stops it.
+        if !ready && self.pausable() && !self.clock.paused() {
+            self.pause();
+        }
+    }
+
+    /// Tells the phone it felt the ball, if it bats.
+    fn buzz(&self, sound: Sound) {
+        let Some(p) = self.paired.as_ref().filter(|p| p.ready()) else {
+            return;
+        };
+        match sound {
+            Sound::Bat(sweet) => p
+                .link
+                .send(&format!(r#"{{"buzz":{:.0}}}"#, 20.0 + 40.0 * sweet)),
+            Sound::Stumps => p.link.send(r#"{"buzz":[90,60,90]}"#),
+            _ => {}
+        }
+    }
 }
 
 fn place_of(e: &PointerEvent) -> [f32; 2] {
@@ -367,6 +537,7 @@ async fn run() -> Result<(), String> {
         bests,
         saved,
         awake: false,
+        paired: None,
     }));
     listen(&app);
     animate(app, canvas);
@@ -461,6 +632,13 @@ fn controls(level: Difficulty, batting: Batting) -> String {
             ],
             ["Mouse, touch", "Flick left", "Flick up", "Flick right"],
         ],
+        (_, Batting::Phone) => &[
+            ["Phone", "Swing it like a bat", "", ""],
+            ["Drive", "Down through the line", "", ""],
+            ["Pull, cut", "Flat, to leg or to the off side", "", ""],
+            ["Loft", "Finish with the phone high", "", ""],
+            ["Keyboard", "<kbd>Space</kbd>", "", ""],
+        ],
         (Difficulty::Easy, Batting::Click) => &[
             ["Keyboard", "<kbd>Space</kbd>", "", ""],
             ["Mouse", "Either button", "", ""],
@@ -479,7 +657,7 @@ fn controls(level: Difficulty, batting: Batting) -> String {
         ],
     };
     // Easy has one way to hit, so no header row naming the ways.
-    let (cols, head) = if level == Difficulty::Easy {
+    let (cols, head) = if level == Difficulty::Easy || batting == Batting::Phone {
         (2, false)
     } else {
         (4, true)
@@ -504,6 +682,7 @@ fn controls(level: Difficulty, batting: Batting) -> String {
 /// The reminder of how to hit, under the play.
 fn keys_hint(level: Difficulty, batting: Batting) -> &'static str {
     match (level, batting) {
+        (_, Batting::Phone) => "Swing the phone on the green · <kbd>Space</kbd> to hit",
         (Difficulty::Easy, Batting::Click) => "<kbd>Space</kbd> or click to hit",
         (Difficulty::Easy, Batting::Pull) => "<kbd>Space</kbd>, or pull down and let go",
         (Difficulty::Easy, Batting::Push) => "<kbd>Space</kbd>, or flick the mouse up",
@@ -526,6 +705,7 @@ fn tip(level: Difficulty, batting: Batting) -> &'static str {
         (Difficulty::Easy, Batting::Pull) => "Pull down, let go on the green.",
         (_, Batting::Pull) => "Pull down, let go on the green. Pull left to hit right.",
         (_, Batting::Push) => "Flick up on the green. Flick left to hit left.",
+        (_, Batting::Phone) => "Swing the phone like a bat. Finish high to loft it.",
     }
 }
 
@@ -550,8 +730,9 @@ fn listen(app: &Rc<RefCell<App>>) {
                 return;
             }
             // Time a shot at finger-down, before WebKit synthesizes a mouse
-            // press on release. The same event handles a real mouse.
-            if app.session.batting == Batting::Click {
+            // press on release. The same event handles a real mouse, and
+            // stands in for the phone when it bats.
+            if matches!(app.session.batting, Batting::Click | Batting::Phone) {
                 let width = document().body().map_or(0, |b| b.client_width());
                 let on_left = e.client_x() * 2 < width;
                 let Some(key) = field_key(e.button(), on_left, app.session.difficulty) else {
@@ -771,6 +952,7 @@ fn listen(app: &Rc<RefCell<App>>) {
             let b = match batting.as_str() {
                 "pull" => Batting::Pull,
                 "push" => Batting::Push,
+                "phone" => Batting::Phone,
                 _ => Batting::Click,
             };
             a.borrow_mut().input(Input::Batting(b));
@@ -834,12 +1016,14 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             let dt = ((t - app.last) as f32).clamp(0.0, 0.1);
             app.last = t;
             app.settle();
+            app.phone();
             app.hold();
             app.session.touch = document()
                 .body()
                 .is_some_and(|b| b.class_list().contains("touch"));
             let sounds = app.session.tick(t);
             for s in sounds {
+                app.buzz(s);
                 play(&app.mixer, s);
             }
             let aspect = app.gpu.aspect();
@@ -1202,7 +1386,7 @@ fn hud(app: &mut App, now: f64) {
     if let Some(body) = document().body() {
         let _ = body
             .class_list()
-            .toggle_with_force("dragging", batting != Batting::Click);
+            .toggle_with_force("dragging", matches!(batting, Batting::Pull | Batting::Push));
     }
     show("menu", menu);
     show("over", over);
@@ -1223,6 +1407,7 @@ fn hud(app: &mut App, now: f64) {
     }
     show("pause", pausable && !paused);
     show("paused", paused);
+    pairing(app, menu, paused);
     put(app, "level", difficulty.name().to_owned());
     put(app, "score", score);
     put(app, "need", need);
@@ -1252,6 +1437,7 @@ fn hud(app: &mut App, now: f64) {
     mark("data-batting", "click", batting == Batting::Click);
     mark("data-batting", "pull", batting == Batting::Pull);
     mark("data-batting", "push", batting == Batting::Push);
+    mark("data-batting", "phone", batting == Batting::Phone);
     mark("data-players", "1", players == Players::One);
     mark("data-players", "2", players == Players::Two);
     if let Some(e) = element("menu") {
@@ -1271,9 +1457,10 @@ fn hud(app: &mut App, now: f64) {
         sync_list(id, side, other);
     }
     if let Some(e) = element("controls") {
-        let _ = e
-            .class_list()
-            .toggle_with_force("easy", difficulty == Difficulty::Easy);
+        let _ = e.class_list().toggle_with_force(
+            "easy",
+            difficulty == Difficulty::Easy || batting == Batting::Phone,
+        );
     }
     put_html(app, "controls", controls(difficulty, batting));
     put(app, "tip", tip(difficulty, batting).to_owned());
@@ -1288,4 +1475,26 @@ fn hud(app: &mut App, now: f64) {
     {
         box_.set_checked(format.running);
     }
+}
+
+/// The QR code and how the phone stands, on the menu; and on the paused
+/// card, why play stopped.
+fn pairing(app: &mut App, menu: bool, paused: bool) {
+    let Some(p) = app.paired.as_ref() else {
+        show("pairing", false);
+        show("phone-lost", false);
+        if let Some(play) = element("play") {
+            let _ = play.toggle_attribute_with_force("disabled", false);
+        }
+        return;
+    };
+    let (status, ready, url, qr) = (p.status(), p.ready(), p.link.bat_url(), p.qr.clone());
+    show("pairing", menu);
+    show("phone-lost", paused && !ready);
+    if let Some(play) = element("play") {
+        let _ = play.toggle_attribute_with_force("disabled", !ready);
+    }
+    put(app, "pair-status", status);
+    put(app, "pair-url", url.clone());
+    put_html(app, "pair-qr", qr);
 }

@@ -1,0 +1,15 @@
+# The pairing relay for batting with a phone: `just relay` deploys it,
+# `just relay-dev` runs it on http://127.0.0.1:8787.
+name = "lightcricket-relay"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+# Beside the game, so the page finds it at its own pair/ path.
+routes = [{ pattern = "andrewyao.app/cricket/pair/*", zone_name = "andrewyao.app" }]
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

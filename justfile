@@ -21,6 +21,15 @@ web:
 serve:
     cd crates/client && trunk serve --release --address 127.0.0.1 --port 8080
 
+# The pairing relay for batting with a phone, deployed to Cloudflare.
+relay:
+    cd relay && npx --yes wrangler@4 deploy
+
+# The relay, at ws://127.0.0.1:8787. Open the game with
+# ?relay=ws://127.0.0.1:8787/pair/ to use it.
+relay-dev:
+    cd relay && npx --yes wrangler@4 dev --ip 0.0.0.0 --port 8787
+
 # The web client, built into the iPhone app's bundle.
 ios-web:
     cd crates/client && trunk build --release --no-sri true --public-url / --dist ../../ios/web

@@ -64,13 +64,13 @@ impl Key {
     pub const ALL: [Key; 2] = [Key::Left, Key::Right];
 
     /// The ball guided `across`: from -1, square to the screen's left,
-    /// through 0, back past the bowler, to 1, square to its right. To leg
-    /// it is swung hard; to the off side it is kept along the ground.
+    /// through 0, back past the bowler, to 1, square to its right. Flat to
+    /// leg it is swung hard; elsewhere it is kept along the ground.
     pub fn guided(across: f32, hand: Hand) -> Key {
         let left = (-across.clamp(-1.0, 1.0) * GUIDED_MOST).round() as i16;
         Key::Toward {
             left,
-            long: f32::from(left) * hand.side() > 0.0,
+            long: f32::from(left).to_radians() * hand.side() > FLAT,
         }
     }
 
@@ -90,7 +90,7 @@ impl Key {
                 Key::Toward { .. } => self.swing(hand).is_some_and(|w| match w {
                     Swing::Pull => s.pulls() || *s == Stroke::OnDrive,
                     Swing::Nudge => s.pulls() && *s != Stroke::Hook || *s == Stroke::OnDrive,
-                    Swing::Over | Swing::Drive(_) => {
+                    Swing::Over | Swing::Drive(_) | Swing::Lofted(_) => {
                         !s.pulls() && (s.spec().yaw - self.to_leg(hand)).abs() <= NEAR
                     }
                 }),
@@ -116,7 +116,8 @@ impl Key {
             true if to_leg > FLAT => Swing::Pull,
             false if to_leg > FLAT => Swing::Nudge,
             true if to_leg < -SQUARE => Swing::Over,
-            _ => Swing::Drive(to_leg),
+            true => Swing::Lofted(to_leg),
+            false => Swing::Drive(to_leg),
         })
     }
 
@@ -132,6 +133,12 @@ impl Key {
         self.swing(hand) == Some(Swing::Over)
     }
 
+    /// Whether this swing is meant to lift the ball over the field: a cut
+    /// over the top, or a long swing through the line.
+    pub fn lofts(self, hand: Hand) -> bool {
+        matches!(self.swing(hand), Some(Swing::Over | Swing::Lofted(_)))
+    }
+
     /// Whether `stroke` is only for a ball that nothing this swing is meant
     /// for reaches.
     fn spares(self, stroke: Stroke, hand: Hand) -> bool {
@@ -139,7 +146,7 @@ impl Key {
             Some(Swing::Pull) => !matches!(stroke, Stroke::Pull | Stroke::Hook),
             Some(Swing::Nudge) => !matches!(stroke, Stroke::Sweep | Stroke::OnDrive),
             Some(Swing::Over) => stroke != Stroke::SquareCut,
-            Some(Swing::Drive(_)) | None => false,
+            Some(Swing::Drive(_) | Swing::Lofted(_)) | None => false,
         }
     }
 }
@@ -156,6 +163,9 @@ enum Swing {
     Nudge,
     /// Long and flat to the off side: a cut over the top.
     Over,
+    /// Long, upright or through the off side: a drive over the top, this
+    /// many radians round to leg.
+    Lofted(f32),
 }
 
 /// Degrees off straight a ball is guided, at most.
@@ -705,7 +715,7 @@ fn attempt(
     let spec = stroke.spec();
     let spec = Spec {
         yaw: aimed.unwrap_or(spec.yaw),
-        loft: if shot.key.goes_over(stance.hand) {
+        loft: if shot.key.lofts(stance.hand) {
             spec.loft + OVER_LOFT
         } else {
             spec.loft
@@ -1281,6 +1291,50 @@ pub(crate) mod tests {
         };
         let (long, short) = (rises(true), rises(false));
         assert!(long > short + 0.2, "{long} {short}");
+    }
+
+    #[test]
+    fn a_long_drive_goes_over_the_top_and_a_short_one_along_the_ground() {
+        let stance = Stance::new(Hand::Right);
+        let d = ball_at(0.0, 2.5, 130.0);
+        let rises = |long: bool| {
+            let key = Key::Toward { left: 0, long };
+            let (at, _) = ideal_on(&d.flight, &stance, Some(key)).unwrap();
+            let shot = Shot {
+                key,
+                soft: false,
+                // A touch late: on time, either is a six.
+                pressed: at + 0.04,
+            };
+            let mut rng = Rng::new(3);
+            let up: Vec<f32> = (0..200)
+                .filter_map(|_| {
+                    play(
+                        &d.flight,
+                        &stance,
+                        shot,
+                        Difficulty::Easy.tolerance(),
+                        &mut rng,
+                    )
+                    .hit
+                })
+                .map(|h| h.vel.y.atan2(h.vel.x.hypot(h.vel.z)))
+                .collect();
+            up.iter().sum::<f32>() / up.len() as f32
+        };
+        let (long, short) = (rises(true), rises(false));
+        assert!(long > short + 0.2, "{long} {short}");
+    }
+
+    #[test]
+    fn a_guided_ball_is_swung_hard_only_flat_to_leg() {
+        for hand in [Hand::Right, Hand::Left] {
+            for i in -10..=10 {
+                let across = i as f32 / 10.0 * hand.side();
+                let key = Key::guided(across, hand);
+                assert!(!key.lofts(hand), "{across} {hand:?}");
+            }
+        }
     }
 
     #[test]
