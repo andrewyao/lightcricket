@@ -218,6 +218,7 @@ mod tests {
                 for seed in 0..10 {
                     let go = |key: Key, late: f32| {
                         let shot = Shot {
+                            how: crate::shot::Manner::FULL,
                             key,
                             soft: false,
                             pressed: at + late,

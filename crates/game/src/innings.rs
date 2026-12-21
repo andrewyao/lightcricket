@@ -265,6 +265,7 @@ mod tests {
                 while innings.status() == Status::Batting {
                     let d = innings.bowl();
                     let shot = ideal(&d.flight, &stance).map(|(at, stroke)| Shot {
+                        how: crate::shot::Manner::FULL,
                         key: *Key::ALL
                             .iter()
                             .find(|k| k.strokes(Hand::Right).contains(&stroke))
@@ -311,6 +312,7 @@ mod tests {
             }
             let d = innings.bowl();
             let shot = ideal(&d.flight, &stance).map(|(at, stroke)| Shot {
+                how: crate::shot::Manner::FULL,
                 key: Key::ALL
                     .into_iter()
                     .find(|k| k.strokes(Hand::Right).contains(&stroke))

@@ -35,6 +35,9 @@ pub struct Tolerance {
     /// Seconds either side of the moment that count as perfect: on the
     /// right side, a six.
     pub perfect: f32,
+    /// How much the manner of a swing counts, from not at all to in full:
+    /// see `shot::Manner`.
+    pub manner: f32,
 }
 
 impl Difficulty {
@@ -50,6 +53,7 @@ impl Difficulty {
                 sweet: 0.1,
                 beaten: 0.02,
                 perfect: 0.014,
+                manner: 0.0,
             },
             Difficulty::Medium => Tolerance {
                 window: 0.200,
@@ -59,6 +63,7 @@ impl Difficulty {
                 sweet: 0.07,
                 beaten: 0.05,
                 perfect: 0.008,
+                manner: 0.5,
             },
             Difficulty::Hard => Tolerance {
                 window: 0.120,
@@ -68,6 +73,7 @@ impl Difficulty {
                 sweet: 0.05,
                 beaten: 0.07,
                 perfect: 0.004,
+                manner: 1.0,
             },
         }
     }

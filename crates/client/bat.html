@@ -25,7 +25,7 @@
   <body>
     <h1>Light Cricket</h1>
     <div id="say">Bat with this phone</div>
-    <p id="how">Hold it like the handle of a bat, the top of the phone where the blade would be.</p>
+    <p id="how">Hold it tight, like the handle of a bat, the top of the phone where the blade would be. A flick of the wrist is a full shot: never swing it hard.</p>
     <button id="start">Start</button>
     <button id="aim" class="hidden">Aim</button>
     <div id="link"></div>
@@ -43,7 +43,9 @@
       let socket = null;
       let tries = 0;
       let batch = [];
-      let lock = null;
+      // Which loading of this page it is: the game asks a new one to aim.
+      const page = Math.random();
+      const here = () => send({ page });
 
       function send(message) {
         if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -52,16 +54,17 @@
       function connect() {
         link("Connecting…");
         socket = new WebSocket(`${relay.replace(/\/?$/, "/")}${room}?role=bat`);
-        socket.onopen = () => { tries = 0; link("Connected to the relay"); };
+        socket.onopen = () => { tries = 0; link("Connected to the relay"); here(); };
         socket.onmessage = (e) => {
           let m;
           try { m = JSON.parse(e.data); } catch { return; }
-          if ("ping" in m) send({ pong: m.ping, at: performance.now() / 1000 });
-          if (m.peer === "joined") link("Connected to the game", "on");
+          // Out of sight, the page hears pings but not the sensors.
+          if ("ping" in m && !document.hidden) send({ pong: m.ping, at: performance.now() / 1000 });
+          if (m.peer === "joined") { link("Connected to the game", "on"); here(); }
           if (m.peer === "left") link("The game has gone", "off");
           if (typeof m.say === "string") say(m.say);
           if ("aimed" in m) {
-            say(m.aimed ? "Ready: swing at the ball" : "Point the top of the phone at the screen, then tap Aim");
+            say(m.aimed ? "Ready: flick your wrist to hit" : "Point the top of the phone at the screen, then tap Aim");
           }
           if (m.buzz) {
             navigator.vibrate?.(m.buzz);
@@ -80,7 +83,7 @@
 
       function read(e) {
         if (e.alpha === null || e.beta === null) return;
-        batch.push([e.timeStamp / 1000, e.alpha, e.beta]);
+        batch.push([e.timeStamp / 1000, e.alpha, e.beta, e.gamma ?? 0]);
         if (batch.length >= 2) {
           send({ r: batch });
           batch = [];
@@ -88,7 +91,7 @@
       }
 
       async function awake() {
-        try { lock = await navigator.wakeLock?.request("screen"); } catch { lock = null; }
+        try { await navigator.wakeLock?.request("screen"); } catch { /* Not allowed: the screen may dim. */ }
       }
 
       $("start").onclick = async () => {
@@ -119,7 +122,7 @@
         connect();
         $("start").classList.add("hidden");
         $("aim").classList.remove("hidden");
-        $("how").textContent = "Point the top of the phone at the screen, held level, and tap Aim. Then take your stance and swing.";
+        $("how").textContent = "Point the top of the phone at the screen, held level, and tap Aim. Then take your stance and flick your wrist to hit. Keep a tight grip: swinging hard gains nothing.";
         say("Point the top of the phone at the screen, then tap Aim");
       };
 
@@ -130,8 +133,9 @@
         send({ aim: 1 });
       };
 
+      // The browser lets the screen sleep again once the page is hidden.
       document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible" && socket && !lock) awake();
+        if (!document.hidden && socket) awake();
       });
     </script>
   </body>

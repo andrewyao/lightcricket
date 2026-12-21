@@ -48,7 +48,7 @@ export class Room {
     const [client, server] = Object.values(new WebSocketPair());
     this.state.acceptWebSocket(server, [role]);
     this.tell(other(role), { peer: "joined" });
-    if (this.state.getWebSockets(other(role)).length > 0) {
+    if (this.open(other(role)).length > 0) {
       server.send(JSON.stringify({ peer: "joined" }));
     }
     await this.state.storage.setAlarm(Date.now() + IDLE);
@@ -61,23 +61,28 @@ export class Room {
       return;
     }
     const [role] = this.state.getTags(ws);
-    for (const to of this.state.getWebSockets(other(role))) {
+    for (const to of this.open(other(role))) {
       to.send(message);
     }
     await this.state.storage.setAlarm(Date.now() + IDLE);
   }
 
   async webSocketClose(ws, code) {
-    const [role] = this.state.getTags(ws);
-    // A socket replaced by a newer one has not left.
-    if (code !== 4000) {
-      this.tell(other(role), { peer: "left" });
-    }
+    this.left(ws);
+    // Answered, or the other end waits. 1005 and 1006 can't be sent.
+    ws.close(code === 1005 || code === 1006 ? 1000 : code);
   }
 
   async webSocketError(ws) {
+    this.left(ws);
+  }
+
+  left(ws) {
     const [role] = this.state.getTags(ws);
-    this.tell(other(role), { peer: "left" });
+    // A socket replaced by a newer one has not left.
+    if (!this.open(role).some((s) => s !== ws)) {
+      this.tell(other(role), { peer: "left" });
+    }
   }
 
   async alarm() {
@@ -86,8 +91,16 @@ export class Room {
     }
   }
 
+  // The sockets that can be sent to: one replaced stays listed until its
+  // phone answers the close, and a phone off its network never does.
+  open(role) {
+    return this.state
+      .getWebSockets(role)
+      .filter((ws) => ws.readyState === WebSocket.OPEN);
+  }
+
   tell(role, message) {
-    for (const ws of this.state.getWebSockets(role)) {
+    for (const ws of this.open(role)) {
       ws.send(JSON.stringify(message));
     }
   }

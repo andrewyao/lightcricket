@@ -1136,6 +1136,7 @@ mod tests {
                 continue;
             };
             let shot = Shot {
+                how: game::shot::Manner::FULL,
                 key: Key::ALL[seed as usize % 2],
                 soft: false,
                 pressed: ideal - 0.32,
@@ -1165,6 +1166,7 @@ mod tests {
                 let mid = spec.bat[1];
                 let met = stance.place(Vec3::new(mid.x, mid.y, spec.contact_z));
                 let shot = Shot {
+                    how: game::shot::Manner::FULL,
                     key: Key::Right,
                     soft: false,
                     pressed: 0.1,
@@ -1217,6 +1219,7 @@ mod tests {
                 let mid = spec.bat[1];
                 let met = stance.place(Vec3::new(mid.x, mid.y, spec.contact_z));
                 let shot = Shot {
+                    how: game::shot::Manner::FULL,
                     key: Key::Right,
                     soft: false,
                     pressed: 0.1,
@@ -1316,6 +1319,7 @@ mod tests {
                 let stance = Stance::new(hand);
                 let met = stance.place(Vec3::new(mid.x, mid.y, spec.contact_z));
                 let shot = Shot {
+                    how: game::shot::Manner::FULL,
                     key: Key::Right,
                     soft: false,
                     pressed: 0.1,
@@ -1353,6 +1357,7 @@ mod tests {
                 let mid = spec.bat[1];
                 let met = stance.place(Vec3::new(mid.x, mid.y, spec.contact_z));
                 let shot = Shot {
+                    how: game::shot::Manner::FULL,
                     key: Key::Right,
                     soft: false,
                     pressed: 0.1,

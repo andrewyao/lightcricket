@@ -252,6 +252,8 @@ pub fn build(
             };
             (camera::orbit(seconds, aspect), scene(ground, &m, seconds))
         }
+        Phase::Practice { .. } => batter(session, ground, now, aspect)
+            .unwrap_or_else(|| (camera::orbit(seconds, aspect), Scene::default())),
         Phase::Ball => {
             let (delivery, played, stance, shot, t, fp) =
                 moment(session, session.ball_time(now), true);
@@ -300,6 +302,30 @@ pub fn build(
             (camera::replay(cut.angle, p, t, aspect), s)
         }
     }
+}
+
+/// The batter from behind while a ball is in play or the player practises:
+/// in the corner of the screen, or all of it.
+pub fn batter(
+    session: &Session,
+    ground: &[Instance],
+    now: f64,
+    aspect: f32,
+) -> Option<(View, Scene)> {
+    if !matches!(session.phase, Phase::Ball | Phase::Practice { .. }) {
+        return None;
+    }
+    let m = Moment {
+        delivery: &session.delivery,
+        played: session.played.as_ref(),
+        stance: session.stance,
+        shot: session.stroke(),
+        backlift: session.backlift,
+        t: session.ball_time(now),
+        first_person: false,
+        sides: session.sides,
+    };
+    Some((camera::behind(aspect), scene(ground, &m, now as f32)))
 }
 
 /// The ground, built once.
@@ -360,6 +386,7 @@ mod tests {
             let (pressed, stroke) = shot::ideal(&d.flight, &stance).unwrap();
             assert_eq!(stroke, expected);
             let shot = Shot {
+                how: game::shot::Manner::FULL,
                 key,
                 pressed,
                 soft: false,
@@ -391,6 +418,7 @@ mod tests {
                 m.t += dt;
             }
             let early = Shot {
+                how: game::shot::Manner::FULL,
                 pressed: -0.29,
                 ..shot
             };

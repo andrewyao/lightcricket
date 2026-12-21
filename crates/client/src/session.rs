@@ -8,7 +8,7 @@ use game::delivery::Delivery;
 use game::difficulty::Difficulty;
 use game::innings::{Format, Innings, Status};
 use game::play::{Outcome, Played};
-use game::shot::{self, Contact, Key, Shot, Stroke};
+use game::shot::{self, Contact, Key, Manner, Shot, Stroke};
 use game::stance::{Hand, Stance};
 use game::umpire::Dismissal;
 
@@ -24,6 +24,12 @@ pub enum Input {
     Shot {
         key: Key,
         soft: bool,
+    },
+    /// A shot swung with a phone, and how.
+    Swung {
+        key: Key,
+        soft: bool,
+        how: Manner,
     },
     /// Arrow keys: across (+ to the screen left), and down the pitch.
     Nudge(i32, i32),
@@ -48,9 +54,24 @@ pub enum Input {
     Running(bool),
 }
 
+/// A swing of the phone beside the stroke the ball asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Compared {
+    pub you: String,
+    pub ball: String,
+    pub same: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
     Menu,
+    /// Before a game batted with a phone: the player swings and sees what
+    /// the batter makes of it, `until` the first ball.
+    Practice {
+        until: f64,
+        /// What the last swing was.
+        did: Option<String>,
+    },
     /// A ball, from the pause before the run-up until it is dead.
     Ball,
     Replay {
@@ -87,6 +108,11 @@ pub enum Batting {
 /// How much longer a ball is waited on when batting with a phone, in
 /// seconds: its swings are told of a little after they are made.
 pub const PHONE_GRACE: f32 = 0.3;
+
+/// How long a phone batter practises before the first ball, in seconds.
+pub const PRACTICE: f64 = 20.0;
+/// How long a practice swing takes, back to the stance.
+const PRACTICE_SWING: f32 = 1.8;
 
 /// The next step of a pull or a push, for a batter who has not timed one
 /// yet.
@@ -239,7 +265,48 @@ impl Session {
             Players::One => Innings::of(self.format, self.difficulty, hand, self.seed),
             Players::Two => Innings::setting(self.format, self.difficulty, hand, self.seed),
         };
-        self.next_ball(now);
+        if self.batting == Batting::Phone {
+            self.practise(now);
+        } else {
+            self.next_ball(now);
+        }
+    }
+
+    /// Takes guard with no ball to come, to swing the phone and watch.
+    fn practise(&mut self, now: f64) {
+        let until = now + PRACTICE;
+        self.stance = Stance::new(self.innings.hand);
+        self.shot = None;
+        self.played = None;
+        self.backlift = Backlift::Held(0.0);
+        // Far enough off that nobody stirs for it.
+        self.release = until + PRACTICE;
+        self.phase = Phase::Practice { until, did: None };
+    }
+
+    /// Swings at nothing, from now, so that the whole of it is seen, though
+    /// it is told of late.
+    fn try_out(&mut self, key: Key, soft: bool, how: Manner) {
+        let hand = self.stance.hand;
+        let shot = Shot {
+            key,
+            soft,
+            how,
+            pressed: self.ball_time(self.ticked),
+        };
+        self.shot = Some(shot);
+        let name = match key.plain(hand) {
+            Stroke::SquareCut if key.goes_over(hand) => "Cut over the top".to_owned(),
+            s if key.lofts(hand) => format!("Lofted {}", s.name().to_lowercase()),
+            s => s.name().to_owned(),
+        };
+        let did = Some(match swing_words(shot, hand) {
+            Some(words) => format!("{name}: {words}"),
+            None => name,
+        });
+        if let Phase::Practice { did: said, .. } = &mut self.phase {
+            *said = did;
+        }
     }
 
     /// Player 2 takes guard, chasing one more than Player 1 made, off the
@@ -336,21 +403,35 @@ impl Session {
             }
             (Phase::Menu, Input::Running(on)) => self.format.running = on,
             (Phase::Menu, Input::Go) => self.start(now),
+            (Phase::Practice { .. }, Input::Go) => self.next_ball(now),
+            (Phase::Practice { .. }, Input::Swung { key, soft, how }) => {
+                self.try_out(key, soft, how);
+            }
             (Phase::Replay { .. }, Input::Go) => self.next_ball(now),
             (Phase::Ball, Input::Nudge(x, z)) if self.played.is_none() => self.step_to.nudge(x, z),
-            (Phase::Ball, Input::Shot { key, soft }) if self.played.is_none() && t > -0.3 => {
-                let shot = Shot {
-                    key,
-                    soft: soft || key.nudges(self.stance.hand),
-                    pressed: t,
-                };
-                self.shot = Some(shot);
-                self.played = Some(self.innings.play(&self.delivery, self.stance, Some(shot)));
-                let timed = self.hint(now).and_then(|h| h.pressed);
-                self.learned |= self.by_hand && timed.is_some_and(|(_, good)| good);
+            (Phase::Ball, Input::Shot { key, soft }) => {
+                self.shoot(key, soft, Manner::FULL, t, now);
             }
+            (Phase::Ball, Input::Swung { key, soft, how }) => self.shoot(key, soft, how, t, now),
             _ => {}
         }
+    }
+
+    /// Plays a shot pressed at `t`, if the ball is there to play.
+    fn shoot(&mut self, key: Key, soft: bool, how: Manner, t: f32, now: f64) {
+        if self.played.is_some() || t <= -0.3 {
+            return;
+        }
+        let shot = Shot {
+            key,
+            soft: soft || key.nudges(self.stance.hand),
+            how,
+            pressed: t,
+        };
+        self.shot = Some(shot);
+        self.played = Some(self.innings.play(&self.delivery, self.stance, Some(shot)));
+        let timed = self.hint(now).and_then(|h| h.pressed);
+        self.learned |= self.by_hand && timed.is_some_and(|(_, good)| good);
     }
 
     /// Puts the bat in the player's hands, pulled this far up (0 to 1), or
@@ -405,7 +486,11 @@ impl Session {
                     }
                 }
                 let sounds = self.sounds(t);
-                self.heard = t;
+                // Until the ball is played nothing sounds, and a phone's
+                // swing is told of after the bat has met it.
+                if self.played.is_some() {
+                    self.heard = t;
+                }
                 // The result shows, then a replay of the big moments, then
                 // the next ball.
                 if let Some(p) = self.played.as_ref().filter(|p| t > p.dead + BANNER) {
@@ -423,6 +508,14 @@ impl Session {
             Phase::Replay { start, cuts } => {
                 if camera::at(cuts, (now - start) as f32).is_none() {
                     self.next_ball(now);
+                }
+                Vec::new()
+            }
+            Phase::Practice { until, .. } => {
+                if now >= *until {
+                    self.next_ball(now);
+                } else if self.shot.is_some_and(|s| t - s.pressed > PRACTICE_SWING) {
+                    self.shot = None;
                 }
                 Vec::new()
             }
@@ -561,6 +654,10 @@ impl Session {
     /// The one line under the score: who is bowling, then what came down,
     /// then what the bat did with it.
     pub fn caption(&self, now: f64) -> Option<String> {
+        if let Phase::Practice { did, .. } = &self.phase {
+            let ask = "Flick your phone and watch the batter";
+            return Some(did.clone().unwrap_or_else(|| ask.to_owned()));
+        }
         let replay = matches!(self.phase, Phase::Replay { .. });
         if !replay && self.phase != Phase::Ball {
             return None;
@@ -594,7 +691,7 @@ impl Session {
                 Coach::LetGo => "Let go on the green",
                 Coach::Flick if self.touch => "Flick up on the green",
                 Coach::Flick => "Flick the mouse up on the green",
-                Coach::Swing => "Swing the phone on the green",
+                Coach::Swing => "Flick the phone on the green",
             };
             return Some(words.to_owned());
         }
@@ -632,6 +729,22 @@ impl Session {
         })
     }
 
+    /// What the phone was last swung like, what the ball asked for, and
+    /// whether they are the same, once it has been swung.
+    pub fn compared(&self) -> Option<Compared> {
+        let shot = self.shot?;
+        let flat = shot.how.flat?;
+        let hand = self.stance.hand;
+        let (_, stroke) = shot::ideal(&self.delivery.flight, &self.stance)?;
+        let level = flat > LEVEL;
+        let you = swing_words(shot, hand)?;
+        Some(Compared {
+            you,
+            ball: format!("{}, {}", stroke.name(), bat_words(stroke.level())),
+            same: level == stroke.level() && shot.key.strokes(hand).contains(&stroke),
+        })
+    }
+
     /// What to do next, for a batter still learning to pull or push.
     pub fn coaching(&self) -> Option<Coach> {
         if !self.by_hand || self.learned || self.phase != Phase::Ball || self.played.is_some() {
@@ -646,8 +759,12 @@ impl Session {
         }
     }
 
-    /// The shot played, and the stroke it became.
+    /// The shot played, and the stroke it became: in practice, the plain
+    /// one it asks for.
     pub fn stroke(&self) -> Option<(Shot, Stroke)> {
+        if let Phase::Practice { .. } = self.phase {
+            return self.shot.map(|s| (s, s.key.plain(self.stance.hand)));
+        }
         let stroke = self.played.as_ref()?.stroked?.stroke;
         Some((self.shot?, stroke))
     }
@@ -660,6 +777,38 @@ fn plural(n: u16) -> &'static str {
 /// Boundaries and wickets: caught, LBW, bowled.
 fn worth_a_replay(outcome: Outcome) -> bool {
     matches!(outcome, Outcome::Four | Outcome::Six | Outcome::Out(_))
+}
+
+/// How flat a swing must be to be a flat bat's.
+const LEVEL: f32 = 0.5;
+
+fn bat_words(level: bool) -> &'static str {
+    if level { "flat bat" } else { "straight bat" }
+}
+
+/// How `shot` was swung, in words, if a phone swung it.
+fn swing_words(shot: Shot, hand: Hand) -> Option<String> {
+    let flat = shot.how.flat?;
+    let way = match (f32::from(shot.key.left()?) * hand.side()) as i32 {
+        35.. => "to leg",
+        ..=-61 => "square on the off side",
+        -60..=-16 => "through the off side",
+        _ => "down the line",
+    };
+    let mut you = format!("{}, {way}", bat_words(flat > LEVEL));
+    if shot.soft {
+        you.push_str(", soft");
+    } else if shot.how.power > 1.0 {
+        you.push_str(", too hard");
+    } else {
+        you.push_str(&format!(", {:.0}% power", shot.how.power * 100.0));
+    }
+    match shot.how.face.to_degrees() {
+        f if f > 5.0 => you.push_str(", face closed"),
+        f if f < -5.0 => you.push_str(", face open"),
+        _ => {}
+    }
+    Some(you)
 }
 
 #[cfg(test)]
@@ -924,6 +1073,9 @@ mod tests {
             let mut s = Session::new(5);
             s.input(Input::Batting(batting), 0.0);
             s.input(Input::Go, 0.0);
+            if batting == Batting::Phone {
+                s.input(Input::Go, 0.0);
+            }
             let by = s
                 .delivery
                 .flight
@@ -938,7 +1090,133 @@ mod tests {
             let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
             s.input(swing, s.release + f64::from(ideal));
             assert_eq!(s.shot.is_some(), played, "{batting:?}");
+            if played {
+                let heard = s.tick(now + 1.0 / 60.0);
+                assert!(
+                    heard.iter().any(|s| matches!(s, Sound::Bat(_))),
+                    "{heard:?}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn a_phone_swing_is_set_beside_what_the_ball_asked_for() {
+        let mut seen = [false; 2];
+        for seed in 0..40 {
+            let mut s = Session::new(seed);
+            s.input(Input::Batting(Batting::Phone), 0.0);
+            s.input(Input::Go, 0.0);
+            s.input(Input::Go, 0.0);
+            assert_eq!(s.compared(), None, "nothing swung yet");
+            let (ideal, stroke) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
+            let swung = Input::Swung {
+                key: Key::Toward {
+                    left: 0,
+                    long: false,
+                },
+                soft: false,
+                how: Manner {
+                    power: 0.8,
+                    face: -0.3,
+                    flat: Some(0.1),
+                },
+            };
+            s.input(swung, s.release + f64::from(ideal));
+            let c = s.compared().unwrap();
+            assert_eq!(c.you, "straight bat, down the line, 80% power, face open");
+            assert!(c.ball.starts_with(stroke.name()), "{}", c.ball);
+            let straight = matches!(stroke, Stroke::StraightDrive);
+            if straight {
+                assert!(c.same, "{c:?}");
+            }
+            if stroke.level() {
+                assert!(!c.same, "{c:?}");
+            }
+            seen[usize::from(stroke.level())] = true;
+        }
+        assert_eq!(seen, [true; 2], "balls of both kinds");
+    }
+
+    #[test]
+    fn a_phone_batter_practises_for_twenty_seconds_before_the_first_ball() {
+        let mut s = Session::new(5);
+        s.input(Input::Batting(Batting::Phone), 0.0);
+        s.input(Input::Go, 0.0);
+        let swung = Input::Swung {
+            key: Key::Toward {
+                left: 90,
+                long: true,
+            },
+            soft: false,
+            how: Manner {
+                flat: Some(0.9),
+                ..Manner::FULL
+            },
+        };
+        let mut now = 0.0;
+        let mut swings = 0;
+        while now < PRACTICE - 0.1 {
+            now += 1.0 / 60.0;
+            s.tick(now);
+            assert!(matches!(s.phase, Phase::Practice { .. }), "{now}");
+            // Told of late, as a phone's are.
+            if now > f64::from(swings) * 4.0 + 2.0 && swings < 3 {
+                swings += 1;
+                s.input(swung, now - 0.2);
+                let (shot, stroke) = s.stroke().expect("the batter swings");
+                assert_eq!(stroke, Stroke::Pull);
+                assert!((s.ball_time(now) - shot.pressed).abs() < 0.02, "from now");
+            }
+        }
+        assert_eq!(
+            s.caption(now).unwrap(),
+            "Pull: flat bat, to leg, 100% power"
+        );
+        assert!(s.stroke().is_none(), "back in the stance");
+        assert_eq!(s.innings.balls, 0);
+        s.tick(PRACTICE + 0.1);
+        assert_eq!(s.phase, Phase::Ball);
+        assert!(s.shot.is_none() && s.ball_time(PRACTICE + 0.1) < 0.0);
+    }
+
+    #[test]
+    fn only_a_phone_batter_practises_and_may_stop_at_once() {
+        let mut s = Session::new(5);
+        s.input(Input::Go, 0.0);
+        assert_eq!(s.phase, Phase::Ball);
+        let mut s = Session::new(5);
+        s.input(Input::Batting(Batting::Phone), 0.0);
+        s.input(Input::Go, 0.0);
+        s.input(Input::Go, 1.0);
+        assert_eq!(s.phase, Phase::Ball);
+    }
+
+    #[test]
+    fn a_ball_left_that_bowls_a_phone_batter_is_heard_to_hit_the_stumps() {
+        let mut bowled = 0;
+        for seed in 0..200 {
+            let mut s = Session::new(seed);
+            s.input(Input::Batting(Batting::Phone), 0.0);
+            s.input(Input::Go, 0.0);
+            s.input(Input::Go, 0.0);
+            let mut now = s.release;
+            let mut heard = Vec::new();
+            while s.played.is_none() {
+                now += 1.0 / 60.0;
+                heard.extend(s.tick(now));
+            }
+            if s.played.as_ref().is_some_and(|p| p.stumps.is_some()) {
+                bowled += 1;
+                for _ in 0..60 {
+                    now += 1.0 / 60.0;
+                    heard.extend(s.tick(now));
+                }
+                let stumps = heard.iter().filter(|s| **s == Sound::Stumps).count();
+                assert_eq!(stumps, 1, "seed {seed}");
+            }
+        }
+        assert!(bowled > 0, "some ball hits the stumps");
     }
 
     #[test]

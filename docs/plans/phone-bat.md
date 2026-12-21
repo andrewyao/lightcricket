@@ -107,11 +107,26 @@ Phone (bat.html/bat.js) ──ws──► Cloudflare DO room ──ws──► l
 - An iPhone and an Android phone for testing, plus `cloudflared` (or similar) for HTTPS during local testing.
 
 ## Status (2026-12-21)
-Done on branch `phone-bat`: steps 1–8. `just check` passes (fmt, 121 tests, clippy native and wasm, trunk build).
+Steps 1–8 are done, on branch `phone-bat-2`. Every `just check` gate passes.
 
-Verified in Chrome against a local stand-in that runs the real relay `Room` class: the QR link, relay join, clock sync, Aim, and "Phone ready" unlocking Play.
+Checked by a script, not kept in the repo, with the real relay (`wrangler dev`) and two headless Chromes, the phone's page fed made-up `deviceorientation` events:
+- Pairing, Aim, and Play unlocking.
+- Swings of all four shapes hit the ball in play, and the phone is told to buzz. Which stroke each shape asks for is checked only by the tests in `phone.rs`.
+- A phone that comes back on another network, its old socket never closed, is heard and hears.
+- Play pauses when the phone's page goes quiet or is closed, and resumes when it is back. A page opened again must aim again, and can while the game is paused.
+
+The game page lasts through play in headless Chrome driven by Playwright with `--use-angle=metal --enable-unsafe-webgpu --ignore-gpu-blocklist`.
+
+Decided along the way:
+- A phone is quiet when it leaves three pings unanswered, about 3 s, not when its readings stop: Chrome on Android is believed to send none while the phone is still (not checked). The page answers no pings while hidden.
+- An upright rise is the bat being lifted, never a stroke. So a scoop straight up from a low bat plays nothing: a loft must come down first.
+
+Added after the first deploy (2026-12-21):
+- How the phone is swung counts, by level (`Tolerance::manner`): nothing on Easy, half on Medium, in full on Hard. `shot::Manner` holds the bat's speed, the turn of its face (a wrist roll past 20 degrees), and how flat it was swung against the ball's height. A click or a key plays as before.
+- A flick of the wrist is full power. Swinging harder never helps and costs control, and the phone says "Gently!": nobody should swing a phone hard enough to drop it. Keep it so when tuning.
+- A game batted with a phone starts with 20 seconds of practice (`Phase::Practice`): the batter fills the screen, seen from 3 m behind the stumps and 3 m up, plays what the phone swings, and the swing is named. Space or a click starts the game sooner.
+- A desktop shows the batter, from the same camera, in the bottom left corner, on its own small canvas, and after a phone's swing what it was beside what the ball asked for.
 
 Still to do:
-- Deploy the relay with `just relay`. This machine's npm login (Artifactory) failed, so it needs wrangler from Homebrew (`brew install cloudflare-wrangler`) or a working npm login. The `andrewyao.app/cricket/pair/*` route needs that zone on the Cloudflare account. Otherwise drop `routes` and pass `?relay=wss://…/pair/`.
-- Swing a ball in play. Automated Chrome on this Mac closes the game page a few seconds into play, on `main` too, so a swing during play, and the auto-pause when the phone is lost, are untested.
-- Real phones, iOS and Android, over HTTPS (for example a `cloudflared` tunnel). Tune the thresholds at the top of `crates/client/src/phone.rs`: STIR, QUICK, GENTLE, HARD, RISE, FLAT, DECIDE.
+- Real phones, iOS and Android, over HTTPS. An HTTPS page can't open a `ws://` relay, so the relay needs its own `wss://` address, passed as `?relay=`. Tune the thresholds at the top of `crates/client/src/phone.rs`: STIR, QUICK, GENTLE, HARD, POWER, TOO_HARD, ROLLS, RISE, FLAT, DECIDE. The tests' backlifts are smooth, unlike a hand's. Look at RISE first: a bat swung down past the feet always comes up a little in front, which may loft too many drives.
+- Look at a ball left that bowls the batter: `PHONE_GRACE` may break the stumps visibly late.

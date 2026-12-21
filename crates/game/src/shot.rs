@@ -74,6 +74,26 @@ impl Key {
         }
     }
 
+    /// Degrees round to the screen's left it was swung, if any way.
+    pub fn left(self) -> Option<i16> {
+        match self {
+            Key::Toward { left, .. } => Some(left),
+            _ => None,
+        }
+    }
+
+    /// The stroke this swing is, with no ball to say: of its own, the one
+    /// that goes nearest its way. A swing round to leg is a pull, not the
+    /// sweep or the hook a ball's height would make it.
+    pub fn plain(self, hand: Hand) -> Stroke {
+        let off = |s: &Stroke| (s.spec().yaw - self.to_leg(hand)).abs();
+        self.strokes(hand)
+            .into_iter()
+            .filter(|s| !matches!(s, Stroke::Sweep | Stroke::Hook))
+            .min_by(|a, b| off(a).total_cmp(&off(b)))
+            .unwrap_or(Stroke::StraightDrive)
+    }
+
     /// The strokes a press might become, for a `hand`ed batter: for a
     /// side key, the straight drive and every stroke that goes this key's
     /// way on screen (a left-hander's left key is his off side); for the
@@ -391,6 +411,7 @@ fn release_speed(flight: &Flight) -> f32 {
 pub struct Shot {
     pub key: Key,
     pub soft: bool,
+    pub how: Manner,
     pub pressed: f32,
 }
 
@@ -402,6 +423,94 @@ const SOFT_LOFT: f32 = 0.2;
 const SOFT_ROOM: f32 = 1.5;
 /// A soft stroke, played late under the eyes, misreads the ball less.
 const SOFT_MISREAD: f32 = 0.6;
+
+/// How a bat in the hand was swung, past which way and when. A key or a
+/// click says none of it, and plays `FULL`.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Manner {
+    /// The bat's speed, as a share of the full stroke's. More is swung too
+    /// hard: the ball goes no faster, with less control, so that nobody
+    /// gains by flinging a phone about. A soft stroke has its own.
+    pub power: f32,
+    /// Radians the face was turned to leg of the swing: closed. To the off
+    /// side, open, it is less than none.
+    pub face: f32,
+    /// How flat the swing was, from 0, upright, to 1, level.
+    pub flat: Option<f32>,
+}
+
+/// The least power that a press on the line sends for six.
+const FIRM: f32 = 0.9;
+/// The farthest the face may be turned for it, radians.
+const SQUARE_FACE: f32 = 0.12;
+/// How fast control goes past full power: the power it goes with.
+const WILD: i32 = 3;
+/// And how much of it goes with each radian the face is turned.
+const TURNED: f32 = 1.5;
+/// And with a swing wholly wrong for the ball's height.
+const WRONG_HEIGHT: f32 = 3.0;
+/// The heights at the bat, in metres, that ask for an upright swing and
+/// for a level one.
+const UPRIGHT_AT: f32 = 0.1;
+const LEVEL_AT: f32 = 1.1;
+/// How far a swing may be from what the height asks, and where it is
+/// wholly wrong.
+const NEAR_ENOUGH: f32 = 0.5;
+const WHOLLY_WRONG: f32 = 0.9;
+
+impl Manner {
+    pub const FULL: Manner = Manner {
+        power: 1.0,
+        face: 0.0,
+        flat: None,
+    };
+
+    /// As much of it as counts: `share` of the way from `FULL`.
+    pub fn counting(self, share: f32) -> Manner {
+        Manner {
+            power: 1.0 + (self.power - 1.0) * share,
+            face: self.face * share,
+            flat: self.flat.filter(|_| share > 0.0),
+        }
+    }
+
+    /// How wrong the swing was for a ball met at `height`: 0 to 1.
+    fn unfit(self, height: f32) -> f32 {
+        let asks = ((height - UPRIGHT_AT) / (LEVEL_AT - UPRIGHT_AT)).clamp(0.0, 1.0);
+        self.flat.map_or(0.0, |flat| {
+            (((flat - asks).abs() - NEAR_ENOUGH) / (WHOLLY_WRONG - NEAR_ENOUGH)).clamp(0.0, 1.0)
+        })
+    }
+}
+
+impl Shot {
+    /// How much more this shot misreads the ball, and is beaten, than a
+    /// full one, `unfit` for the ball's height.
+    fn wild(self, unfit: f32) -> f32 {
+        let hurried = if self.soft {
+            SOFT_MISREAD
+        } else {
+            self.how.power.max(1.0).powi(WILD)
+        };
+        hurried * (1.0 + TURNED * self.how.face.abs()) * (1.0 + WRONG_HEIGHT * unfit)
+    }
+
+    /// The bat's speed, as a share of the full stroke's.
+    fn drive(self) -> f32 {
+        if self.soft {
+            SOFT_POWER
+        } else {
+            self.how.power.min(1.0)
+        }
+    }
+}
+
+impl Stroke {
+    /// Whether it is played with a level bat.
+    pub fn level(self) -> bool {
+        self.pulls() || matches!(self, Stroke::SquareCut)
+    }
+}
 
 /// Seconds from the press to the bat meeting the ball.
 pub fn lead(stroke: Stroke) -> f32 {
@@ -599,10 +708,16 @@ pub fn play(
     tolerance: Tolerance,
     rng: &mut Rng,
 ) -> Stroked {
+    let shot = Shot {
+        how: shot.how.counting(tolerance.manner),
+        ..shot
+    };
     // On the slider's line, on the right side: the ball's own stroke,
     // out of the ground.
     let on_the_line = ideal(flight, stance).filter(|&(at, best)| {
         !shot.soft
+            && shot.how.power >= FIRM
+            && shot.how.face.abs() <= SQUARE_FACE
             && shot.key.strokes(stance.hand).contains(&best)
             && !shot.key.spares(best, stance.hand)
             && (shot.pressed - at).abs() <= tolerance.perfect
@@ -610,7 +725,9 @@ pub fn play(
     let stroke =
         on_the_line.map_or_else(|| choose(flight, stance, shot, tolerance), |(_, best)| best);
     let sure = attempt(flight, stance, shot, stroke, tolerance, 0.0);
+    let unfit = shot.how.unfit(sure.point.y) * tolerance.manner;
     if on_the_line.is_some()
+        && unfit == 0.0
         && let Some((_, error, contact @ Contact::Middled { .. })) = sure.best
     {
         let meeting = Meeting {
@@ -633,8 +750,7 @@ pub fn play(
     // Pace leaves less time to see the ball move: slower balls, fewer
     // surprises.
     let pace = (release_speed(flight) / QUICK_RELEASE).clamp(0.5, 1.1);
-    let misread =
-        normal(rng) * tolerance.misread * pace * if shot.soft { SOFT_MISREAD } else { 1.0 };
+    let misread = normal(rng) * tolerance.misread * pace * shot.wild(unfit);
     let a = attempt(flight, stance, shot, stroke, tolerance, misread);
     // Beaten: the ball did more than the batter saw, or the length was
     // wrong for the stroke. Less often played soft, under the eyes.
@@ -643,7 +759,7 @@ pub fn play(
     let late = moved(flight, a.at) * a.meeting.incoming.length() / QUICK;
     let beaten = tolerance.beaten
         * (BEATEN_BASE + BEATEN_MOVED * late + BEATEN_LENGTH * wrong)
-        * if shot.soft { SOFT_MISREAD } else { 1.0 };
+        * shot.wild(unfit);
     let best = a.best.filter(|_| !rng.chance(beaten));
     Stroked {
         stroke,
@@ -714,7 +830,7 @@ fn attempt(
     };
     let spec = stroke.spec();
     let spec = Spec {
-        yaw: aimed.unwrap_or(spec.yaw),
+        yaw: aimed.unwrap_or(spec.yaw) + shot.how.face,
         loft: if shot.key.lofts(stance.hand) {
             spec.loft + OVER_LOFT
         } else {
@@ -727,6 +843,7 @@ fn attempt(
     let meeting = Meeting {
         spec,
         soft,
+        power: shot.drive(),
         aimed: aimed.is_some(),
         hand: stance.hand,
         error: f32::INFINITY,
@@ -827,6 +944,8 @@ fn off_the_line(p: Vec2, a: Vec2, b: Vec2) -> (f32, bool) {
 struct Meeting {
     spec: Spec,
     soft: bool,
+    /// The bat's speed, as a share of the full stroke's.
+    power: f32,
     /// Whether the batter swung the way they meant it to go, so that
     /// inside the window the moment does not turn it.
     aimed: bool,
@@ -872,9 +991,8 @@ impl Meeting {
         let mut aim = |sd: f32| rng.as_mut().map_or(0.0, |r| normal(r) * sd);
         let (speed, yaw, loft) = match contact {
             Contact::Middled { quality } => {
-                let power = if self.soft { SOFT_POWER } else { 1.0 };
                 let suits = self.spec.suits_length(self.pitched);
-                let power = power * (SOUR + (1.0 - SOUR) * self.sweet) * suits;
+                let power = self.power * (SOUR + (1.0 - SOUR) * self.sweet) * suits;
                 // In the slot and on the moment: sometimes over the top.
                 let slot = self.sweet * ((suits - 0.85) / 0.15).clamp(0.0, 1.0);
                 let over = if aim(1.0).abs() < slot * GOES_OVER {
@@ -1009,6 +1127,7 @@ pub(crate) mod tests {
                 let passes = stance.local(d.flight.at(at)).x;
                 let cut = (-40..=40).any(|ms| {
                     let shot = Shot {
+                        how: Manner::FULL,
                         key: off,
                         soft: ms % 2 == 0,
                         pressed: 0.33 + ms as f32 * 0.005,
@@ -1069,6 +1188,7 @@ pub(crate) mod tests {
             .crossing(stroke.spec().contact_z + stance.forward, 0.0)
             .unwrap();
         Shot {
+            how: Manner::FULL,
             key,
             soft,
             pressed: cross - lead(stroke) + late,
@@ -1083,6 +1203,7 @@ pub(crate) mod tests {
                     spec: Stroke::CoverDrive.spec(),
                     aimed: false,
                     soft: false,
+                    power: 1.0,
                     hand,
                     error: 0.0,
                     off: 0.06,
@@ -1207,6 +1328,7 @@ pub(crate) mod tests {
                 let d = ball_at(x, 2.5, 120.0);
                 let (at, _) = ideal_on(&d.flight, &stance, Some(key)).expect("it reaches the bat");
                 let shot = Shot {
+                    how: Manner::FULL,
                     key,
                     soft: false,
                     pressed: at,
@@ -1229,6 +1351,7 @@ pub(crate) mod tests {
                 let d = ball_at(x * hand.side(), z, kmh);
                 let (pressed, _) = ideal_on(&d.flight, &stance, Some(key)).expect("a ball to hit");
                 let shot = Shot {
+                    how: Manner::FULL,
                     key,
                     soft: false,
                     pressed,
@@ -1268,6 +1391,7 @@ pub(crate) mod tests {
             let key = Key::Toward { left: -90, long };
             let (at, _) = ideal_on(&d.flight, &stance, Some(key)).unwrap();
             let shot = Shot {
+                how: Manner::FULL,
                 key,
                 soft: false,
                 // A touch early: on the line, either is a six.
@@ -1301,6 +1425,7 @@ pub(crate) mod tests {
             let key = Key::Toward { left: 0, long };
             let (at, _) = ideal_on(&d.flight, &stance, Some(key)).unwrap();
             let shot = Shot {
+                how: Manner::FULL,
                 key,
                 soft: false,
                 // A touch late: on time, either is a six.
@@ -1352,6 +1477,7 @@ pub(crate) mod tests {
                         continue;
                     };
                     let shot = Shot {
+                        how: Manner::FULL,
                         key,
                         soft: false,
                         pressed: at + normal(&mut rng) * 0.04,
@@ -1398,6 +1524,7 @@ pub(crate) mod tests {
                         continue;
                     };
                     let shot = Shot {
+                        how: Manner::FULL,
                         key,
                         soft: false,
                         pressed,
@@ -1424,6 +1551,165 @@ pub(crate) mod tests {
                     .all(|w| (6.0..28.0).contains(&(w[1] - w[0]))),
                 "{hand:?}: no jump, no dead spot: {ways:?}"
             );
+        }
+    }
+
+    #[test]
+    fn power_hits_the_ball_faster_but_too_much_only_costs_control() {
+        let stance = Stance::new(Hand::Right);
+        let d = ball_at(0.0, 2.5, 130.0);
+        let tolerance = Difficulty::Hard.tolerance();
+        // The middled ball's mean speed, and how many were not middled.
+        let hit = |power: f32| {
+            let shot = Shot {
+                how: Manner {
+                    power,
+                    ..Manner::FULL
+                },
+                ..press(&d, &stance, Key::Right, false, 0.05)
+            };
+            let mut rng = Rng::new(3);
+            let (mut sum, mut middled) = (0.0, 0);
+            for _ in 0..4000 {
+                let s = play(&d.flight, &stance, shot, tolerance, &mut rng);
+                if let Some(h) = s.hit
+                    && matches!(h.contact, Contact::Middled { .. })
+                {
+                    sum += h.vel.length();
+                    middled += 1;
+                }
+            }
+            (sum / middled as f32, 4000 - middled)
+        };
+        let (weak, full, wild) = (hit(0.7), hit(1.0), hit(1.15));
+        assert!(weak.0 < full.0 * 0.85);
+        assert!(wild.0 < full.0 * 1.01, "{wild:?} {full:?}");
+        assert!(wild.1 > full.1, "{wild:?} {full:?}");
+    }
+
+    #[test]
+    fn a_weak_swing_on_the_line_is_not_a_sure_six() {
+        let stance = Stance::new(Hand::Right);
+        let d = ball_at(0.0, 2.5, 130.0);
+        let (pressed, stroke) = ideal(&d.flight, &stance).unwrap();
+        let key = *Key::ALL
+            .iter()
+            .find(|k| k.strokes(Hand::Right).contains(&stroke))
+            .unwrap();
+        let weak = |power| Manner {
+            power,
+            ..Manner::FULL
+        };
+        for (level, how, perfect) in [
+            (Difficulty::Hard, Manner::FULL, true),
+            (Difficulty::Hard, weak(0.8), false),
+            (Difficulty::Medium, weak(0.7), false),
+            (Difficulty::Easy, weak(0.7), true),
+        ] {
+            let shot = Shot {
+                key,
+                soft: false,
+                how,
+                pressed,
+            };
+            let tolerance = level.tolerance();
+            let s = play(&d.flight, &stance, shot, tolerance, &mut Rng::new(3));
+            assert_eq!(s.perfect, perfect, "{level:?} {how:?}");
+        }
+    }
+
+    /// Of 4000 drives to a ball in reach, a touch late, swung `how` at
+    /// `level`: the mean degrees they went to leg, and how many were not
+    /// middled.
+    fn driven(level: Difficulty, how: Manner, hand: Hand) -> (f32, usize) {
+        let stance = Stance::new(hand);
+        let d = ball_at(0.0, 2.5, 130.0);
+        let key = Key::Toward {
+            left: 0,
+            long: false,
+        };
+        let shot = Shot {
+            how,
+            ..pressing(&d, &stance, key, Stroke::StraightDrive, false, 0.04)
+        };
+        let mut rng = Rng::new(3);
+        let ways: Vec<f32> = (0..4000)
+            .filter_map(|_| play(&d.flight, &stance, shot, level.tolerance(), &mut rng).hit)
+            .filter(|h| matches!(h.contact, Contact::Middled { .. }))
+            .map(|h| (h.vel.x.atan2(h.vel.z) * hand.side()).to_degrees())
+            .collect();
+        let mean = ways.iter().sum::<f32>() / ways.len() as f32;
+        (mean, 4000 - ways.len())
+    }
+
+    #[test]
+    fn a_turned_face_sends_the_ball_its_way_by_level() {
+        let turned = |degrees: f32| Manner {
+            face: degrees.to_radians(),
+            ..Manner::FULL
+        };
+        for hand in [Hand::Right, Hand::Left] {
+            for (level, share) in [
+                (Difficulty::Easy, 0.0),
+                (Difficulty::Medium, 0.5),
+                (Difficulty::Hard, 1.0),
+            ] {
+                let square = driven(level, Manner::FULL, hand).0;
+                for degrees in [-20.0, 20.0] {
+                    let went = driven(level, turned(degrees), hand).0 - square;
+                    assert!(
+                        (went - degrees * share).abs() < 3.0,
+                        "{level:?} {hand:?} {degrees} {went}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_flat_swing_at_a_low_ball_misses_more_by_level() {
+        let swung = |flat: f32| Manner {
+            flat: Some(flat),
+            ..Manner::FULL
+        };
+        let missed = |level, flat| driven(level, swung(flat), Hand::Right).1;
+        assert_eq!(missed(Difficulty::Easy, 1.0), missed(Difficulty::Easy, 0.0));
+        for level in [Difficulty::Medium, Difficulty::Hard] {
+            assert!(missed(level, 1.0) > missed(level, 0.0), "{level:?}");
+        }
+    }
+
+    #[test]
+    fn the_ball_s_height_says_how_flat_to_swing() {
+        let swung = |flat: f32| Manner {
+            flat: Some(flat),
+            ..Manner::FULL
+        };
+        let (upright, level) = (swung(0.0), swung(1.0));
+        assert_eq!(upright.unfit(0.2), 0.0, "a drive at a full ball");
+        assert_eq!(level.unfit(0.05), 1.0, "a pull at a yorker");
+        assert_eq!(level.unfit(1.2), 0.0, "a pull at a bouncer");
+        assert_eq!(upright.unfit(1.2), 1.0, "a drive at a bouncer");
+        assert_eq!(Manner::FULL.unfit(1.2), 0.0, "a click says nothing");
+    }
+
+    #[test]
+    fn a_swing_with_no_ball_is_the_stroke_that_goes_its_way() {
+        for hand in [Hand::Right, Hand::Left] {
+            for (to_leg, long, stroke) in [
+                (0, false, Stroke::StraightDrive),
+                (0, true, Stroke::StraightDrive),
+                (25, false, Stroke::OnDrive),
+                (-40, false, Stroke::CoverDrive),
+                (-95, false, Stroke::SquareCut),
+                (80, true, Stroke::Pull),
+                (105, true, Stroke::Pull),
+                (100, false, Stroke::Pull),
+            ] {
+                let left = to_leg * hand.side() as i16;
+                let key = Key::Toward { left, long };
+                assert_eq!(key.plain(hand), stroke, "{hand:?} {to_leg} {long}");
+            }
         }
     }
 
@@ -1492,6 +1778,7 @@ pub(crate) mod tests {
                     &d.flight,
                     &stance,
                     Shot {
+                        how: Manner::FULL,
                         key,
                         soft: false,
                         pressed: at,
@@ -1554,6 +1841,7 @@ pub(crate) mod tests {
                 &d.flight,
                 &stance,
                 Shot {
+                    how: Manner::FULL,
                     key,
                     soft: false,
                     pressed: at,
@@ -1625,6 +1913,7 @@ pub(crate) mod tests {
                 let key = mirrored(key, hand);
                 let (at, _) = fit(&d.flight, &stance, stroke).expect("it reaches the bat");
                 let shot = Shot {
+                    how: Manner::FULL,
                     key,
                     soft: false,
                     pressed: at,
@@ -1661,6 +1950,7 @@ pub(crate) mod tests {
         let stroke = |d: &Delivery, key: Key, toward: Stroke, late: f32| {
             let (at, _) = fit(&d.flight, &stance, toward).unwrap();
             let shot = Shot {
+                how: Manner::FULL,
                 key,
                 soft: false,
                 pressed: at + late,

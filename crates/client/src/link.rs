@@ -13,14 +13,18 @@ use web_sys::{MessageEvent, WebSocket};
 /// Something the phone, or the relay of it, said.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
-    /// Where the phone pointed: (its time, alpha, beta), oldest first.
-    Readings(Vec<(f64, f32, f32)>),
+    /// Where the phone pointed: (its time, alpha, beta, gamma), oldest
+    /// first.
+    Readings(Vec<(f64, [f32; 3])>),
     /// The answer to a ping `sent` at the page's time, made `at` the
     /// phone's.
     Pong {
         sent: f64,
         at: f64,
     },
+    /// Which loading of the phone's page this is: another has another clock
+    /// and may measure its turns from elsewhere.
+    Page(f64),
     /// Take where the phone points now as straight at the screen.
     Aim,
     Joined,
@@ -92,17 +96,17 @@ fn parse(text: &str) -> Option<Said> {
             .iter()
             .filter_map(|one| {
                 let one = Array::from(&one);
-                Some((
-                    one.get(0).as_f64()?,
-                    one.get(1).as_f64()? as f32,
-                    one.get(2).as_f64()? as f32,
-                ))
+                let turn = |i| one.get(i).as_f64().map(|a| a as f32);
+                Some((one.get(0).as_f64()?, [turn(1)?, turn(2)?, turn(3)?]))
             })
             .collect();
         return Some(Said::Readings(readings));
     }
     if let (Some(sent), Some(at)) = (number(&v, "pong"), number(&v, "at")) {
         return Some(Said::Pong { sent, at });
+    }
+    if let Some(id) = number(&v, "page") {
+        return Some(Said::Page(id));
     }
     if number(&v, "aim").is_some() {
         return Some(Said::Aim);

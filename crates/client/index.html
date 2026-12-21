@@ -33,12 +33,27 @@
       /* Long words wrap short of the slider. */
       #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); width: calc(2 * min(22vw, 260px) - 40px); text-align: center; line-height: 1.1; }
       /* Frames a second and triangles a frame, as in every light app. */
+      /* The batter, whom their own eyes don't see: on a desktop only. */
+      #batter { position: fixed; left: 14px; bottom: 64px; width: clamp(150px, 20vw, 300px); padding: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+      #batter canvas { display: block; width: 100%; aspect-ratio: 6 / 5; }
+      #compared { padding: 7px 10px 8px; font-size: 12px; line-height: 1.35; }
+      #compared b { color: var(--muted); font-weight: 600; }
+      #compared.same #compared-you { color: #6fdc8c; }
+      #compared:not(.same) #compared-you { color: var(--gold); }
+      body.touch #batter { display: none; }
+      @media (min-width: 1400px) { #batter { bottom: 28px; } }
       #perf { position: fixed; right: 10px; bottom: 8px; z-index: 5; font-size: 11px; opacity: 0.5; color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
       /* Two bars, drawn rather than a glyph, which phones turn into an emoji. */
       #pause { position: fixed; top: calc(14px + var(--top)); right: 14px; z-index: 6; width: var(--bar); height: var(--bar); border-radius: 12px; padding: 0; display: flex; gap: 5px; justify-content: center; align-items: center; background: var(--panel); backdrop-filter: blur(6px); }
       #pause span { width: 6px; height: 21px; border-radius: 1px; background: var(--ink); }
       #pause.hidden { display: none; }
       .quit { width: 100%; margin-top: 8px; padding: 10px; font-size: 16px; }
+      /* To the side, for the bat goes high in the middle. */
+      #practice { position: fixed; left: 14px; top: 14px; width: 28vw; max-width: 340px; box-sizing: border-box; pointer-events: none; }
+      @media (max-width: 760px) { #practice { width: calc(100vw - 90px); max-width: none; } }
+      #practice-left { margin-bottom: 8px; font-size: 52px; line-height: 1; font-weight: 900; color: var(--gold); font-variant-numeric: tabular-nums; }
+      #practice-did { font-size: 19px; font-weight: 800; }
+      #practice p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
       #replay-tag { position: fixed; right: 14px; bottom: 30px; color: var(--red); font-weight: 900; letter-spacing: 0.2em; }
       #replay-tag::before { content: "● "; }
       #meter { position: fixed; left: calc(50% + min(22vw, 260px)); top: 50%; transform: translateY(-50%); width: 18px; height: min(50vh, 380px); border-radius: 9px; background: rgba(10, 22, 18, 0.55); border: 1px solid rgba(255,255,255,0.35); }
@@ -174,6 +189,21 @@
     <button id="pause" class="hidden" aria-label="Pause" title="Pause (Esc)"><span></span><span></span></button>
     <div id="banner" class="hidden"></div>
     <div id="replay-tag" class="hidden">REPLAY</div>
+    <div id="practice" class="panel hidden">
+      <div id="practice-left"></div>
+      <div>
+        <div id="practice-did"></div>
+        <p>Does the batter do what you did? If not, point the phone at the screen and tap Aim again.
+          <span class="desktop-only"><kbd>Space</kbd> or click</span><span class="touch-only">Tap</span> to start now.</p>
+      </div>
+    </div>
+    <div id="batter" class="panel hidden">
+      <canvas id="batter-view"></canvas>
+      <div id="compared" class="hidden">
+        <div><b>You:</b> <span id="compared-you"></span></div>
+        <div><b>The ball asked for:</b> <span id="compared-ball"></span></div>
+      </div>
+    </div>
     <div id="perf"></div>
     <div id="meter" class="hidden">
       <div id="meter-band"></div>
@@ -280,7 +310,7 @@
         <div id="pair-qr"></div>
         <div>
           <p id="pair-status"></p>
-          <p class="pair-how">Open the camera on your phone and scan the code. Hold the phone like the handle of a bat: drive down through the line, pull or cut flat, and finish high to loft it.</p>
+          <p class="pair-how">Open the camera on your phone and scan the code. Hold the phone tight, like the handle of a bat, and flick your wrist: down through the line to drive, flat to pull or cut, finishing high to loft. A flick is full power. Never swing it hard.</p>
           <p id="pair-url"></p>
         </div>
       </div>
@@ -295,7 +325,7 @@
     <div id="paused" class="card panel hidden">
       <h1>Paused</h1>
       <p id="stakes"></p>
-      <p id="phone-lost" class="hidden">The phone has lost the game: it is reconnecting. Keep its page open.</p>
+      <p id="phone-lost" class="hidden"></p>
       <button id="resume" class="go">Resume <kbd>Space</kbd></button>
       <button id="quit" class="quit">Quit to menu <kbd>Q</kbd></button>
     </div>

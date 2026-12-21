@@ -223,6 +223,17 @@ pub fn replay(angle: Angle, played: &Played, t: f32, aspect: f32) -> View {
     }
 }
 
+/// The batter from behind the stumps, three metres back and three up, the
+/// way they face the bowler: a phone swung at the screen goes the same way.
+pub fn behind(aspect: f32) -> View {
+    lens(
+        Vec3::new(0.0, 3.0, -3.0),
+        Vec3::new(0.0, 0.95, 1.0),
+        aspect,
+        42.0,
+    )
+}
+
 /// Slowly round the ground, for the menu.
 pub fn orbit(seconds: f32, aspect: f32) -> View {
     let a = seconds * 0.05;

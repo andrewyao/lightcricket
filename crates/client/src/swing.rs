@@ -510,6 +510,7 @@ mod tests {
             let stance = Stance::new(hand);
             for stroke in Stroke::ALL {
                 let shot = Shot {
+                    how: game::shot::Manner::FULL,
                     key: Press::Right,
                     soft: false,
                     pressed: 0.3,
@@ -538,6 +539,7 @@ mod tests {
         for stroke in Stroke::ALL {
             for soft in [false, true] {
                 let shot = Shot {
+                    how: game::shot::Manner::FULL,
                     pressed: 0.,
                     key: Press::Right,
                     soft,
@@ -562,6 +564,7 @@ mod tests {
     fn the_feet_lift_then_plant_before_contact() {
         let stance = Stance::new(Hand::Right);
         let shot = Shot {
+            how: game::shot::Manner::FULL,
             pressed: 0.,
             key: Press::Right,
             soft: false,
@@ -603,6 +606,7 @@ mod tests {
     fn an_early_press_waits_to_meet_the_ball_when_it_arrives() {
         let stance = Stance::new(Hand::Right);
         let shot = Shot {
+            how: game::shot::Manner::FULL,
             key: Press::Right,
             soft: false,
             pressed: 0.1,
@@ -632,6 +636,7 @@ mod tests {
     fn a_press_only_brings_the_bat_down() {
         let stance = Stance::new(Hand::Right);
         let shot = Shot {
+            how: game::shot::Manner::FULL,
             key: Press::Right,
             soft: false,
             pressed: 0.3,
@@ -663,6 +668,7 @@ mod tests {
     fn a_bat_barely_lifted_still_comes_down_on_the_ball_clear_of_the_turf() {
         let stance = Stance::new(Hand::Right);
         let shot = Shot {
+            how: game::shot::Manner::FULL,
             key: Press::Right,
             soft: false,
             pressed: 0.1,

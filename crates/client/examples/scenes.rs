@@ -109,6 +109,7 @@ fn main() {
         .expect("it reaches the bat");
     let lead = shot::lead(stroke);
     let press = Shot {
+        how: game::shot::Manner::FULL,
         key: Key::Right,
         soft: false,
         pressed: cross - lead,
@@ -216,6 +217,7 @@ fn main() {
         let d = innings.bowl();
         let (ideal, _) = shot::ideal(&d.flight, &stance)?;
         let shot = Shot {
+            how: game::shot::Manner::FULL,
             key: Key::ALL[seed as usize % 2],
             soft: false,
             pressed: ideal - 0.32,

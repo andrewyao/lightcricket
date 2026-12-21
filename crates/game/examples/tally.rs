@@ -7,7 +7,8 @@
 //!
 //! With TALLY_PUSH set they swing the stroke's own way instead, 10 degrees
 //! either side. With TALLY_HUMAN set they press no sooner than `REACTION`
-//! after the ball is bowled, however soon the moment comes.
+//! after the ball is bowled, however soon the moment comes. With
+//! TALLY_POWER they swing that share of full speed, as a phone can.
 
 use std::collections::BTreeMap;
 
@@ -15,7 +16,7 @@ use game::difficulty::Difficulty;
 use game::innings::{Format, Innings};
 use game::play::Outcome;
 use game::rand::{Rng, normal};
-use game::shot::{Contact, Key, Shot, ideal, late_window};
+use game::shot::{Contact, Key, Manner, Shot, ideal, late_window};
 use game::stance::{Hand, Stance};
 use game::umpire::Dismissal;
 
@@ -39,6 +40,14 @@ fn main() {
         REACTION
     } else {
         f32::NEG_INFINITY
+    };
+    let power: f32 = std::env::var("TALLY_POWER")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(1.0);
+    let manner = Manner {
+        power,
+        ..Manner::FULL
     };
     let format = Format {
         overs: std::env::var("TALLY_OVERS")
@@ -68,6 +77,7 @@ fn main() {
         }
         let d = inn.bowl();
         let shot = ideal(&d.flight, &stance).map(|(at, stroke)| Shot {
+            how: manner,
             key: if std::env::var_os("TALLY_PUSH").is_some() {
                 let way = stroke.spec().yaw.to_degrees() + normal(&mut rng) * 10.0;
                 Key::Toward {
@@ -240,6 +250,7 @@ fn main() {
         while inn.status() == game::innings::Status::Batting {
             let d = inn.bowl();
             let shot = ideal(&d.flight, &stance).map(|(at, stroke)| Shot {
+                how: manner,
                 key: *Key::ALL
                     .iter()
                     .find(|k| k.strokes(hand).contains(&stroke))

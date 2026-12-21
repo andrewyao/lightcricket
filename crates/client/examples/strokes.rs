@@ -87,6 +87,7 @@ fn main() {
             continue;
         };
         let press = Shot {
+            how: game::shot::Manner::FULL,
             key,
             soft: false,
             pressed: at,

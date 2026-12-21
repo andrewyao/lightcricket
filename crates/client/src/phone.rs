@@ -3,29 +3,32 @@
 //! top of the phone went, timed from when it began to move.
 
 use std::collections::VecDeque;
+use std::f32::consts::{PI, TAU};
 
-use game::shot::Key;
+use game::shot::{Key, Manner};
 use game::stance::Hand;
-use glam::Vec3;
+use glam::{Quat, Vec3};
 
 use crate::push::Swing;
 
 /// What the phone said of itself at one moment: its orientation as the
 /// browser's `deviceorientation` gives it, in degrees, and when, on the
-/// game's clock.
+/// page's clock: the phone is heard while the game is paused, too.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Reading {
     pub at: f64,
     pub alpha: f32,
     pub beta: f32,
+    pub gamma: f32,
 }
 
 impl Reading {
-    /// Which way the top of the phone points: x east, y north, z up. The
-    /// turn about its own length (gamma) does not move the top.
-    pub fn tip(self) -> Vec3 {
-        let (a, b) = (self.alpha.to_radians(), self.beta.to_radians());
-        Vec3::new(-a.sin() * b.cos(), a.cos() * b.cos(), b.sin())
+    /// How the phone is held: x east, y north, z up. Its top is its own y,
+    /// which the turn about its length (gamma) does not move.
+    fn held(self) -> Quat {
+        Quat::from_rotation_z(self.alpha.to_radians())
+            * Quat::from_rotation_x(self.beta.to_radians())
+            * Quat::from_rotation_y(self.gamma.to_radians())
     }
 }
 
@@ -34,9 +37,22 @@ const STIR: f32 = 1.5;
 /// Turning faster, it is swung.
 const QUICK: f32 = 5.0;
 /// A swing never faster than this is a soft one.
-const GENTLE: f32 = 8.0;
+const GENTLE: f32 = 7.0;
 /// One at least this fast, flat to leg, is swung hard.
-const HARD: f32 = 12.0;
+const HARD: f32 = 10.0;
+/// How hard the bat is swung, by how fast the phone was, in radians a
+/// second. A flick of the wrist is a full stroke, and nothing is gained past
+/// it: a phone swung as hard as a bat ends up on the floor.
+const POWER: [(f32, f32); 4] = [(GENTLE, 0.8), (10.0, 1.0), (TOO_HARD, 1.0), (22.0, 1.2)];
+/// Faster than this, the player is told to go easy.
+const TOO_HARD: f32 = 16.0;
+/// The time a swing's pace for power is taken over, in seconds: from one
+/// reading to the next, a late one looks like a jump.
+const STEADY: f64 = 0.04;
+/// Degrees the phone turns about its length in any swing, and is not meant.
+const ROLLS: f32 = 20.0;
+/// The most the face turns, in degrees.
+const MOST_TURNED: f32 = 25.0;
 /// The least a swing turns the phone, in radians, to count: a shake is not
 /// a stroke.
 const LEAST: f32 = 0.5;
@@ -53,6 +69,9 @@ const REST: f64 = 0.25;
 const KEPT: f64 = 0.5;
 /// A reading older than this says nothing of where the bat is now.
 const STALE: f64 = 0.5;
+/// How far across a swing goes for its length up and down, at most, to be
+/// upright: a pull or a cut goes farther.
+const UPRIGHT: f32 = 0.5;
 /// The most a swing turns round from straight, in degrees.
 const WIDEST: f32 = 105.0;
 
@@ -61,15 +80,19 @@ const WIDEST: f32 = 105.0;
 pub struct Struck {
     pub swing: Swing,
     pub soft: bool,
+    pub how: Manner,
+    /// Whether it was swung harder than a phone should be.
+    pub too_hard: bool,
 }
 
-/// A swing being made: where the top began, when, its fastest, and the
-/// lowest the top has been.
+/// A swing being made: where the top began, when, its fastest from one
+/// reading to the next and over `STEADY`, and the lowest the top has been.
 #[derive(Copy, Clone, Debug, PartialEq)]
 struct Making {
     from: Vec3,
     at: f64,
     peak: f32,
+    pace: f32,
     lowest: f32,
 }
 
@@ -77,7 +100,7 @@ struct Making {
 pub struct Phone {
     /// Level, toward the screen: where the phone was pointed when aimed.
     straight: Option<Vec3>,
-    been: VecDeque<(f64, Vec3)>,
+    been: VecDeque<Point>,
     making: Option<Making>,
     /// Whether a swing has just been played, and the phone not yet still.
     tired: bool,
@@ -86,19 +109,76 @@ pub struct Phone {
 }
 
 /// Radians a second the top turned from `a` to `b`.
-fn speed((ta, a): (f64, Vec3), (tb, b): (f64, Vec3)) -> f32 {
-    let dt = (tb - ta) as f32;
+fn speed(a: Point, b: Point) -> f32 {
+    let dt = (b.at - a.at) as f32;
     if dt <= 0.0 {
         return 0.0;
     }
-    a.angle_between(b) / dt
+    a.tip.angle_between(b.tip) / dt
+}
+
+/// Where the top pointed at one moment.
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Point {
+    at: f64,
+    tip: Vec3,
+    held: Quat,
+    /// Whether it came here being lifted, not swung.
+    lifted: bool,
+}
+
+/// Whether the top, last seen in `been`, is being lifted on its way to
+/// `tip`: upright, back or up the front, and on from there until it turns
+/// round or comes down in front. A stroke begins by going round, by coming
+/// down, or from behind the head over the top.
+fn lifting(been: &VecDeque<Point>, tip: Vec3, straight: Vec3) -> bool {
+    let Some(last) = been.back() else {
+        return false;
+    };
+    let went = tip - last.tip;
+    let ahead = went.dot(straight);
+    let across = went.dot(Vec3::Z.cross(straight));
+    let upright = ahead.hypot(went.z) > across.abs();
+    let in_front = tip.dot(straight) > 0.0;
+    let begins = upright
+        && if ahead < 0.0 {
+            went.z > 0.0 || tip.z < 0.0
+        } else {
+            went.z > 0.0 && in_front
+        };
+    let goes_on = last.lifted
+        && (ahead < 0.0 || went.z > 0.0)
+        && been
+            .iter()
+            .rev()
+            .nth(1)
+            .is_some_and(|before| (last.tip - before.tip).dot(went) > 0.0);
+    begins || goes_on
+}
+
+/// How hard a swing of this `pace` is, as a share of a full stroke.
+fn power(pace: f32) -> f32 {
+    let mut power = POWER[0].1;
+    for w in POWER.windows(2) {
+        let ((from, least), (to, most)) = (w[0], w[1]);
+        power += ((pace - from) / (to - from)).clamp(0.0, 1.0) * (most - least);
+    }
+    power
+}
+
+/// Radians the phone turned about its own length from `a` to `b`.
+fn rolled(a: Point, b: Point) -> f32 {
+    let turn = a.held.inverse() * b.held;
+    let angle = 2.0 * turn.y.atan2(turn.w);
+    // The same turn, the short way round.
+    (angle + PI).rem_euclid(TAU) - PI
 }
 
 impl Phone {
     /// Takes where the phone points now as straight at the screen. It must
     /// point somewhere level enough to tell.
     pub fn aim(&mut self) -> bool {
-        let Some((_, tip)) = self.been.back() else {
+        let Some(Point { tip, .. }) = self.been.back() else {
             return false;
         };
         let level = Vec3::new(tip.x, tip.y, 0.0);
@@ -115,20 +195,29 @@ impl Phone {
 
     /// How far up the bat is held, 0 to 1, if the phone has said lately.
     pub fn lift(&self, now: f64) -> Option<f32> {
-        let (at, tip) = self.been.back()?;
+        let Point { at, tip, .. } = *self.been.back()?;
         (self.aimed() && now - at < STALE).then(|| ((tip.z + 0.3) / 1.2).clamp(0.0, 1.0))
     }
 
     /// Takes in `r`, and says what it swings, if it ends a swing, for a
     /// `hand`ed batter.
     pub fn read(&mut self, r: Reading, hand: Hand) -> Option<Struck> {
-        let now = (r.at, r.tip());
-        if self.been.back().is_some_and(|(t, _)| *t >= r.at) {
+        if self.been.back().is_some_and(|p| p.at >= r.at) {
             return None;
         }
+        let held = r.held();
+        let tip = held * Vec3::Y;
+        let now = Point {
+            at: r.at,
+            tip,
+            held,
+            lifted: self
+                .straight
+                .is_some_and(|straight| lifting(&self.been, tip, straight)),
+        };
         let last = self.been.back().copied();
         self.been.push_back(now);
-        while self.been.front().is_some_and(|(t, _)| *t < r.at - KEPT) {
+        while self.been.front().is_some_and(|p| p.at < r.at - KEPT) {
             self.been.pop_front();
         }
         let straight = self.straight?;
@@ -139,37 +228,40 @@ impl Phone {
             self.tired = false;
         }
         if let Some(m) = self.making.as_mut() {
+            let before = self.been.iter().rev().find(|p| r.at - p.at >= STEADY);
+            m.pace = m.pace.max(before.map_or(0.0, |b| speed(*b, now)));
             m.peak = m.peak.max(fast);
-            m.lowest = m.lowest.min(now.1.z);
+            m.lowest = m.lowest.min(tip.z);
             if fast < STIR || r.at - m.at >= DECIDE {
-                return self.end(now.1, straight, hand);
+                return self.end(tip, straight, hand);
             }
             return None;
         }
-        if self.tired || fast < QUICK {
+        if self.tired || fast < QUICK || now.lifted {
             return None;
         }
-        // Back to where it began to stir.
+        // Back to where it began to stir, or to the top of the backlift.
         let been: Vec<_> = self.been.iter().copied().collect();
         let mut start = been.len() - 1;
         let mut peak = 0.0f32;
         while start > 0 {
             let s = speed(been[start - 1], been[start]);
-            if s < STIR {
+            if s < STIR || been[start].lifted {
                 break;
             }
             peak = peak.max(s);
             start -= 1;
         }
-        let (at, from) = been[start];
+        let Point { at, tip: from, .. } = been[start];
         let lowest = been[start..]
             .iter()
-            .map(|(_, t)| t.z)
+            .map(|p| p.tip.z)
             .fold(f32::INFINITY, f32::min);
         self.making = Some(Making {
             from,
             at,
             peak,
+            pace: 0.0,
             lowest,
         });
         None
@@ -185,6 +277,13 @@ impl Phone {
         let chord = tip - m.from;
         let left_of = Vec3::Z.cross(straight);
         let (ahead, across) = (chord.dot(straight), chord.dot(left_of));
+        // Told before it is through, an upright swing from behind has only
+        // come back and down so far: it is on its way ahead.
+        let ahead = if across.abs() < UPRIGHT * ahead.hypot(chord.z) {
+            ahead.abs()
+        } else {
+            ahead
+        };
         let left = if ahead.hypot(across) < 0.05 {
             0.0
         } else {
@@ -192,6 +291,22 @@ impl Phone {
         };
         let rising = tip.z - m.lowest >= RISE;
         let hard_to_leg = left * hand.side() > FLAT && m.peak >= HARD;
+        let flat = across.abs() / chord.length().max(1e-3);
+        // Rolled left as the blade hangs down, the face turns right. A level
+        // bat's roll only tips it up or down.
+        let been = self.been.iter().skip_while(|p| p.at < m.at);
+        let roll: f32 = been
+            .clone()
+            .zip(been.skip(1))
+            .map(|(a, b)| rolled(*a, *b))
+            .sum();
+        let turned = -roll.to_degrees() * hand.side();
+        let meant = (turned.abs() - ROLLS).clamp(0.0, MOST_TURNED);
+        let face = if flat < 0.5 {
+            meant.copysign(turned).to_radians()
+        } else {
+            0.0
+        };
         Some(Struck {
             swing: Swing {
                 key: Key::Toward {
@@ -201,6 +316,12 @@ impl Phone {
                 at: m.at,
             },
             soft: m.peak < GENTLE,
+            how: Manner {
+                power: power(m.pace),
+                face,
+                flat: Some(flat),
+            },
+            too_hard: m.pace > TOO_HARD,
         })
     }
 }
@@ -271,15 +392,23 @@ mod tests {
     const FRAME: f64 = 1.0 / 60.0;
 
     /// The phone pointed level at the screen, turned slowly to `path[0]`
-    /// and held still there half a second, then through `path` in `secs`, and still again at its end:
-    /// the strokes, as (degrees left, long, soft, the frame each is timed
-    /// at, from the start of the path).
+    /// and held still there half a second, then through `path` in `secs`,
+    /// and still again at its end: the strokes, as (degrees left, long,
+    /// soft, the frame each is timed at, from the start of the path).
     fn swung(path: &[(f32, f32)], secs: f64, hand: Hand) -> Vec<(i16, bool, bool, i64)> {
         let mut p = Phone::default();
         let mut t = 0.0;
         let mut out = Vec::new();
         let at = |p: &mut Phone, t: f64, (alpha, beta): (f32, f32)| {
-            p.read(Reading { at: t, alpha, beta }, hand)
+            p.read(
+                Reading {
+                    at: t,
+                    alpha,
+                    beta,
+                    gamma: 0.0,
+                },
+                hand,
+            )
         };
         at(&mut p, t, (0.0, 0.0));
         assert!(p.aim());
@@ -312,6 +441,9 @@ mod tests {
                 let Key::Toward { left, long } = s.swing.key else {
                     panic!("a phone swings the bat some way");
                 };
+                let level = left.abs() > 45;
+                let flat = s.how.flat.expect("a phone says how flat");
+                assert_eq!(flat > 0.5, level, "{left} {flat}");
                 let frame = ((s.swing.at - start) / FRAME).round() as i64;
                 (left, long, s.soft, frame)
             })
@@ -358,6 +490,19 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_that_finishes_behind_square_stays_behind_square() {
+        for hand in [Hand::Right, Hand::Left] {
+            let side = hand.side();
+            let path = [(-60.0 * side, 60.0), (130.0 * side, 0.0)];
+            let s = swung(&path, 0.15, hand);
+            assert_eq!(s.len(), 1, "{hand:?} {s:?}");
+            let (left, long, _, _) = s[0];
+            assert!(f32::from(left) * side > 90.0, "{hand:?} {left}");
+            assert!(long, "{hand:?}");
+        }
+    }
+
+    #[test]
     fn a_flat_swing_to_the_off_side_is_a_cut_along_the_ground() {
         let s = swung(&[(30.0, 70.0), (-90.0, -10.0)], 0.15, Hand::Right);
         assert_eq!(s.len(), 1, "{s:?}");
@@ -366,11 +511,109 @@ mod tests {
         assert!(!long, "along the ground");
     }
 
+    /// Backlifts, and swings down from the top of each: from level, over
+    /// the top; from low toward the slips, up through the front; and from
+    /// hanging at the feet, back the way it came, as a bat goes.
+    const LIFTED: [[(f32, f32); 3]; 3] = [
+        [(0.0, 0.0), (0.0, 120.0), (0.0, -40.0)],
+        [(-25.0, -40.0), (0.0, 120.0), (0.0, -40.0)],
+        [(0.0, -70.0), (0.0, -240.0), (0.0, -65.0)],
+    ];
+
+    #[test]
+    fn a_quick_backlift_straight_into_a_swing_plays_only_the_swing() {
+        for path in LIFTED {
+            for lift in [0.2, 0.35] {
+                let s = swung(&path, lift * 2.0, Hand::Right);
+                assert_eq!(s.len(), 1, "{path:?} {lift} {s:?}");
+                let (left, long, _, frame) = s[0];
+                assert!(left.abs() <= 5, "{path:?} {lift} {left}");
+                assert!(!long, "{path:?} {lift}");
+                let top = (lift / FRAME).round() as i64;
+                assert!((frame - top).abs() <= 1, "{path:?} {lift} {frame} {top}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_quick_backlift_alone_plays_nothing() {
+        for path in LIFTED {
+            let s = swung(&path[..2], 0.2, Hand::Right);
+            assert_eq!(s, [], "{path:?}");
+        }
+    }
+
     #[test]
     fn a_slow_swing_plays_soft() {
         let s = swung(&DRIVE, 0.4, Hand::Right);
         assert_eq!(s.len(), 1, "{s:?}");
         assert!(s[0].2, "soft");
+    }
+
+    #[test]
+    fn a_flick_has_full_power_and_a_wild_swing_is_too_hard() {
+        // A drive in `secs`, one reading timed `late` seconds after it was.
+        let drive = |secs: f64, late: f64| {
+            let mut p = Phone::default();
+            let mut out = None;
+            let mut read = |p: &mut Phone, at: f64, beta: f32| {
+                let r = Reading {
+                    at,
+                    alpha: 0.0,
+                    beta,
+                    gamma: 0.0,
+                };
+                out = out.or(p.read(r, Hand::Right));
+            };
+            read(&mut p, 0.0, 0.0);
+            assert!(p.aim());
+            for i in 0..90 {
+                let t = i as f64 * FRAME;
+                let k = ((t - 0.5) / secs).clamp(0.0, 1.0) as f32;
+                let late = if i == 34 { late } else { 0.0 };
+                read(&mut p, 1.0 + t + late, 120.0 - 160.0 * k);
+            }
+            out.expect("a drive")
+        };
+        let [slow, flick, hard] = [0.36, 0.2, 0.12].map(|secs| drive(secs, 0.0));
+        assert!((0.8..0.95).contains(&slow.how.power), "{slow:?}");
+        assert!(flick.how.power == 1.0 && !flick.too_hard, "{flick:?}");
+        assert!(hard.how.power > 1.0 && hard.too_hard, "{hard:?}");
+        let jumped = drive(0.36, 0.012);
+        let off = jumped.how.power - slow.how.power;
+        assert!(off.abs() < 0.12 && !jumped.too_hard, "{jumped:?} {slow:?}");
+    }
+
+    #[test]
+    fn rolling_the_wrist_turns_the_face_and_a_little_roll_does_not() {
+        // The face of a drive rolled `gamma` degrees about the phone's
+        // length, gripped `grip` degrees round.
+        let face = |gamma: f32, grip: f32, hand: Hand| {
+            let mut p = Phone::default();
+            let mut out = None;
+            for i in 0..60 {
+                let k = ((i as f32 - 30.0) / 10.0).clamp(0.0, 1.0);
+                let r = Reading {
+                    at: f64::from(i) * FRAME,
+                    alpha: 0.0,
+                    beta: if i == 0 { 0.0 } else { 120.0 - 160.0 * k },
+                    gamma: grip + gamma * k,
+                };
+                out = out.or(p.read(r, hand));
+                if i == 0 {
+                    assert!(p.aim());
+                }
+            }
+            out.expect("a drive").how.face.to_degrees()
+        };
+        for grip in [0.0, 60.0, -80.0] {
+            assert_eq!(face(0.0, grip, Hand::Right), 0.0, "{grip}");
+            assert_eq!(face(15.0, grip, Hand::Right), 0.0, "{grip}");
+            // Hanging down, a turn left about the top is a turn right.
+            assert!(face(40.0, grip, Hand::Right) < -10.0, "{grip}");
+            assert!(face(-40.0, grip, Hand::Right) > 10.0, "{grip}");
+            assert!(face(40.0, grip, Hand::Left) > 10.0, "{grip}");
+        }
     }
 
     #[test]
@@ -392,6 +635,7 @@ mod tests {
                 at: i as f64 * FRAME,
                 alpha: 0.0,
                 beta,
+                gamma: 0.0,
             };
             assert_eq!(p.read(r, Hand::Right), None);
         }
@@ -407,6 +651,7 @@ mod tests {
                     at,
                     alpha: 0.0,
                     beta,
+                    gamma: 0.0,
                 },
                 Hand::Right,
             );
@@ -420,6 +665,7 @@ mod tests {
                     at,
                     alpha: 0.0,
                     beta,
+                    gamma: 0.0,
                 },
                 Hand::Right,
             );
