@@ -1,6 +1,8 @@
 //! The game's end of batting with a phone: a room on the pairing relay
 //! (`relay/`), the link the QR code carries to the phone (`bat.html`), and
-//! what the phone says through it.
+//! what the phone says through it. Once both are there they try to talk
+//! straight to each other, over the network they share: far quicker than
+//! by way of the relay, which carries on if they can't.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -8,7 +10,11 @@ use std::rc::Rc;
 use js_sys::{Array, JSON, Reflect};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
-use web_sys::{MessageEvent, WebSocket};
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+use web_sys::{
+    MessageEvent, RtcDataChannel, RtcDataChannelInit, RtcDataChannelState, RtcIceGatheringState,
+    RtcPeerConnection, RtcSdpType, RtcSessionDescriptionInit, WebSocket,
+};
 
 /// Something the phone, or the relay of it, said.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,11 +23,14 @@ pub enum Said {
     /// first.
     Readings(Vec<(f64, [f32; 3])>),
     /// The answer to a ping `sent` at the page's time, made `at` the
-    /// phone's.
+    /// phone's, and whether it came straight here.
     Pong {
         sent: f64,
         at: f64,
+        direct: bool,
     },
+    /// The phone's answer to an offer to talk straight to it.
+    Answer(String),
     /// Which loading of the phone's page this is: another has another clock
     /// and may measure its turns from elsewhere.
     Page(f64),
@@ -33,8 +42,28 @@ pub enum Said {
 
 /// The longest wait between tries to reach the relay, in seconds.
 const MOST_WAIT: f64 = 8.0;
+/// How long between offers to talk straight to the phone, in seconds, and
+/// how many it is worth making.
+const OFFER_EVERY: f64 = 10.0;
+const OFFERS: u32 = 3;
 
 type Inbox = Rc<RefCell<Vec<(Said, f64)>>>;
+
+/// A way straight to the phone, once it has opened.
+struct Direct {
+    peer: RtcPeerConnection,
+    channel: RtcDataChannel,
+    _heard: Closure<dyn FnMut(MessageEvent)>,
+    _gathered: Closure<dyn FnMut()>,
+}
+
+impl Drop for Direct {
+    fn drop(&mut self) {
+        self.channel.set_onmessage(None);
+        self.peer.set_onicegatheringstatechange(None);
+        self.peer.close();
+    }
+}
 
 pub struct Link {
     room: String,
@@ -47,6 +76,9 @@ pub struct Link {
     tries: u32,
     /// What hears the socket, kept as long as it is.
     heard: Option<Closure<dyn FnMut(MessageEvent)>>,
+    direct: Option<Direct>,
+    offered_at: f64,
+    offers: u32,
 }
 
 fn location() -> Option<web_sys::Location> {
@@ -89,7 +121,7 @@ fn number(v: &JsValue, key: &str) -> Option<f64> {
 }
 
 /// What `text` says, if it says anything this end understands.
-fn parse(text: &str) -> Option<Said> {
+fn parse(text: &str, direct: bool) -> Option<Said> {
     let v = JSON::parse(text).ok()?;
     if let Some(r) = Reflect::get(&v, &"r".into()).ok().filter(|r| r.is_array()) {
         let readings = Array::from(&r)
@@ -103,7 +135,13 @@ fn parse(text: &str) -> Option<Said> {
         return Some(Said::Readings(readings));
     }
     if let (Some(sent), Some(at)) = (number(&v, "pong"), number(&v, "at")) {
-        return Some(Said::Pong { sent, at });
+        return Some(Said::Pong { sent, at, direct });
+    }
+    if let Some(answer) = Reflect::get(&v, &"answer".into())
+        .ok()
+        .and_then(|a| a.as_string())
+    {
+        return Some(Said::Answer(answer));
     }
     if let Some(id) = number(&v, "page") {
         return Some(Said::Page(id));
@@ -128,6 +166,9 @@ impl Link {
             retry_at: f64::NEG_INFINITY,
             tries: 0,
             heard: None,
+            direct: None,
+            offered_at: f64::NEG_INFINITY,
+            offers: 0,
         }
     }
 
@@ -194,18 +235,117 @@ impl Link {
         let Ok(socket) = WebSocket::new(&url) else {
             return;
         };
-        let inbox = self.inbox.clone();
-        let heard = Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
-            let page = web_sys::window()
-                .and_then(|w| w.performance())
-                .map_or(0.0, |p| p.now() / 1000.0);
-            if let Some(said) = e.data().as_string().as_deref().and_then(parse) {
-                inbox.borrow_mut().push((said, page));
-            }
-        });
+        let heard = self.hearing(false);
         socket.set_onmessage(Some(heard.as_ref().unchecked_ref()));
         self.socket = Some(socket);
         self.heard = Some(heard);
+    }
+
+    /// Puts what comes, straight here or not, in the inbox.
+    fn hearing(&self, direct: bool) -> Closure<dyn FnMut(MessageEvent)> {
+        let inbox = self.inbox.clone();
+        Closure::new(move |e: MessageEvent| {
+            let page = web_sys::window()
+                .and_then(|w| w.performance())
+                .map_or(0.0, |p| p.now() / 1000.0);
+            let text = e.data().as_string();
+            if let Some(said) = text.and_then(|t| parse(&t, direct)) {
+                inbox.borrow_mut().push((said, page));
+            }
+        })
+    }
+
+    /// Whether the phone is talked to straight.
+    pub fn direct(&self) -> bool {
+        self.direct
+            .as_ref()
+            .is_some_and(|d| d.channel.ready_state() == RtcDataChannelState::Open)
+    }
+
+    /// Offers, at page time `now`, to talk straight to the phone, if they
+    /// don't and it is worth another try. No server beyond the relay is
+    /// asked, so it only opens on a network they share.
+    pub fn offer(&mut self, now: f64) {
+        if self.direct() {
+            // It can be done, so it is worth doing again if it is lost.
+            self.offers = 0;
+            return;
+        }
+        if self.offers >= OFFERS || now < self.offered_at + OFFER_EVERY {
+            return;
+        }
+        self.offered_at = now;
+        self.offers += 1;
+        self.direct = None;
+        let (Some(socket), Ok(peer)) = (self.socket.clone(), RtcPeerConnection::new()) else {
+            return;
+        };
+        // A reading lost is not worth waiting for: the next is on its way.
+        let how = RtcDataChannelInit::new();
+        how.set_ordered(false);
+        how.set_max_retransmits(0);
+        let channel = peer.create_data_channel_with_data_channel_dict("bat", &how);
+        let heard = self.hearing(true);
+        channel.set_onmessage(Some(heard.as_ref().unchecked_ref()));
+        // The offer goes once it says every way here.
+        let found = peer.clone();
+        let gathered = Closure::<dyn FnMut()>::new(move || {
+            if found.ice_gathering_state() == RtcIceGatheringState::Complete
+                && let Some(offer) = found.local_description()
+            {
+                let _ = socket.send_with_str(&format!(r#"{{"offer":{}}}"#, quoted(&offer.sdp())));
+            }
+        });
+        peer.set_onicegatheringstatechange(Some(gathered.as_ref().unchecked_ref()));
+        let offering = peer.clone();
+        spawn_local(async move {
+            if let Ok(offer) = JsFuture::from(offering.create_offer()).await {
+                let _ = JsFuture::from(offering.set_local_description(offer.unchecked_ref())).await;
+            }
+        });
+        self.direct = Some(Direct {
+            peer,
+            channel,
+            _heard: heard,
+            _gathered: gathered,
+        });
+    }
+
+    /// Takes the phone's `answer` to an offer.
+    pub fn answered(&self, answer: &str) {
+        let Some(d) = &self.direct else { return };
+        let answer_is = RtcSessionDescriptionInit::new(RtcSdpType::Answer);
+        answer_is.set_sdp(answer);
+        let set = d.peer.set_remote_description(&answer_is);
+        spawn_local(async move {
+            let _ = JsFuture::from(set).await;
+        });
+    }
+
+    /// Goes back to the relay: the phone's page has gone or changed, or the
+    /// straight way has fallen silent.
+    pub fn undirect(&mut self) {
+        if self.direct.take().is_some() {
+            self.send(r#"{"undirect":1}"#);
+        }
+    }
+
+    /// Lets a phone's new page be offered to afresh.
+    pub fn renew(&mut self) {
+        self.undirect();
+        self.offered_at = f64::NEG_INFINITY;
+        self.offers = 0;
+    }
+
+    /// Pings the phone at page time `now`, the quickest way there is.
+    pub fn ping(&self, now: f64) {
+        let message = format!(r#"{{"ping":{now}}}"#);
+        match self.direct.as_ref().filter(|_| self.direct()) {
+            Some(d) => {
+                let _ = d.channel.send_with_str(&message);
+            }
+            None => self.send(&message),
+        }
     }
 
     /// Tells the phone `message`, a line of JSON, if it can be told.
@@ -216,6 +356,7 @@ impl Link {
     }
 
     pub fn close(&mut self) {
+        self.direct = None;
         if let Some(s) = self.socket.take() {
             s.set_onmessage(None);
             let _ = s.close();

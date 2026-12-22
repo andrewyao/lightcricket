@@ -47,6 +47,51 @@
       const page = Math.random();
       const here = () => send({ page });
 
+      // Straight to the game, when both are on one network: far quicker than
+      // by way of the relay, which still carries the rest.
+      let peer = null;
+      let direct = null;
+
+      function undirect() {
+        peer?.close();
+        peer = direct = null;
+      }
+
+      async function answer(offer) {
+        undirect();
+        if (!("RTCPeerConnection" in window)) return;
+        const mine = peer = new RTCPeerConnection();
+        mine.ondatachannel = ({ channel }) => {
+          channel.onopen = () => { if (peer === mine) { direct = channel; link("Straight to the game", "on"); } };
+          channel.onclose = () => { if (direct === channel) { direct = null; link("Connected to the game", "on"); } };
+          channel.onmessage = heard;
+        };
+        mine.onicegatheringstatechange = () => {
+          if (mine.iceGatheringState === "complete" && mine.localDescription) send({ answer: mine.localDescription.sdp });
+        };
+        try {
+          await mine.setRemoteDescription({ type: "offer", sdp: offer });
+          await mine.setLocalDescription(await mine.createAnswer());
+        } catch { if (peer === mine) undirect(); }
+      }
+
+      // The quickest way there is.
+      function quick(message) {
+        if (direct?.readyState === "open") direct.send(JSON.stringify(message));
+        else send(message);
+      }
+
+      function heard(e) {
+        let m;
+        try { m = JSON.parse(e.data); } catch { return; }
+        // Out of sight, the page hears pings but not the sensors.
+        if ("ping" in m && !document.hidden) {
+          const pong = JSON.stringify({ pong: m.ping, at: performance.now() / 1000 });
+          if (e.target.readyState === "open" || e.target.readyState === WebSocket.OPEN) e.target.send(pong);
+        }
+        return m;
+      }
+
       function send(message) {
         if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
       }
@@ -56,10 +101,10 @@
         socket = new WebSocket(`${relay.replace(/\/?$/, "/")}${room}?role=bat`);
         socket.onopen = () => { tries = 0; link("Connected to the relay"); here(); };
         socket.onmessage = (e) => {
-          let m;
-          try { m = JSON.parse(e.data); } catch { return; }
-          // Out of sight, the page hears pings but not the sensors.
-          if ("ping" in m && !document.hidden) send({ pong: m.ping, at: performance.now() / 1000 });
+          const m = heard(e);
+          if (!m) return;
+          if (typeof m.offer === "string") answer(m.offer);
+          if (m.undirect) undirect();
           if (m.peer === "joined") { link("Connected to the game", "on"); here(); }
           if (m.peer === "left") link("The game has gone", "off");
           if (typeof m.say === "string") say(m.say);
@@ -84,8 +129,8 @@
       function read(e) {
         if (e.alpha === null || e.beta === null) return;
         batch.push([e.timeStamp / 1000, e.alpha, e.beta, e.gamma ?? 0]);
-        if (batch.length >= 2) {
-          send({ r: batch });
+        if (batch.length >= (direct ? 1 : 2)) {
+          quick({ r: batch });
           batch = [];
         }
       }

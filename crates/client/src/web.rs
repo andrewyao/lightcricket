@@ -64,6 +64,8 @@ struct Paired {
     pinged: f64,
     /// Pings since the phone last answered one.
     unanswered: u32,
+    /// Whether it last answered straight here, not by way of the relay.
+    direct: bool,
     /// What the phone was last told to show.
     said: String,
     /// Until when it shows that the last swing was too hard.
@@ -94,6 +96,7 @@ impl Paired {
             page: None,
             pinged: f64::NEG_INFINITY,
             unanswered: 0,
+            direct: false,
             said: String::new(),
             easy_until: f64::NEG_INFINITY,
         }
@@ -420,19 +423,24 @@ impl App {
                     if paired.page.replace(id) != Some(id) {
                         paired.phone = Phone::default();
                         paired.offset = Offset::default();
+                        paired.link.renew();
                     }
                     let aimed = paired.phone.aimed();
                     paired.link.send(&format!(r#"{{"aimed":{aimed}}}"#));
                     paired.said.clear();
                 }
                 Said::Left => paired.joined = false,
-                Said::Pong { sent, at } => {
-                    // A phone's clock can stop while it sleeps.
-                    if paired.unanswered >= QUIET {
+                Said::Answer(answer) => paired.link.answered(&answer),
+                Said::Pong { sent, at, direct } => {
+                    // A phone's clock can stop while it sleeps, and one way
+                    // here takes longer than the other.
+                    if paired.unanswered >= QUIET || paired.direct != direct {
+                        paired.direct = direct;
                         paired.offset = Offset::default();
                     }
                     paired.unanswered = 0;
                     paired.offset.pong(sent, at, came);
+                    paired.link.offer(page);
                 }
                 Said::Aim => {
                     let aimed = paired.phone.aim();
@@ -461,7 +469,11 @@ impl App {
         if paired.joined && page - paired.pinged >= PING_EVERY {
             paired.pinged = page;
             paired.unanswered += 1;
-            paired.link.send(&format!(r#"{{"ping":{page}}}"#));
+            // Try the relay before taking the phone to be asleep.
+            if paired.unanswered == QUIET - 1 {
+                paired.link.undirect();
+            }
+            paired.link.ping(page);
         }
         let ready = paired.ready();
         if let Some(word) = paired.offset.one_way() {

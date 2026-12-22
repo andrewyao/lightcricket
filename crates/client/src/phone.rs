@@ -56,8 +56,10 @@ const MOST_TURNED: f32 = 25.0;
 /// The least a swing turns the phone, in radians, to count: a shake is not
 /// a stroke.
 const LEAST: f32 = 0.5;
-/// How long a swing has to show its way, in seconds.
+/// How long a swing has to show its way, in seconds; and how long until it
+/// is told of as it looks so far, so that the bat can start down.
 const DECIDE: f64 = 0.18;
+const EARLY: f64 = 0.09;
 /// How far the top must rise from its lowest, as a swing ends, for the
 /// ball to be lifted.
 const RISE: f32 = 0.3;
@@ -83,6 +85,9 @@ pub struct Struck {
     pub how: Manner,
     /// Whether it was swung harder than a phone should be.
     pub too_hard: bool,
+    /// Whether the swing is through. One told of early is told of again,
+    /// timed the same, once it is.
+    pub settled: bool,
 }
 
 /// A swing being made: where the top began, when, its fastest from one
@@ -94,6 +99,7 @@ struct Making {
     peak: f32,
     pace: f32,
     lowest: f32,
+    told: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -199,8 +205,8 @@ impl Phone {
         (self.aimed() && now - at < STALE).then(|| ((tip.z + 0.3) / 1.2).clamp(0.0, 1.0))
     }
 
-    /// Takes in `r`, and says what it swings, if it ends a swing, for a
-    /// `hand`ed batter.
+    /// Takes in `r`, and says what it swings, if it shows the way of a swing
+    /// or ends one, for a `hand`ed batter.
     pub fn read(&mut self, r: Reading, hand: Hand) -> Option<Struck> {
         if self.been.back().is_some_and(|p| p.at >= r.at) {
             return None;
@@ -233,7 +239,17 @@ impl Phone {
             m.peak = m.peak.max(fast);
             m.lowest = m.lowest.min(tip.z);
             if fast < STIR || r.at - m.at >= DECIDE {
-                return self.end(tip, straight, hand);
+                let m = self.making.take()?;
+                self.tired = true;
+                return self.struck(m, tip, straight, hand, true);
+            }
+            if !m.told && r.at - m.at >= EARLY {
+                let so_far = *m;
+                let early = self.struck(so_far, tip, straight, hand, false);
+                if let Some(m) = self.making.as_mut() {
+                    m.told = early.is_some();
+                }
+                return early;
             }
             return None;
         }
@@ -263,14 +279,20 @@ impl Phone {
             peak,
             pace: 0.0,
             lowest,
+            told: false,
         });
         None
     }
 
-    /// Ends the swing being made, with the top at `tip`.
-    fn end(&mut self, tip: Vec3, straight: Vec3, hand: Hand) -> Option<Struck> {
-        let m = self.making.take()?;
-        self.tired = true;
+    /// What the swing `m` plays, with the top come to `tip`.
+    fn struck(
+        &self,
+        m: Making,
+        tip: Vec3,
+        straight: Vec3,
+        hand: Hand,
+        settled: bool,
+    ) -> Option<Struck> {
         if m.from.angle_between(tip) < LEAST {
             return None;
         }
@@ -322,6 +344,7 @@ impl Phone {
                 flat: Some(flat),
             },
             too_hard: m.pace > TOO_HARD,
+            settled,
         })
     }
 }
@@ -443,7 +466,18 @@ mod tests {
             t += FRAME;
             out.extend(at(&mut p, t, *path.last().unwrap()));
         }
+        // Told of early, every swing is told of again.
+        let mut early = None;
+        for s in &out {
+            match early.take() {
+                Some(at) => assert!(s.settled && s.swing.at == at, "{out:?}"),
+                None if !s.settled => early = Some(s.swing.at),
+                None => {}
+            }
+        }
+        assert_eq!(early, None);
         out.into_iter()
+            .filter(|s| s.settled)
             .map(|s| {
                 let Key::Toward { left, long } = s.swing.key else {
                     panic!("a phone swings the bat some way");
@@ -551,6 +585,44 @@ mod tests {
     }
 
     #[test]
+    fn a_flick_is_told_of_the_right_way_before_it_is_through() {
+        for (path, way) in [
+            (DRIVE, 0.0),
+            ([(-60.0, 60.0), (90.0, 0.0)], 80.0),
+            ([(30.0, 70.0), (-90.0, -10.0)], -80.0),
+        ] {
+            let mut p = Phone::default();
+            let mut read = |at: f64, (alpha, beta): (f32, f32)| {
+                let r = Reading {
+                    at,
+                    alpha,
+                    beta,
+                    gamma: 0.0,
+                };
+                let struck = p.read(r, Hand::Right);
+                if at == 0.0 {
+                    assert!(p.aim());
+                }
+                struck
+            };
+            read(0.0, (0.0, 0.0));
+            let first = (0..90).find_map(|i| {
+                let t = f64::from(i) * FRAME;
+                let k = ((t - 0.5) / 0.2).clamp(0.0, 1.0) as f32;
+                let [a, b] = path;
+                let to = (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k);
+                read(1.0 + t, to).map(|s| (s, t - 0.5))
+            });
+            let (s, took) = first.expect("a swing");
+            assert!(!s.settled && took < 0.12, "{path:?} {took}");
+            let Key::Toward { left, .. } = s.swing.key else {
+                panic!("a phone swings the bat some way");
+            };
+            assert!((f32::from(left) - way).abs() < 35.0, "{path:?} {left}");
+        }
+    }
+
+    #[test]
     fn a_slow_swing_plays_soft() {
         let s = swung(&DRIVE, 0.4, Hand::Right);
         assert_eq!(s.len(), 1, "{s:?}");
@@ -570,7 +642,7 @@ mod tests {
                     beta,
                     gamma: 0.0,
                 };
-                out = out.or(p.read(r, Hand::Right));
+                out = out.or(p.read(r, Hand::Right).filter(|s| s.settled));
             };
             read(&mut p, 0.0, 0.0);
             assert!(p.aim());
@@ -606,7 +678,7 @@ mod tests {
                     beta: if i == 0 { 0.0 } else { 120.0 - 160.0 * k },
                     gamma: grip + gamma * k,
                 };
-                out = out.or(p.read(r, hand));
+                out = out.or(p.read(r, hand).filter(|s| s.settled));
                 if i == 0 {
                     assert!(p.aim());
                 }

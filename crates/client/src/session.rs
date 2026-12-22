@@ -25,7 +25,8 @@ pub enum Input {
         key: Key,
         soft: bool,
     },
-    /// A shot swung with a phone, and how.
+    /// A shot swung with a phone, and how. Told of again with the same
+    /// time, it is the same swing, better known.
     Swung {
         key: Key,
         soft: bool,
@@ -107,11 +108,15 @@ pub enum Batting {
 }
 
 /// How long after a phone starts to swing its bat starts down, in seconds,
-/// were the phone's word instant: so that by the time the swing is told of,
-/// about 0.2 s on, the ball is not yet at the bat. What the word takes to
+/// were the phone's word instant: so that when the swing is first told of,
+/// about 0.12 s on, the ball is not yet at the bat, and is only just there
+/// when the swing is through and told of again. What the word takes to
 /// come is added, up to `MOST_WAIT`. The timing slider runs this much ahead.
-const PHONE_SWING: f32 = 0.12;
+const PHONE_SWING: f32 = 0.09;
 const MOST_WAIT: f32 = 0.2;
+/// How long after the bat meets the ball a phone's swing can still change
+/// how it was hit, in seconds: the ball has hardly left.
+const STILL: f32 = 0.05;
 
 /// How long a phone batter practises before the first ball, in seconds.
 pub const PRACTICE: f64 = 20.0;
@@ -177,6 +182,8 @@ pub struct Session {
     pub batting: Batting,
     /// How long a phone's word takes to come, in seconds.
     word: f32,
+    /// When the phone's swing being played began.
+    swung: Option<f64>,
     /// How Player 1 and Player 2 bat. One player bats the first way.
     pub hands: [Hand; 2],
     pub format: Format,
@@ -250,6 +257,7 @@ impl Session {
             backlift: Backlift::Timed,
             by_hand: true,
             word: 0.0,
+            swung: None,
             pulled: None,
             learned: false,
             ticked: 0.0,
@@ -295,13 +303,16 @@ impl Session {
 
     /// Swings at nothing, from now, so that the whole of it is seen, though
     /// it is told of late.
-    fn try_out(&mut self, key: Key, soft: bool, how: Manner) {
+    fn try_out(&mut self, key: Key, soft: bool, how: Manner, again: bool) {
         let hand = self.stance.hand;
         let shot = Shot {
             key,
             soft,
             how,
-            pressed: self.ball_time(self.ticked),
+            pressed: match self.shot {
+                Some(s) if again => s.pressed,
+                _ => self.ball_time(self.ticked),
+            },
         };
         self.shot = Some(shot);
         let name = match key.plain(hand) {
@@ -421,14 +432,19 @@ impl Session {
             (Phase::Menu, Input::Go) => self.start(now),
             (Phase::Practice { .. }, Input::Go) => self.next_ball(now),
             (Phase::Practice { .. }, Input::Swung { key, soft, how }) => {
-                self.try_out(key, soft, how);
+                let again = self.swung.replace(now) == Some(now);
+                self.try_out(key, soft, how, again);
             }
             (Phase::Replay { .. }, Input::Go) => self.next_ball(now),
             (Phase::Ball, Input::Nudge(x, z)) if self.played.is_none() => self.step_to.nudge(x, z),
             (Phase::Ball, Input::Shot { key, soft }) => {
                 self.shoot(key, soft, Manner::FULL, t + self.ahead(), now);
             }
-            (Phase::Ball, Input::Swung { key, soft, how }) if t > -0.3 => {
+            (Phase::Ball, Input::Swung { key, soft, how }) if self.swung == Some(now) => {
+                self.settle(key, soft, how);
+            }
+            (Phase::Ball, Input::Swung { key, soft, how }) if t > -0.3 && self.played.is_none() => {
+                self.swung = Some(now);
                 // The bat can't meet a ball that had gone by when the swing
                 // was told of: it comes down after it.
                 let told = self.ball_time(self.ticked);
@@ -446,6 +462,31 @@ impl Session {
                 self.shoot(key, soft, how, shot.pressed, now);
             }
             _ => {}
+        }
+    }
+
+    /// Plays the phone's swing again as it turned out, from the same press,
+    /// unless the ball is away or it would no longer hit.
+    fn settle(&mut self, key: Key, soft: bool, how: Manner) {
+        let (Some(was), Some(played)) = (self.shot, &self.played) else {
+            return;
+        };
+        let told = self.ball_time(self.ticked);
+        if played.bat.is_none_or(|at| told > at + STILL) {
+            return;
+        }
+        let shot = Shot {
+            key,
+            soft: soft || key.nudges(self.stance.hand),
+            how,
+            pressed: was.pressed,
+        };
+        let mut innings = self.before.clone();
+        let played = innings.play(&self.delivery, self.stance, Some(shot));
+        if played.bat.is_some_and(|at| told <= at + STILL) {
+            self.innings = innings;
+            self.shot = Some(shot);
+            self.played = Some(played);
         }
     }
 
@@ -1093,9 +1134,9 @@ mod tests {
         // a swing until it is told of, and whether it hits: next to the
         // game, then far off, then after a hitch.
         for (word, delay, hits) in [
-            (0.0, 0.2, true),
-            (0.1, 0.3, true),
-            (0.2, 0.4, true),
+            (0.0, 0.12, true),
+            (0.1, 0.22, true),
+            (0.2, 0.32, true),
             (0.0, 0.5, false),
         ] {
             let mut s = Session::new(5);
@@ -1121,6 +1162,36 @@ mod tests {
             if let Some(hit) = hit {
                 assert!(hit > s.ball_time(now), "the bat is seen to come down");
             }
+        }
+    }
+
+    #[test]
+    fn a_phone_swing_settles_until_the_ball_is_away() {
+        for (delay, lofts) in [(0.2, true), (0.5, false)] {
+            let mut s = Session::new(5);
+            s.input(Input::Batting(Batting::Phone), 0.0);
+            s.input(Input::Go, 0.0);
+            s.input(Input::Go, 0.0);
+            let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
+            let start = ideal - s.ahead();
+            let swung = |long| Input::Swung {
+                key: Key::Toward { left: 0, long },
+                soft: false,
+                how: Manner::FULL,
+            };
+            let at = s.release + f64::from(start);
+            let mut now = s.release;
+            for (wait, long) in [(0.12, false), (delay, true)] {
+                while s.ball_time(now) < start + wait {
+                    now += 1.0 / 60.0;
+                    s.tick(now);
+                }
+                s.input(swung(long), at);
+            }
+            let hand = s.stance.hand;
+            assert_eq!(s.shot.unwrap().key.lofts(hand), lofts, "after {delay}");
+            assert!(s.played.as_ref().unwrap().bat.is_some());
+            assert_eq!(s.innings.balls, 1, "one ball, however often told");
         }
     }
 
