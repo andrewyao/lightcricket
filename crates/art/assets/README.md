@@ -14,5 +14,5 @@
   clothes and kit are Mint's Cricket Player Character, Cricket Helmet and
   Cricket Pads (<https://mint.gg/free-3d-models/collection/cricket>), CC0
   1.0, on the man's skeleton, with the man's head and trousers.
-  `scripts/bake-batter.sh` fetches them and adds him. It also bakes his
-  gloves, `../src/gloves.bin`, which ship inside the wasm.
+  `scripts/bake-batter.sh` fetches them and adds him. It also models his
+  gloves in `../src/gloves.bin`, which ship inside the wasm; those are our own.

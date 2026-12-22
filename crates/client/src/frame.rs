@@ -89,7 +89,12 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         .and_then(|p| p.stroked)
         .and_then(|s| s.hit)
         .map(|h| (h.point, h.at));
-    let (pose, body) = swing::play(&m.stance, m.shot, met, m.backlift, m.t);
+    let play = if m.first_person {
+        swing::play_within
+    } else {
+        swing::play
+    };
+    let (pose, body) = play(&m.stance, m.shot, met, m.backlift, m.t);
     instances.extend(bat(&pose));
 
     let field = m.delivery.field;
@@ -102,9 +107,9 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         people::batter(&m.stance, &pose, &body)
     };
     let striker = people::dressed(striker, m.sides.batting.strip());
-    people::cuffs(&mut instances, &striker, &pose);
-    let holds = pose.held(m.stance.hand).map(|p| (p, pose.along));
-    models.extend(people::gloves(&striker, holds));
+    let gloves = people::grip(&striker, &pose, m.stance.hand);
+    people::cuffs(&mut instances, &striker, &gloves);
+    models.extend(gloves);
     figures.push(striker);
     Scene {
         instances,
@@ -201,7 +206,7 @@ pub fn head_moved(m: &Moment) -> Vec3 {
         .and_then(|p| p.stroked)
         .and_then(|s| s.hit)
         .map(|h| (h.point, h.at));
-    let (pose, body) = swing::play(&m.stance, m.shot, met, m.backlift, m.t);
+    let (pose, body) = swing::play_within(&m.stance, m.shot, met, m.backlift, m.t);
     let moved = people::head_moved(&m.stance, &pose, &body);
     // Look around the gloves as the hands rise in a drive's follow-through.
     let Some(bat) = m.played.and_then(|p| p.bat) else {
@@ -308,7 +313,11 @@ pub fn build(
                 played: Some(p),
                 stance,
                 shot,
-                backlift: Backlift::Timed,
+                // As far up as the player had it, lifted in good time.
+                backlift: match session.backlift {
+                    Backlift::Timed => Backlift::Timed,
+                    Backlift::Held(lift) => Backlift::Held(lift * Backlift::Timed.at(t)),
+                },
                 t,
                 first_person: false,
                 sides: session.sides,

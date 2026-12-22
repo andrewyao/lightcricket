@@ -10,7 +10,7 @@ use glam::{Quat, Vec3};
 use game::shot::{self, Shot, Stroke};
 use game::stance::Stance;
 
-use crate::kit::BatPose;
+use crate::kit::{BatPose, TOE};
 
 /// One moment of the bat: its grip, and the way it points to the toe.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -26,13 +26,17 @@ const fn key(grip: [f32; 3], along: [f32; 3]) -> Key {
     }
 }
 
-/// Waiting for the ball: the hands by the front thigh, the bat grounded
-/// in front of the toes.
-pub const GUARD_GRIP: Vec3 = Vec3::new(0.13, 0.78, 1.12);
+/// Waiting for the ball: the hands at the waist, the bat already up and
+/// out to the off side.
+pub const GUARD_GRIP: Vec3 = Vec3::new(-0.098, 0.928, 0.841);
+pub const GUARD_ALONG: Vec3 = Vec3::new(-0.714, 0.617, -0.331);
 const GUARD: Key = Key {
     grip: GUARD_GRIP,
-    along: Vec3::new(-0.11, -0.97, 0.2),
+    along: GUARD_ALONG,
 };
+/// The way the waiting bat's face looks, near enough: up and toward the
+/// bowler, which puts the top hand over the handle.
+const GUARD_FACE: Vec3 = Vec3::new(0.0, 1.0, 1.0);
 
 /// Seconds the bat takes to come down from ready to the ball, given time.
 const DOWNSWING: f32 = 0.4;
@@ -69,16 +73,16 @@ impl Backlift {
     }
 
     /// The bat before it is swung.
-    fn bat(self, t: f32) -> Key {
+    fn bat(self, guard: Key, t: f32) -> Key {
         // Tapping at the crease while the bowler runs in.
         if self == Backlift::Timed && t < LIFT.0 {
             let tap = (t * 5.0).sin().max(0.0) * 0.06;
             return Key {
-                grip: GUARD.grip + Vec3::Y * tap,
-                along: GUARD.along,
+                grip: guard.grip + Vec3::Y * tap,
+                along: guard.along,
             };
         }
-        mix(GUARD, READY, self.at(t))
+        mix(guard, READY, self.at(t))
     }
 }
 
@@ -189,13 +193,13 @@ impl Body {
     }
 }
 
-/// Side-on at the crease, the chest opened toward the bowler, bent over
-/// the bat, knees flexed.
+/// Side-on at the crease, bent well forward from the waist over legs
+/// nearly straight.
 pub const STANCE: Body = Body::new(
-    [0.0; 3],
-    [-0.21, 0.0, 0.0],
-    [0.0; 3],
-    [0.0, 1.1, 0.35, 0.25],
+    [0.0, 0.0, -0.007],
+    [-0.218, 0.0, -0.031],
+    [0.037, 0.0, -0.018],
+    [-0.051, 0.539, 0.831, 0.062],
 );
 /// As the ball is bowled: a small step back and across, weight on the
 /// balls of the feet.
@@ -203,8 +207,51 @@ const TRIGGER: Body = Body::new(
     [-0.04, 0.0, 0.0],
     [-0.27, 0.0, -0.05],
     [-0.04, 0.0, -0.02],
-    [0.04, 0.63, 0.42, 0.21],
+    [0.04, 0.63, 0.68, 0.09],
 );
+/// The stance in first person, whose eyes are at `Stance::eyes`: the
+/// chest opened to the bowler, to keep the sleeves out of sight.
+pub const LOOKING: Body = Body::new(
+    [0.0; 3],
+    [-0.21, 0.0, 0.0],
+    [0.0; 3],
+    [0.0, 1.1, 0.35, 0.25],
+);
+
+/// How the batter waits: the bat, the stance, and the trigger movement.
+struct Waits {
+    guard: Key,
+    face: Vec3,
+    stance: Body,
+    trigger: Body,
+}
+
+/// Seen from outside.
+const OUTSIDE: Waits = Waits {
+    guard: GUARD,
+    face: GUARD_FACE,
+    stance: STANCE,
+    trigger: TRIGGER,
+};
+/// Seen by the batter, with the bat held forward.
+const WITHIN: Waits = Waits {
+    guard: key([0.13, 0.78, 1.12], [-0.11, -0.97, 0.2]),
+    face: Vec3::Z,
+    stance: LOOKING,
+    trigger: Body {
+        lean: 0.42,
+        crouch: 0.21,
+        ..TRIGGER
+    },
+};
+
+impl Waits {
+    /// The body while the ball comes: in the stance, then the trigger
+    /// movement as the bowler gathers.
+    fn body(&self, t: f32) -> Body {
+        self.stance.mix(self.trigger, Backlift::Timed.at(t))
+    }
+}
 
 /// The body as the bat meets the ball.
 fn at_contact(stroke: Stroke) -> Body {
@@ -283,6 +330,13 @@ fn sweet(stroke: Stroke) -> Vec3 {
     let spec = stroke.spec();
     let m = spec.bat[1];
     Vec3::new(m.x, m.y, spec.contact_z)
+}
+
+/// How far down the bat a ball at `point` is met, the bat pointing
+/// `through`: its middle, or nearer the toe where that would be in the turf.
+fn meets(point: Vec3, through: Vec3) -> f32 {
+    let room = (point.y - 0.03).max(0.0) / (-through.y).max(0.01);
+    MIDDLE.max(TOE - room)
 }
 
 fn smooth(x: f32) -> f32 {
@@ -383,9 +437,34 @@ pub fn play(
     backlift: Backlift,
     t: f32,
 ) -> (BatPose, Body) {
-    let idle = |t: f32| backlift.bat(t);
+    played(&OUTSIDE, stance, shot, met, backlift, t)
+}
+
+/// `play` as the batter sees it, for `people::batter_within`.
+pub fn play_within(
+    stance: &Stance,
+    shot: Option<(Shot, Stroke)>,
+    met: Option<(Vec3, f32)>,
+    backlift: Backlift,
+    t: f32,
+) -> (BatPose, Body) {
+    played(&WITHIN, stance, shot, met, backlift, t)
+}
+
+fn played(
+    waits: &Waits,
+    stance: &Stance,
+    shot: Option<(Shot, Stroke)>,
+    met: Option<(Vec3, f32)>,
+    backlift: Backlift,
+    t: f32,
+) -> (BatPose, Body) {
+    let guard = waits.guard;
+    let facing = waits.face.reject_from(guard.along).normalize();
+    let waiting = |t: f32| waits.body(t);
+    let idle = |t: f32| backlift.bat(guard, t);
     let (local, body, face_way) = match shot {
-        None => (idle(t), waiting(t), carry(GUARD, idle(t), Vec3::Z)),
+        None => (idle(t), waiting(t), carry(guard, idle(t), facing)),
         Some((shot, stroke)) => {
             let lead = shot::lead(stroke);
             let point = met.map_or(sweet(stroke), |(p, _)| stance.local(p));
@@ -400,7 +479,7 @@ pub fn play(
             let line = point.x - sweet(stroke).x;
             let through = (through(stroke) + Vec3::X * line * 1.3).normalize();
             let contact = Key {
-                grip: point - through * MIDDLE,
+                grip: point - through * meets(point, through),
                 along: through,
             };
             let mut hit = at_contact(stroke);
@@ -427,7 +506,7 @@ pub fn play(
             } else if s < 0.42 {
                 hit.mix(done, smooth(s / 0.42))
             } else {
-                stride(done, STANCE, (s - 0.92) / 0.74)
+                stride(done, waits.stance, (s - 0.92) / 0.74)
             };
             let start = idle(off);
             let load = approach(stroke, contact);
@@ -448,9 +527,9 @@ pub fn play(
                 )
             } else {
                 // Down past the body, wherever it has got to by then.
-                let home = stride(done, STANCE, (1.26 - 0.92) / 0.74).shift;
+                let home = stride(done, waits.stance, (1.26 - 0.92) / 0.74).shift;
                 let down = moved(extension, home - hit.shift);
-                curve([(0.92, high), (1.26, down), (1.66, GUARD)], s)
+                curve([(0.92, high), (1.26, down), (1.66, guard)], s)
             };
             // As the blade passes vertical its toe must still clear the
             // turf. Let the high hands drop the last few inches late.
@@ -463,11 +542,11 @@ pub fn play(
             let face = Vec3::new(yaw.sin(), 0.0, yaw.cos())
                 .reject_from_normalized(through)
                 .normalize();
-            let lifted = carry(GUARD, start, Vec3::Z);
+            let lifted = carry(guard, start, facing);
             let loaded = carry(contact, load, face);
             let out = carry(contact, extension, face);
             let face = if t < off {
-                carry(GUARD, bat, Vec3::Z)
+                carry(guard, bat, facing)
             } else if s < release {
                 carry(start, bat, lifted).slerp(
                     carry(load, bat, loaded),
@@ -479,7 +558,7 @@ pub fn play(
                 carry(extension, bat, out)
             } else {
                 carry(extension, bat, out)
-                    .slerp(carry(GUARD, bat, Vec3::Z), smooth((s - 1.26) / 0.4))
+                    .slerp(carry(guard, bat, facing), smooth((s - 1.26) / 0.4))
             };
             (bat, body, face)
         }
@@ -490,12 +569,6 @@ pub fn play(
         face: stance.hand.mirror(face_way),
     };
     (pose, body)
-}
-
-/// The body while the ball comes: in the stance, then the trigger
-/// movement as the bowler gathers.
-fn waiting(t: f32) -> Body {
-    STANCE.mix(TRIGGER, Backlift::Timed.at(t))
 }
 
 #[cfg(test)]
@@ -589,17 +662,16 @@ mod tests {
     }
 
     #[test]
-    fn the_bat_waits_at_the_crease_then_lifts_ready_before_the_release() {
+    fn the_bat_waits_up_and_out_to_the_off_side_then_lifts_ready_by_the_release() {
         let stance = Stance::new(Hand::Left);
         let early = bat(&stance, None, None, Backlift::Timed, -2.0);
-        assert!(early.grip.x < 0.0, "a left-hander's bat is on their side");
-        assert!(
-            (early.grip + early.along * 0.7).y < 0.2,
-            "grounded in the run-up"
-        );
+        let [grip, toe] = [0.0, TOE].map(|u| stance.local(early.grip + early.along * u));
+        assert!(toe.y > grip.y + 0.4, "up: {toe}");
+        assert!(toe.x < grip.x - 0.4, "to a left-hander's off side: {toe}");
+        assert!(toe.z < grip.z, "not out toward the bowler: {toe}");
         let ready = bat(&stance, None, None, Backlift::Timed, 0.0);
         assert!(ready.along.y > 0.5, "raised behind by the release");
-        assert!(ready.grip.y > early.grip.y + 0.25);
+        assert!(ready.grip.y > early.grip.y + 0.1);
     }
 
     #[test]
@@ -647,7 +719,7 @@ mod tests {
         for k in 0..=10 {
             let t = 0.3 + lead * k as f32 / 10.0;
             let toe = bat(&stance, Some((shot, stroke)), None, Backlift::Timed, t);
-            let toe = (toe.grip + toe.along * 0.85).y;
+            let toe = (toe.grip + toe.along * TOE).y;
             assert!(toe <= last + 0.03, "the toe only falls: {toe} after {last}");
             last = toe;
         }
@@ -680,7 +752,7 @@ mod tests {
                 let met = Some((met, at));
                 bat(&stance, Some((shot, stroke)), met, Backlift::Held(lift), t)
             };
-            let toe = |p: BatPose| (p.grip + p.along.normalize() * 0.85).y;
+            let toe = |p: BatPose| (p.grip + p.along.normalize() * TOE).y;
             for lift in [0.0, 1.0 / 3.0, 0.7] {
                 let p = pose(lift, at);
                 let middle = p.grip + p.along.normalize() * MIDDLE;

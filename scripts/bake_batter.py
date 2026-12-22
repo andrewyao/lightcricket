@@ -1,14 +1,14 @@
-"""Bakes the batter: the second body in figures.bin, and the gloves in gloves.bin.
+"""Bakes the batter: the second body in figures.bin.
 
 Run it through scripts/bake-batter.sh, which fetches the models.
 
-    blender -b -P bake_batter.py -- figures.bin <models dir> gloves.bin
+    blender -b -P bake_batter.py -- figures.bin <models dir>
 
 The shirt, arms and shoes are Mint's cricket player, the helmet and pads
 Mint's own, and the head and trousers the man already in figures.bin. All of
 it is one mesh on the man's skeleton and bones, so whatever poses him poses
-the batter. The player's hands were modelled holding a bat: one becomes both
-gloves, which the game fixes to the bat's handle.
+the batter. The player's hands and bat are cut off: bake_gloves.py models the
+gloves, which the game fixes to its own bat's handle.
 """
 
 import struct
@@ -396,9 +396,8 @@ def mend_shirt(player, off_body):
     return np.concatenate([off_body, np.zeros(len(used), bool)])
 
 
-def glove_of(player):
-    """The hand on the bat, off it: its triangles, and its points in metres
-    in the handle's frame, +Y toward the blade and +Z toward the wrist."""
+def hand_and_bat(player):
+    """The points of the hand on the bat, its cuff, and the bat."""
     x, y, z = player.pos.T
     wood = (player.saturation > 0.35) & (y < -0.05) & (y > -0.52) & (x > 0.13)
     middle = player.pos[wood].mean(0)
@@ -415,46 +414,7 @@ def glove_of(player):
     hand = loose[piece[loose[:, 0]] == np.bincount(piece[inside]).argmax()]
     off_body = bat | cuff
     off_body[hand] = True
-
-    centre = player.pos[np.unique(hand)].mean(0)
-    origin = middle + along * ((centre - middle) @ along)
-    wrist = player.pos[cuff & (x > 0)].mean(0) - origin
-    wrist -= along * (wrist @ along)
-    wrist /= np.linalg.norm(wrist)
-    frame = np.stack([np.cross(along, wrist), along, wrist], 1)
-    pos = (player.pos - origin) @ frame * SCALE * METRES
-    stub = (pos[:, 1] < -0.06) | (pos[:, 1] > 0.075) | ((player.luma < 0.45) & (from_axis < 0.04))
-    hand = hand[~stub[hand].any(1)]
-    piece = player.pieces(hand)
-    hand = hand[piece[hand[:, 0]] == np.bincount(piece[hand[:, 0]]).argmax()]
-    return hand, pos, player.normal @ frame, off_body
-
-
-def write_gloves(path, player, hand, pos, normal):
-    used, tris = compact(hand)
-    uv = player.uv[used]
-    lo, size = uv.min(0), np.ptp(uv, axis=0).max() * 1.001
-    side = len(player.image)
-    x, y = (lo * side).astype(int)
-    n = int(np.ceil(size * side)) + 1
-    grey = np.repeat((player.image @ LUMA)[..., None], 3, 2)
-    mean = grey[texels(player.uv, hand, side)].mean()
-    image = np.where(texels(player.uv, hand, side, 3)[..., None], grey, mean)
-    crop = np.full((n, n, 3), mean)
-    part = image[y : y + n, x : x + n]
-    crop[: part.shape[0], : part.shape[1]] = part
-    uv = (uv * side - [x, y]) / n
-    layer = png(resized(crop, 128))
-    out = [b"LSPR", struct.pack("<IHB", 1, 128, 1), struct.pack("<I", len(layer)), layer, b"\2"]
-    form = np.dtype([("pos", "<f4", 3), ("normal", "i1", 4), ("uv", "<f4", 2), ("extra", "u1", 4)])
-    for name, mirror, order in (("glove-l", 1, [0, 1, 2]), ("glove-r", -1, [0, 2, 1])):
-        v = np.zeros(len(used), form)
-        v["pos"], v["uv"], v["extra"] = pos[used] * [mirror, 1, 1], uv, [0, 255, 0, 0]
-        v["normal"][:, :3] = np.round(normal[used] * [mirror, 1, 1] * 127)
-        t = tris[:, order].astype("<u2")
-        out += [bytes([len(name)]), name.encode(), struct.pack("<I", len(v)), v.tobytes(), struct.pack("<I", t.size), t.tobytes()]
-    path.write_bytes(b"".join(out))
-    print(f"gloves: {len(used)} vertices each, {path.stat().st_size} bytes")
+    return off_body
 
 
 def add_player(body, man, player, off_body, to_bind, arm):
@@ -580,13 +540,10 @@ def add_pads(body, man, pads):
 
 
 def main():
-    figures, models, gloves = map(Path, sys.argv[sys.argv.index("--") + 1 :])
+    figures, models = map(Path, sys.argv[sys.argv.index("--") + 1 :])
     man = Man(figures)
     player = Model(models / "cricket-player-character.glb")
-    hand, pos, normal, off_body = glove_of(player)
-    write_gloves(gloves, player, hand, pos, normal)
-
-    off_body = mend_shirt(player, off_body)
+    off_body = mend_shirt(player, hand_and_bat(player))
     to_bind, arm = player_joints(man)
     body = Body(len(man.parent))
     add_player(body, man, player, off_body, to_bind, arm)

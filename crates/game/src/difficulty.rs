@@ -69,7 +69,7 @@ impl Difficulty {
                 window: 0.120,
                 reach: 0.12,
                 sigma: 0.10,
-                misread: 0.028,
+                misread: 0.024,
                 sweet: 0.05,
                 beaten: 0.07,
                 perfect: 0.004,

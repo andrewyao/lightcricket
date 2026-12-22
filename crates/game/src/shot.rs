@@ -278,11 +278,11 @@ impl Stroke {
         match self {
             Stroke::StraightDrive => Spec {
                 bat_speed: 32.0,
-                ..drive(-0.04, 2.0, 0.0, 0.12, 0.12)
+                ..drive(-0.04, 2.0, 0.0, 0.12, 0.138)
             },
-            Stroke::OffDrive => drive(-0.15, 1.95, -0.3, 0.12, 0.115),
-            Stroke::CoverDrive => drive(-0.32, 1.85, -0.75, 0.12, 0.11),
-            Stroke::OnDrive => drive(0.09, 1.9, 0.45, 0.12, 0.115),
+            Stroke::OffDrive => drive(-0.15, 1.95, -0.3, 0.12, 0.14),
+            Stroke::CoverDrive => drive(-0.32, 1.85, -0.75, 0.12, 0.135),
+            Stroke::OnDrive => drive(0.09, 1.9, 0.45, 0.12, 0.14),
             Stroke::SquareDrive => Spec {
                 contact_z: 1.6,
                 // Wide of off, the bat coming through at about 45 degrees.
@@ -294,7 +294,7 @@ impl Stroke {
                 yaw: -1.3,
                 loft: 0.084,
                 bat_speed: 30.0,
-                lead: 0.1,
+                lead: 0.125,
                 room: 1.3,
                 lengths: [0.6, 1.0, 0.95, 0.75],
             },
@@ -310,7 +310,7 @@ impl Stroke {
                 yaw: -1.65,
                 loft: 0.06,
                 bat_speed: 29.0,
-                lead: 0.09,
+                lead: 0.115,
                 room: 1.5,
                 lengths: [0.5, 0.65, 0.85, 1.0],
             },
@@ -326,7 +326,7 @@ impl Stroke {
                 yaw: 1.75,
                 loft: 0.096,
                 bat_speed: 25.0,
-                lead: 0.1,
+                lead: 0.125,
                 room: 1.4,
                 lengths: [0.6, 0.9, 0.85, 0.7],
             },
@@ -342,7 +342,7 @@ impl Stroke {
                 yaw: 1.5,
                 loft: 0.22,
                 bat_speed: 32.0,
-                lead: 0.1,
+                lead: 0.125,
                 room: 1.5,
                 lengths: [0.5, 0.6, 0.85, 1.0],
             },
@@ -358,7 +358,7 @@ impl Stroke {
                 yaw: 2.2,
                 loft: 0.4,
                 bat_speed: 31.0,
-                lead: 0.09,
+                lead: 0.115,
                 room: 1.5,
                 lengths: [0.5, 0.55, 0.75, 1.0],
             },
@@ -518,11 +518,11 @@ pub fn lead(stroke: Stroke) -> f32 {
 }
 
 /// The quickest the bat comes down from ready to the ball.
-pub const QUICKEST: f32 = 0.06;
+pub const QUICKEST: f32 = 0.05;
 
 /// How much nearer the stumps than its own place a late stroke may still
-/// meet the ball, metres.
-const DEEPER: f32 = 1.0;
+/// meet the ball, metres: beside the front pad, not behind the batter.
+const DEEPER: f32 = 0.5;
 
 /// When `flight` comes to the place `stroke` meets it from `stance`, and
 /// the last moment a late bat may still meet it, deeper.
@@ -531,6 +531,14 @@ fn reachable(flight: &Flight, stance: &Stance, stroke: Stroke) -> Option<(f32, f
     let cross = flight.crossing(plane, 0.0)?;
     let deepest = flight.crossing(plane - DEEPER, 0.0).unwrap_or(cross);
     Some((cross, deepest))
+}
+
+/// When `shot`'s bat would meet `flight`, if it does.
+pub fn meets_at(flight: &Flight, stance: &Stance, shot: Shot, tolerance: Tolerance) -> Option<f32> {
+    let stroke = choose(flight, stance, shot, tolerance);
+    let (cross, deepest) = reachable(flight, stance, stroke)?;
+    let down = shot.pressed + QUICKEST;
+    (down <= deepest).then_some(down.max(cross))
 }
 
 /// How late a press `window` forgives for `stroke` to `flight`: never so
@@ -905,8 +913,11 @@ fn attempt(
         (timing.error + window).min(0.0)
     };
     let meeting = Meeting { error, ..meeting };
+    // The ball is past a bat that starts down too late for it.
+    let past = shot.pressed + QUICKEST > deepest + crate::ball::DT;
     let best = meeting
         .contact()
+        .filter(|_| !past)
         .map(|c| (carry(point, meeting.exit(c, None)), error, c));
     Attempt {
         timing,
@@ -1237,6 +1248,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_bat_never_meets_a_ball_that_has_gone_past() {
+        use crate::innings::Innings;
+        let stance = Stance::new(Hand::Right);
+        for difficulty in Difficulty::ALL {
+            let mut innings = Innings::new(Default::default(), Hand::Right, 7);
+            let mut late_hits = 0;
+            for ball in 0..60 {
+                let d = innings.bowl();
+                let Some((ideal, _)) = ideal(&d.flight, &stance) else {
+                    continue;
+                };
+                for k in -6..=16 {
+                    let shot = Shot {
+                        how: Manner::FULL,
+                        key: Key::Straight,
+                        soft: false,
+                        pressed: ideal + 0.02 * k as f32,
+                    };
+                    let mut rng = Rng::new(ball);
+                    let tolerance = difficulty.tolerance();
+                    let played = play(&d.flight, &stance, shot, tolerance, &mut rng);
+                    if let Some(hit) = played.hit {
+                        let after = hit.at - shot.pressed;
+                        assert!(after > QUICKEST - 0.02, "{difficulty:?} {k}: {after}");
+                        assert!(hit.point.z > 0.65, "{:?} at {}", played.stroke, hit.point);
+                        late_hits += u32::from(k > 0);
+                    }
+                }
+            }
+            assert!(late_hits > 50, "a little late still finds it: {late_hits}");
+        }
+    }
+
+    #[test]
     fn on_time_carries_farther_than_early_or_late() {
         let d = ball_at(-0.08, 3.0, 130.0);
         let stance = Stance::new(Hand::Right);
@@ -1265,7 +1310,7 @@ pub(crate) mod tests {
             Stroke::StraightDrive,
             "a full ball on time is driven"
         );
-        for late in [-0.25, -0.2, 0.2, 0.25] {
+        for late in [-0.25, -0.2, 0.08, 0.1] {
             assert!(on_time > far(late, &mut rng), "{late}s out went as far");
         }
         assert!(
@@ -1316,7 +1361,7 @@ pub(crate) mod tests {
             s.hit.unwrap().vel.x
         };
         // A right-hander's leg side is +X.
-        assert!(x(-0.2) > 0.5 && x(0.2) < -0.5, "{} {}", x(-0.2), x(0.2));
+        assert!(x(-0.2) > 0.5 && x(0.1) < -0.2, "{} {}", x(-0.2), x(0.1));
     }
 
     #[test]

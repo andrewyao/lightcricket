@@ -106,9 +106,10 @@ pub enum Batting {
     Phone,
 }
 
-/// How much longer a ball is waited on when batting with a phone, in
-/// seconds: its swings are told of a little after they are made.
-pub const PHONE_GRACE: f32 = 0.3;
+/// How long after a phone starts to swing its bat starts down, in seconds:
+/// so that by the time the swing is told of, about 0.2 s on, the ball is
+/// not yet at the bat. The timing slider runs this much ahead.
+pub const PHONE_SWING: f32 = 0.1;
 
 /// How long a phone batter practises before the first ball, in seconds.
 pub const PRACTICE: f64 = 20.0;
@@ -422,7 +423,23 @@ impl Session {
             (Phase::Ball, Input::Shot { key, soft }) => {
                 self.shoot(key, soft, Manner::FULL, t, now);
             }
-            (Phase::Ball, Input::Swung { key, soft, how }) => self.shoot(key, soft, how, t, now),
+            (Phase::Ball, Input::Swung { key, soft, how }) if t > -0.3 => {
+                // The bat can't meet a ball that had gone by when the swing
+                // was told of: it comes down after it.
+                let told = self.ball_time(self.ticked);
+                let mut shot = Shot {
+                    key,
+                    soft,
+                    how,
+                    pressed: t + PHONE_SWING,
+                };
+                let tolerance = self.difficulty.tolerance();
+                let met = shot::meets_at(&self.delivery.flight, &self.stance, shot, tolerance);
+                if met.is_none_or(|at| at < told) {
+                    shot.pressed = shot.pressed.max(told);
+                }
+                self.shoot(key, soft, how, shot.pressed, now);
+            }
             _ => {}
         }
     }
@@ -535,15 +552,10 @@ impl Session {
 
     /// When a ball not played at has gone past the bat.
     fn unplayed_by(&self) -> f32 {
-        let by = self
-            .delivery
+        self.delivery
             .flight
             .crossing(-0.3, 0.0)
-            .unwrap_or(self.delivery.flight.end());
-        match self.batting {
-            Batting::Phone => by + PHONE_GRACE,
-            _ => by,
-        }
+            .unwrap_or(self.delivery.flight.end())
     }
 
     fn sounds(&self, t: f32) -> Vec<Sound> {
@@ -728,8 +740,12 @@ impl Session {
         let at = |s: f32| (CENTRE + (s - ideal) * scale).clamp(0.0, 1.0);
         let early = self.difficulty.tolerance().window;
         let late = shot::late_window(&self.delivery.flight, &self.stance, stroke, early);
+        let ahead = match self.batting {
+            Batting::Phone => PHONE_SWING,
+            _ => 0.0,
+        };
         Some(Hint {
-            marker: at(self.ball_time(now)),
+            marker: at(self.ball_time(now) + ahead),
             early: early * scale,
             late: late * scale,
             pressed: self.shot.map(|s| {
@@ -1055,41 +1071,31 @@ mod tests {
     }
 
     #[test]
-    fn a_phone_swing_told_of_late_still_plays_the_ball() {
-        let swing = Input::Shot {
-            key: Key::Toward {
-                left: 0,
-                long: false,
-            },
-            soft: false,
-        };
-        for (batting, played) in [(Batting::Click, false), (Batting::Phone, true)] {
+    fn a_phone_swing_meets_the_ball_only_after_it_is_told_of() {
+        // Seconds from the start of the swing until it is told of: as they
+        // usually come, then after a hitch.
+        for (delay, hits) in [(0.2, true), (0.5, false)] {
             let mut s = Session::new(5);
-            s.input(Input::Batting(batting), 0.0);
+            s.input(Input::Batting(Batting::Phone), 0.0);
             s.input(Input::Go, 0.0);
-            if batting == Batting::Phone {
-                s.input(Input::Go, 0.0);
-            }
-            let by = s
-                .delivery
-                .flight
-                .crossing(-0.3, 0.0)
-                .unwrap_or(s.delivery.flight.end());
+            s.input(Input::Go, 0.0);
+            let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
+            let start = ideal - PHONE_SWING;
             let mut now = s.release;
-            while s.ball_time(now) < by + 0.1 {
+            while s.ball_time(now) < start + delay {
                 now += 1.0 / 60.0;
                 s.tick(now);
             }
-            // Swung on time, told of 0.2 s after the ball went by.
-            let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
-            s.input(swing, s.release + f64::from(ideal));
-            assert_eq!(s.shot.is_some(), played, "{batting:?}");
-            if played {
-                let heard = s.tick(now + 1.0 / 60.0);
-                assert!(
-                    heard.iter().any(|s| matches!(s, Sound::Bat(_))),
-                    "{heard:?}"
-                );
+            let swung = Input::Swung {
+                key: Key::Straight,
+                soft: false,
+                how: Manner::FULL,
+            };
+            s.input(swung, s.release + f64::from(start));
+            let hit = s.played.as_ref().and_then(|p| p.bat);
+            assert_eq!(hit.is_some(), hits, "told of after {delay}");
+            if let Some(hit) = hit {
+                assert!(hit > s.ball_time(now), "the bat is seen to come down");
             }
         }
     }

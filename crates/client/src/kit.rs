@@ -58,7 +58,7 @@ impl BatPose {
     /// Where the top and bottom hands hold it.
     pub fn hands(&self) -> (Vec3, Vec3) {
         let along = self.along.normalize_or(Vec3::NEG_Y);
-        (self.grip - along * 0.06, self.grip + along * 0.06)
+        (self.grip - along * 0.047, self.grip + along * 0.047)
     }
 
     /// Where a `hand`ed batter's left hand holds it, then the right: a
@@ -76,6 +76,13 @@ const WILLOW: [f32; 3] = [0.86, 0.73, 0.52];
 const GRIP: [f32; 3] = [0.1, 0.1, 0.12];
 const NAVY: [f32; 3] = [0.035, 0.085, 0.22];
 
+/// From between the hands to the bat's toe, and back to the handle's top:
+/// 96.5 cm in all, the longest the laws allow.
+pub const TOE: f32 = 0.85;
+const TOP: f32 = 0.115;
+/// Where the blade's shoulders are, from between the hands.
+const SHOULDER: f32 = 0.24;
+
 /// A bat.
 pub fn bat(pose: &BatPose) -> Vec<Instance> {
     let f = pose.frame();
@@ -84,17 +91,17 @@ pub fn bat(pose: &BatPose) -> Vec<Instance> {
     vec![
         oriented(
             Shape::Cylinder,
-            at(-0.02, 0.0),
+            at((SHOULDER + 0.03 - TOP) / 2.0, 0.0),
             f,
-            Vec3::new(0.036, 0.3, 0.036),
+            Vec3::new(0.036, SHOULDER + 0.03 + TOP, 0.036),
             GRIP,
             Material::Fabric,
         ),
         oriented(
             Shape::Rounded,
-            at(0.41, 0.0),
+            at((SHOULDER + TOE) / 2.0, 0.0),
             f,
-            Vec3::new(0.108, 0.56, 0.04),
+            Vec3::new(0.108, TOE - SHOULDER, 0.04),
             WILLOW,
             Material::Plain,
         )
@@ -102,9 +109,9 @@ pub fn bat(pose: &BatPose) -> Vec<Instance> {
         // The spine down the back.
         oriented(
             Shape::Rounded,
-            at(0.44, 0.025),
+            at((SHOULDER + TOE) / 2.0 + 0.03, 0.025),
             f,
-            Vec3::new(0.055, 0.42, 0.03),
+            Vec3::new(0.055, TOE - SHOULDER - 0.14, 0.03),
             WILLOW,
             Material::Plain,
         )
@@ -112,7 +119,7 @@ pub fn bat(pose: &BatPose) -> Vec<Instance> {
         // A maker's sticker on the face.
         oriented(
             Shape::Box,
-            at(0.33, -0.021),
+            at(SHOULDER + 0.2, -0.021),
             f,
             Vec3::new(0.09, 0.16, 0.002),
             NAVY,
@@ -121,7 +128,7 @@ pub fn bat(pose: &BatPose) -> Vec<Instance> {
         .with_surface(surface::DECAL),
         oriented(
             Shape::Rounded,
-            at(0.687, 0.),
+            at(TOE - 0.007, 0.0),
             f,
             Vec3::new(0.108, 0.014, 0.041),
             NAVY,
@@ -214,10 +221,10 @@ mod tests {
         let [x, y, z] = pose.frame();
         assert!(x.cross(y).abs_diff_eq(z, 1e-5));
         assert!(y.dot(z).abs() < 1e-5);
-        // The toe ends about 0.7 below the grip along it.
+        // The toe ends `TOE` below the grip along it.
         let blade = bat(&pose)[1];
         let toe = blade.model.transform_point3(Vec3::new(0.0, 0.5, 0.0));
-        assert!((toe.distance(pose.grip) - 0.69).abs() < 0.02, "{toe}");
+        assert!((toe.distance(pose.grip) - TOE).abs() < 0.02, "{toe}");
     }
 
     #[test]

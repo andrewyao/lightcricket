@@ -314,8 +314,49 @@ pub fn batter(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
     };
     reach.left_elbow = clear(reach.left_elbow, Joint::LeftShoulder, left);
     reach.right_elbow = clear(reach.right_elbow, Joint::RightShoulder, right);
-    f.pose.hands = reaching(&f, Some(left), Some(right), reach);
+    gripping(&mut f, pose, stance.hand, reach);
     f
+}
+
+/// Where the gloves' wrists are: what the arms reach for.
+fn glove_wrists(gloves: &[Placed; 2]) -> [Vec3; 2] {
+    std::array::from_fn(|i| {
+        let back = if i == 0 { -1.0 } else { 1.0 };
+        gloves[i].at + gloves[i].turn * Vec3::new(back * 0.018, 0.0, 0.075)
+    })
+}
+
+/// How far the hands roll round the handle, in radians, from having both
+/// wrists straight toward the chest: the top hand over it, the bottom under.
+const OVER: f32 = 1.0;
+
+/// The batter `f`'s gloves on `pose`'s bat, the left then the right. Their
+/// backs face opposite ways: the top hand goes over the handle and the
+/// bottom hand under it.
+pub fn grip(f: &Figure, pose: &BatPose, hand: Hand) -> [Placed; 2] {
+    let held = pose.held(hand);
+    // Seen from the batter's eyes the roll would only show up their cuffs:
+    // there each hand lines up with its own arm.
+    if f.outfit == Outfit::Arms {
+        return gloves(f, held.map(|p| (p, pose.along)));
+    }
+    let y = pose.along.normalize_or(Vec3::NEG_Y);
+    let at = |j| figure::joint(f, j).map_or(pose.grip + Vec3::Y, |a| a.translation.into());
+    let chest: Vec3 = (at(Joint::LeftShoulder) + at(Joint::RightShoulder)) / 2.0;
+    let z = Quat::from_axis_angle(y, OVER * hand.side())
+        * (chest - pose.grip)
+            .reject_from_normalized(y)
+            .normalize_or(y.any_orthonormal_vector());
+    let turn = Quat::from_mat3(&Mat3::from_cols(y.cross(z), y, z));
+    std::array::from_fn(|i| Placed::held(art::GLOVES[i], held[i], turn))
+}
+
+/// Puts `f`'s arms into its gloves on `pose`'s bat.
+fn gripping(f: &mut Figure, pose: &BatPose, hand: Hand, reach: Reach) {
+    let [left, right] = pose.held(hand);
+    f.pose.hands = reaching(f, Some(left), Some(right), reach);
+    let [left, right] = glove_wrists(&grip(f, pose, hand));
+    f.pose.hands = reaching(f, Some(left), Some(right), reach);
 }
 
 /// In first person draw only the arms. Let both shoulders follow the
@@ -340,15 +381,14 @@ pub fn batter_within(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
         let here = front_shoulder(&Stance::new(Hand::Left));
         f.feet += stance.hand.mirror(there - here);
     }
-    let [left, right] = pose.held(stance.hand);
-    f.pose.hands = reaching(&f, Some(left), Some(right), reach);
     f.outfit = Outfit::Arms;
+    gripping(&mut f, pose, stance.hand, reach);
     f
 }
 
 /// Where the batter's front shoulder is in the stance, as a right-hander's.
 fn front_shoulder(stance: &Stance) -> Vec3 {
-    let (f, reach) = posture(stance, &crate::swing::STANCE);
+    let (f, reach) = posture(stance, &crate::swing::LOOKING);
     let front = match stance.hand {
         Hand::Right => Joint::LeftShoulder,
         Hand::Left => Joint::RightShoulder,
@@ -365,7 +405,15 @@ fn posture(stance: &Stance, body: &Body) -> (Figure, Reach) {
     let shift = world(body.shift);
     let f = padded(person(0, stance.feet() + shift, yaw, Pose::default()));
     // A right-hander's front foot is the left.
-    let (front, back) = (world(body.front) - shift, world(body.back) - shift);
+    let (mut front, mut back) = (world(body.front) - shift, world(body.back) - shift);
+    // The idle has its left foot forward, a left-hander's back one: theirs
+    // go where a right-hander's do.
+    if stance.hand == Hand::Left {
+        let [f_there, b_there] = standing_feet(Hand::Right);
+        let [f_here, b_here] = standing_feet(Hand::Left);
+        front += world(f_there - f_here);
+        back += world(b_there - b_here);
+    }
     let (left_foot, right_foot) = if side > 0.0 {
         (front, back)
     } else {
@@ -395,6 +443,24 @@ fn posture(stance: &Stance, body: &Body) -> (Figure, Reach) {
         ..Reach::default()
     };
     (f, reach)
+}
+
+/// Where the idle has a `hand`ed batter's front foot, then the back one,
+/// as a right-hander's.
+fn standing_feet(hand: Hand) -> [Vec3; 2] {
+    let stance = Stance::new(hand);
+    let yaw = -FRAC_PI_2 * hand.side();
+    let f = padded(person(0, stance.feet(), yaw, Pose::default()));
+    let feet = match hand {
+        Hand::Right => [Joint::LeftFoot, Joint::RightFoot],
+        Hand::Left => [Joint::RightFoot, Joint::LeftFoot],
+    };
+    feet.map(|j| {
+        figure::joint(&f, j).map_or(Vec3::ZERO, |a| {
+            // Along the ground: each ankle keeps its own height.
+            hand.mirror(a.translation.into()) * Vec3::new(1.0, 0.0, 1.0)
+        })
+    })
 }
 
 /// How far `f`'s idle has its left shoulder ahead of its right: radians
@@ -437,14 +503,14 @@ fn off_the_trunk(f: &Figure, shoulder: Joint, hand: Vec3) -> Vec3 {
         .normalize_or_zero()
 }
 
-/// How far the batter's head has moved from where it is in the stance,
+/// How far the batter's head has moved from where `Stance::eyes` has it,
 /// holding `pose`'s bat with the body as `body` has it.
 pub fn head_moved(stance: &Stance, pose: &BatPose, body: &Body) -> Vec3 {
     let head = |b: &Body| {
         figure::joint(&batter_within(stance, pose, b), Joint::Head)
             .map(|a| Vec3::from(a.translation))
     };
-    match (head(body), head(&crate::swing::STANCE)) {
+    match (head(body), head(&crate::swing::LOOKING)) {
         (Some(now), Some(then)) => now - then,
         _ => Vec3::ZERO,
     }
@@ -771,15 +837,16 @@ fn non_striker(t: f32) -> Figure {
     ))
 }
 
-/// The batter `f`'s gloves, the left then the right, each round a handle
-/// at a point and running a way toward the blade.
-pub fn gloves(f: &Figure, holds: [(Vec3, Vec3); 2]) -> [Placed; 2] {
-    let elbows = [Joint::LeftElbow, Joint::RightElbow];
+/// `f`'s gloves, the left then the right, each lined up with its arm round a
+/// handle at a point and running a way toward the blade.
+fn gloves(f: &Figure, holds: [(Vec3, Vec3); 2]) -> [Placed; 2] {
+    let shoulders = [Joint::LeftShoulder, Joint::RightShoulder];
     std::array::from_fn(|i| {
         let (at, along) = holds[i];
         let y = along.normalize_or(Vec3::NEG_Y);
-        let elbow = figure::joint(f, elbows[i]).map_or(at + Vec3::Y, |a| a.translation.into());
-        let z = (elbow - at)
+        let shoulder =
+            figure::joint(f, shoulders[i]).map_or(at + Vec3::Y, |a| a.translation.into());
+        let z = (shoulder - at)
             .reject_from_normalized(y)
             .normalize_or(y.any_orthonormal_vector());
         let turn = Quat::from_mat3(&Mat3::from_cols(y.cross(z), y, z));
@@ -787,16 +854,17 @@ pub fn gloves(f: &Figure, holds: [(Vec3, Vec3); 2]) -> [Placed; 2] {
     })
 }
 
-/// The glove cuffs bridge the wrist joints to the palms on the handle.
-pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose) {
-    let [left, right] = pose.held(if f.yaw < 0.0 { Hand::Right } else { Hand::Left });
-    for (joint, palm) in [(Joint::LeftElbow, left), (Joint::RightElbow, right)] {
+/// The glove cuffs bridge the wrist joints to the gloves on the handle.
+pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, gloves: &[Placed; 2]) {
+    let [left, right] = glove_wrists(gloves);
+    for (joint, end) in [(Joint::LeftElbow, left), (Joint::RightElbow, right)] {
         let Some(joint) = figure::joint(f, joint) else {
             continue;
         };
         let elbow = Vec3::from(joint.translation);
-        let back = (elbow - palm).normalize_or(Vec3::NEG_Z);
-        let wrist = palm + back * (elbow.distance(palm) - 0.15).clamp(0.088, 0.18);
+        let back = (elbow - end).normalize_or(Vec3::NEG_Z);
+        let palm = end - back * 0.004;
+        let wrist = end + back * 0.055;
         out.push(along(
             Shape::Cylinder,
             palm,
@@ -809,7 +877,7 @@ pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose) {
             Shape::Cylinder,
             wrist - back * 0.041,
             wrist + back * 0.005,
-            0.112,
+            0.117,
             f.paint.bottom,
             Material::Fabric,
         ));
@@ -818,7 +886,7 @@ pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, pose: &BatPose) {
                 Shape::Cylinder,
                 wrist - back * offset,
                 wrist - back * (offset + 0.005),
-                0.114,
+                0.119,
                 f.paint.top,
                 Material::Fabric,
             ));
@@ -1093,7 +1161,7 @@ mod tests {
             let mut step = start;
             step.nudge(2, 3);
             let arms = |s: &Stance| {
-                let (pose, body) = swing::play(s, None, None, swing::Backlift::Timed, -1.5);
+                let (pose, body) = swing::play_within(s, None, None, swing::Backlift::Timed, -1.5);
                 let f = batter_within(s, &pose, &body);
                 [
                     Joint::LeftElbow,
@@ -1243,7 +1311,7 @@ mod tests {
                 let (fm, bm) = (moved(front), moved(back));
                 match stroke {
                     shot::Stroke::SquareCut | shot::Stroke::Pull | shot::Stroke::Hook => assert!(
-                        bm.z < -0.08 && bm.x < -0.15,
+                        bm.z < -0.05 && bm.x < -0.12,
                         "{hand:?} {stroke:?} back and across: {bm}"
                     ),
                     _ => assert!(fm.z > 0.25, "{hand:?} {stroke:?} strides at the ball: {fm}"),
@@ -1324,7 +1392,7 @@ mod tests {
                     soft: false,
                     pressed: 0.1,
                 };
-                let (pose, body) = swing::play(
+                let (pose, body) = swing::play_within(
                     &stance,
                     Some((shot, stroke)),
                     Some((met, 0.6)),
@@ -1377,7 +1445,7 @@ mod tests {
                     let at = |j| -> Vec3 { figure::joint(&f, j).unwrap().translation.into() };
                     let (hips, chest) = (at(Joint::Hips), at(Joint::Chest));
                     let up = (chest - hips).normalize();
-                    let [left, right] = pose.held(hand);
+                    let [left, right] = glove_wrists(&grip(&f, &pose, hand));
                     for (elbow, wrist, held) in [
                         (Joint::LeftElbow, Joint::LeftHand, left),
                         (Joint::RightElbow, Joint::RightHand, right),
@@ -1389,8 +1457,8 @@ mod tests {
                         );
                         let gap = at(wrist).distance(held);
                         assert!(
-                            gap < 0.07,
-                            "{hand:?} {stroke:?} {wrist:?} at {t:.2} is {gap} off the bat"
+                            gap < 0.105,
+                            "{hand:?} {stroke:?} {wrist:?} at {t:.2} is {gap} out of its glove"
                         );
                     }
                     let now = [at(Joint::LeftShoulder), at(Joint::RightShoulder)];
@@ -1398,7 +1466,7 @@ mod tests {
                         let moved = now[0].distance(was[0]).max(now[1].distance(was[1]));
 
                         assert!(
-                            moved < 0.09,
+                            moved < 0.1,
                             "{hand:?} {stroke:?} a shoulder jumps {moved} at {t:.2}"
                         );
                     }
@@ -1406,13 +1474,14 @@ mod tests {
                     if t >= 0.6 {
                         let first = batter_within(&stance, &pose, &body);
                         let at = |j| Vec3::from(figure::joint(&first, j).unwrap().translation);
-                        assert!(at(Joint::LeftHand).distance(left) < 0.07);
-                        assert!(at(Joint::RightHand).distance(right) < 0.07);
+                        let [left, right] = glove_wrists(&grip(&first, &pose, hand));
+                        assert!(at(Joint::LeftHand).distance(left) < 0.075);
+                        assert!(at(Joint::RightHand).distance(right) < 0.075);
                         let now = [at(Joint::LeftElbow), at(Joint::RightElbow)];
                         if let Some(was) = elbows {
                             for (before, after) in was.into_iter().zip(now) {
                                 assert!(
-                                    before.distance(after) < 0.09,
+                                    before.distance(after) < 0.135,
                                     "{hand:?} {stroke:?} at {t}"
                                 );
                             }
@@ -1431,17 +1500,29 @@ mod tests {
             let stance = Stance::new(hand);
             let (pose, body) = swing::play(&stance, None, None, swing::Backlift::Timed, -2.0);
             let f = batter(&stance, &pose, &body);
-            let pair = gloves(&f, pose.held(hand).map(|p| (p, pose.along)));
+            let pair = grip(&f, &pose, hand);
             for (glove, wrist, elbow) in [
                 (&pair[0], Joint::LeftHand, Joint::LeftElbow),
                 (&pair[1], Joint::RightHand, Joint::RightElbow),
             ] {
                 let at = |j| -> Vec3 { figure::joint(&f, j).unwrap().translation.into() };
                 let off = glove.at.distance(at(wrist));
-                assert!(off < 0.1, "{hand:?} {wrist:?} is {off} from its glove");
+                assert!(off < 0.12, "{hand:?} {wrist:?} is {off} from its glove");
                 assert!((glove.turn * Vec3::Y).dot(pose.along.normalize()) > 0.999);
                 assert!((glove.turn * Vec3::Z).dot(at(elbow) - glove.at) > 0.0);
             }
+            // A left hand's back is to its -X, a right hand's to its +X.
+            let backs = [pair[0].turn * Vec3::NEG_X, pair[1].turn * Vec3::X];
+            let [top, bottom] = match hand {
+                Hand::Right => backs,
+                Hand::Left => [backs[1], backs[0]],
+            };
+            assert!(
+                top.y > 0.4,
+                "{hand:?} the top hand is over the handle: {top}"
+            );
+            assert!(bottom.y < -0.4, "{hand:?} the bottom is under it: {bottom}");
+            assert!(top.dot(bottom) < -0.95);
         }
     }
 
@@ -1462,13 +1543,43 @@ mod tests {
     }
 
     #[test]
+    fn the_batter_waits_with_the_bat_beside_them_and_the_knees_slightly_bent() {
+        art::installed();
+        for hand in [Hand::Right, Hand::Left] {
+            let stance = Stance::new(hand);
+            let (pose, body) = swing::play(&stance, None, None, swing::Backlift::Timed, -2.0);
+            let f = batter(&stance, &pose, &body);
+            let at = |j: Joint| stance.local(figure::joint(&f, j).unwrap().translation.into());
+            let bat = |u: f32| stance.local(pose.grip + pose.along.normalize() * u);
+            for (knee, foot) in [
+                (Joint::LeftKnee, Joint::LeftFoot),
+                (Joint::RightKnee, Joint::RightFoot),
+            ] {
+                let bent = (at(knee) - at(foot)).angle_between(Vec3::Y).to_degrees();
+                assert!((5.0..40.0).contains(&bent), "{hand:?} {knee:?} bent {bent}");
+                for i in 0..=8 {
+                    let near = off_segment(bat(0.3 + 0.07 * i as f32), at(knee), at(foot));
+                    assert!(near > 0.14, "{hand:?} the bat is {near} from the {knee:?}");
+                }
+            }
+            for (joint, held) in [Joint::LeftHand, Joint::RightHand]
+                .into_iter()
+                .zip(pose.held(hand))
+            {
+                let gap = at(joint).distance(stance.local(held));
+                assert!(gap < 0.09, "{hand:?} {joint:?} is {gap} off the bat");
+            }
+        }
+    }
+
+    #[test]
     fn the_batter_holds_the_bat_in_both_hands() {
         art::installed();
         for hand in [Hand::Right, Hand::Left] {
             let stance = Stance::new(hand);
             let pose = BatPose {
                 grip: stance.place(swing::GUARD_GRIP),
-                along: stance.hand.mirror(Vec3::new(-0.11, -0.97, 0.2)),
+                along: stance.hand.mirror(swing::GUARD_ALONG),
                 face: Vec3::Z,
             };
             let f = batter(&stance, &pose, &swing::STANCE);

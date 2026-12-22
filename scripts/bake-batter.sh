@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Downloads the CC0 cricket models the batter is baked from, checks them
-# against pinned hashes, and bakes him into figures.bin and gloves.bin. Both
-# are committed, so this only needs running to change him. The man already in
-# figures.bin is kept, and a batter already there is replaced.
+# against pinned hashes, bakes him into figures.bin, and models his gloves in
+# gloves.bin. Both are committed, so this only needs running to change him. The
+# man already in figures.bin is kept, and a batter already there is replaced.
 #
 # The models are cached in ~/lightglts/mint. Needs curl, shasum and Blender.
 
@@ -33,4 +33,6 @@ for model in "${MODELS[@]}"; do
 done
 
 blender -b --factory-startup --python-exit-code 1 -P "$ROOT/scripts/bake_batter.py" -- \
-  "$ROOT/crates/art/assets/figures.bin" "$CACHE" "$ROOT/crates/art/src/gloves.bin"
+  "$ROOT/crates/art/assets/figures.bin" "$CACHE"
+blender -b --factory-startup --python-exit-code 1 -P "$ROOT/scripts/bake_gloves.py" -- \
+  "$ROOT/crates/art/src/gloves.bin"

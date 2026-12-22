@@ -125,6 +125,7 @@ Added after the first deploy (2026-12-21):
 - How the phone is swung counts, by level (`Tolerance::manner`): nothing on Easy, half on Medium, in full on Hard. `shot::Manner` holds the bat's speed, the turn of its face (a wrist roll past 20 degrees), and how flat it was swung against the ball's height. A click or a key plays as before.
 - A flick of the wrist is full power. Swinging harder never helps and costs control, and the phone says "Gently!": nobody should swing a phone hard enough to drop it. Keep it so when tuning.
 - A game batted with a phone starts with 20 seconds of practice (`Phase::Practice`): the batter fills the screen, seen from 3 m behind the stumps and 3 m up, plays what the phone swings, and the swing is named. Space or a click starts the game sooner.
+- A swing is told of about 0.2 s after it starts. The bat is taken to start down `PHONE_SWING` after the swing does, and the slider runs that much ahead, so the ball is not yet at the bat when the shot is drawn. A swing told of once the ball has gone by misses it.
 - Every way of batting can be watched in first person or in third (`Person`), from behind the stumps, chosen on the menu or while paused. In third person the camera turns after the ball once it is hit.
 
 Still to do:
