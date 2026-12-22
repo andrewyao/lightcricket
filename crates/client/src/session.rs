@@ -106,10 +106,12 @@ pub enum Batting {
     Phone,
 }
 
-/// How long after a phone starts to swing its bat starts down, in seconds:
-/// so that by the time the swing is told of, about 0.2 s on, the ball is
-/// not yet at the bat. The timing slider runs this much ahead.
-pub const PHONE_SWING: f32 = 0.1;
+/// How long after a phone starts to swing its bat starts down, in seconds,
+/// were the phone's word instant: so that by the time the swing is told of,
+/// about 0.2 s on, the ball is not yet at the bat. What the word takes to
+/// come is added, up to `MOST_WAIT`. The timing slider runs this much ahead.
+const PHONE_SWING: f32 = 0.12;
+const MOST_WAIT: f32 = 0.2;
 
 /// How long a phone batter practises before the first ball, in seconds.
 pub const PRACTICE: f64 = 20.0;
@@ -173,6 +175,8 @@ pub struct Session {
     pub difficulty: Difficulty,
     pub players: Players,
     pub batting: Batting,
+    /// How long a phone's word takes to come, in seconds.
+    word: f32,
     /// How Player 1 and Player 2 bat. One player bats the first way.
     pub hands: [Hand; 2],
     pub format: Format,
@@ -245,6 +249,7 @@ impl Session {
             touch: false,
             backlift: Backlift::Timed,
             by_hand: true,
+            word: 0.0,
             pulled: None,
             learned: false,
             ticked: 0.0,
@@ -421,7 +426,7 @@ impl Session {
             (Phase::Replay { .. }, Input::Go) => self.next_ball(now),
             (Phase::Ball, Input::Nudge(x, z)) if self.played.is_none() => self.step_to.nudge(x, z),
             (Phase::Ball, Input::Shot { key, soft }) => {
-                self.shoot(key, soft, Manner::FULL, t, now);
+                self.shoot(key, soft, Manner::FULL, t + self.ahead(), now);
             }
             (Phase::Ball, Input::Swung { key, soft, how }) if t > -0.3 => {
                 // The bat can't meet a ball that had gone by when the swing
@@ -431,7 +436,7 @@ impl Session {
                     key,
                     soft,
                     how,
-                    pressed: t + PHONE_SWING,
+                    pressed: t + self.ahead(),
                 };
                 let tolerance = self.difficulty.tolerance();
                 let met = shot::meets_at(&self.delivery.flight, &self.stance, shot, tolerance);
@@ -729,6 +734,22 @@ impl Session {
         Some(format!("{batter}{}", d.style.name))
     }
 
+    /// Says how long a phone's word takes to come. The slider must not jump,
+    /// so a ball under way keeps to what it began with.
+    pub fn hears_after(&mut self, word: f32) {
+        if self.phase != Phase::Ball {
+            self.word = word.clamp(0.0, MOST_WAIT);
+        }
+    }
+
+    /// How far ahead of the ball the timing slider runs.
+    fn ahead(&self) -> f32 {
+        match self.batting {
+            Batting::Phone => PHONE_SWING + self.word,
+            _ => 0.0,
+        }
+    }
+
     /// The timing slider, for the whole of a ball.
     pub fn hint(&self, now: f64) -> Option<Hint> {
         if self.phase != Phase::Ball {
@@ -740,12 +761,8 @@ impl Session {
         let at = |s: f32| (CENTRE + (s - ideal) * scale).clamp(0.0, 1.0);
         let early = self.difficulty.tolerance().window;
         let late = shot::late_window(&self.delivery.flight, &self.stance, stroke, early);
-        let ahead = match self.batting {
-            Batting::Phone => PHONE_SWING,
-            _ => 0.0,
-        };
         Some(Hint {
-            marker: at(self.ball_time(now) + ahead),
+            marker: at(self.ball_time(now) + self.ahead()),
             early: early * scale,
             late: late * scale,
             pressed: self.shot.map(|s| {
@@ -1072,15 +1089,22 @@ mod tests {
 
     #[test]
     fn a_phone_swing_meets_the_ball_only_after_it_is_told_of() {
-        // Seconds from the start of the swing until it is told of: as they
-        // usually come, then after a hitch.
-        for (delay, hits) in [(0.2, true), (0.5, false)] {
+        // What the phone's word usually takes, the seconds from the start of
+        // a swing until it is told of, and whether it hits: next to the
+        // game, then far off, then after a hitch.
+        for (word, delay, hits) in [
+            (0.0, 0.2, true),
+            (0.1, 0.3, true),
+            (0.2, 0.4, true),
+            (0.0, 0.5, false),
+        ] {
             let mut s = Session::new(5);
+            s.hears_after(word);
             s.input(Input::Batting(Batting::Phone), 0.0);
             s.input(Input::Go, 0.0);
             s.input(Input::Go, 0.0);
             let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
-            let start = ideal - PHONE_SWING;
+            let start = ideal - s.ahead();
             let mut now = s.release;
             while s.ball_time(now) < start + delay {
                 now += 1.0 / 60.0;

@@ -357,6 +357,13 @@ impl Offset {
         Some(t - off)
     }
 
+    /// How long the phone's word usually takes to come, in seconds.
+    pub fn one_way(&self) -> Option<f64> {
+        let mut trips: Vec<f64> = self.pings.iter().map(|p| p.0).collect();
+        trips.sort_by(f64::total_cmp);
+        trips.get(trips.len() / 2).map(|t| t / 2.0)
+    }
+
     /// The quickest round trip, in seconds.
     pub fn round_trip(&self) -> Option<f64> {
         self.pings.iter().map(|p| p.0).min_by(f64::total_cmp)

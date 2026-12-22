@@ -464,6 +464,9 @@ impl App {
             paired.link.send(&format!(r#"{{"ping":{page}}}"#));
         }
         let ready = paired.ready();
+        if let Some(word) = paired.offset.one_way() {
+            self.session.hears_after(word as f32);
+        }
         let now = self.clock.now();
         let words = match self.session.phase {
             Phase::Menu => "Ready: press Play on the screen".to_owned(),
