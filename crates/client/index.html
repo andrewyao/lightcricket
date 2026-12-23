@@ -147,6 +147,8 @@
       #pair-qr svg { display: block; width: 100%; height: 100%; }
       #pair-status { color: var(--gold); font-weight: 700; margin: 0 0 6px; }
       .pair-how { font-size: 13px; }
+      #recalibrate { margin-left: 6px; padding: 4px 8px; font-size: 12px; }
+      #skip-calibrate { position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); text-align: center; font-size: 13px; color: var(--muted); pointer-events: none; }
       #pair-url { font-size: 11px; word-break: break-all; opacity: 0.6; -webkit-user-select: text; user-select: text; }
       #phone-lost { color: var(--red); }
       .go:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -194,6 +196,7 @@
           <span class="desktop-only"><kbd>Space</kbd> or click</span><span class="touch-only">Tap</span> to start now.</p>
       </div>
     </div>
+    <div id="skip-calibrate" class="hidden"><span class="desktop-only"><kbd>Space</kbd> or click</span><span class="touch-only">Tap here</span> to skip</div>
     <div id="perf"></div>
     <div id="meter" class="hidden">
       <div id="meter-band"></div>
@@ -307,6 +310,7 @@
         <div>
           <p id="pair-status"></p>
           <p class="pair-how">Open the camera on your phone and scan the code. Hold the phone tight, like the handle of a bat, and flick your wrist: down through the line to drive, flat to pull or cut, finishing high to loft. A flick is full power. Never swing it hard.</p>
+          <p id="calibrated" class="pair-how hidden"><span id="lag"></span> <button id="recalibrate">Calibrate again</button></p>
           <p id="pair-url"></p>
         </div>
       </div>

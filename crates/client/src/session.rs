@@ -15,8 +15,8 @@ use game::umpire::Dismissal;
 use crate::camera::{self, Cut, Eyes};
 use crate::nation::{Nation, Sides};
 use crate::people::run_up;
-use crate::pull;
 use crate::swing::Backlift;
+use crate::{phone, pull};
 
 /// What the player did.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -32,6 +32,11 @@ pub enum Input {
         soft: bool,
         how: Manner,
     },
+    /// The phone's screen tapped, as the ball seemed to leave the hand.
+    Tapped,
+    /// How late the player acts on what they see, in seconds, or `None` to
+    /// find out before the next game batted with a phone.
+    Lag(Option<f32>),
     /// Arrow keys: across (+ to the screen left), and down the pitch.
     Nudge(i32, i32),
     /// Space or Enter: start, skip the replay, carry on.
@@ -67,6 +72,16 @@ pub enum Person {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
     Menu,
+    /// Before a first game batted with a phone: balls nobody plays, the
+    /// player tapping the phone as each leaves the hand, to find their lag.
+    Calibrate {
+        /// How late each tap was, in seconds.
+        taps: Vec<f32>,
+        /// Whether this ball has had its tap.
+        tapped: bool,
+        /// Balls bowled, this one with them.
+        balls: u8,
+    },
     /// Before a game batted with a phone: the player swings and sees what
     /// the batter makes of it, `until` the first ball.
     Practice {
@@ -109,14 +124,25 @@ pub enum Batting {
 
 /// How long after a phone starts to swing its bat starts down, in seconds,
 /// were the phone's word instant: so that when the swing is first told of,
-/// about 0.12 s on, the ball is not yet at the bat, and is only just there
-/// when the swing is through and told of again. What the word takes to
+/// 0.04 to 0.15 s on, the ball is not yet at the bat even if the swing is a
+/// little late, and is only just there when it is told of again. What the word takes to
 /// come is added, up to `MOST_WAIT`. The timing slider runs this much ahead.
 const PHONE_SWING: f32 = 0.09;
 const MOST_WAIT: f32 = 0.2;
 /// How long after the bat meets the ball a phone's swing can still change
 /// how it was hit, in seconds: the ball has hardly left.
 const STILL: f32 = 0.05;
+
+/// The most of a player's lag a phone's swing is judged sooner by, in
+/// seconds: a swing any later is told of when the ball has gone by. The
+/// timing slider runs ahead by what is left, up to `MOST_SOONER`.
+const CREDIT_MOST: f32 = 0.07;
+const MOST_SOONER: f32 = 0.1;
+
+/// How long after the release a ball to tap to is done with, in seconds.
+const TAP_WAIT: f64 = 1.0;
+/// The most balls bowled to tap to, for a player who misses some.
+const TAP_BALLS: u8 = 10;
 
 /// How long a phone batter practises before the first ball, in seconds.
 pub const PRACTICE: f64 = 20.0;
@@ -182,6 +208,8 @@ pub struct Session {
     pub batting: Batting,
     /// How long a phone's word takes to come, in seconds.
     word: f32,
+    /// How late the player acts on what they see, in seconds, once found.
+    pub lag: Option<f32>,
     /// When the phone's swing being played began.
     swung: Option<f64>,
     /// How Player 1 and Player 2 bat. One player bats the first way.
@@ -257,6 +285,7 @@ impl Session {
             backlift: Backlift::Timed,
             by_hand: true,
             word: 0.0,
+            lag: None,
             swung: None,
             pulled: None,
             learned: false,
@@ -282,15 +311,38 @@ impl Session {
             Players::One => Innings::of(self.format, self.difficulty, hand, self.seed),
             Players::Two => Innings::setting(self.format, self.difficulty, hand, self.seed),
         };
-        if self.batting == Batting::Phone {
-            self.practise(now);
-        } else {
-            self.next_ball(now);
+        match (self.batting, self.lag) {
+            (Batting::Phone, None) => self.calibrate(now, Vec::new(), 1),
+            (Batting::Phone, Some(_)) => self.practise(now, None),
+            _ => self.next_ball(now),
         }
     }
 
-    /// Takes guard with no ball to come, to swing the phone and watch.
-    fn practise(&mut self, now: f64) {
+    /// Bowls the player a ball to tap to, from `now`. It is no part of the
+    /// match, whose own balls are not touched.
+    fn calibrate(&mut self, now: f64, taps: Vec<f32>, balls: u8) {
+        self.delivery = self.innings.clone().bowl();
+        let (_, run) = run_up(self.delivery.bowler);
+        // Not quite even, so that it is the bowler who is watched.
+        let pause = [0.8, 0.4, 0.6][usize::from(balls) % 3];
+        self.release = now + pause + f64::from(run);
+        self.stance = Stance::new(self.innings.hand);
+        self.step_to = self.stance;
+        self.step_velocity = Vec2::ZERO;
+        self.shot = None;
+        self.played = None;
+        self.eyes = Eyes::new();
+        self.backlift = Backlift::Timed;
+        self.phase = Phase::Calibrate {
+            taps,
+            tapped: false,
+            balls,
+        };
+    }
+
+    /// Takes guard with no ball to come, to swing the phone and watch, told
+    /// `did` first.
+    fn practise(&mut self, now: f64, did: Option<String>) {
         let until = now + PRACTICE;
         self.stance = Stance::new(self.innings.hand);
         self.shot = None;
@@ -298,7 +350,7 @@ impl Session {
         self.backlift = Backlift::Held(0.0);
         // Far enough off that nobody stirs for it.
         self.release = until + PRACTICE;
-        self.phase = Phase::Practice { until, did: None };
+        self.phase = Phase::Practice { until, did };
     }
 
     /// Swings at nothing, from now, so that the whole of it is seen, though
@@ -430,6 +482,17 @@ impl Session {
             }
             (Phase::Menu, Input::Running(on)) => self.format.running = on,
             (Phase::Menu, Input::Go) => self.start(now),
+            (Phase::Menu, Input::Lag(lag)) => self.lag = lag,
+            (Phase::Calibrate { .. }, Input::Go) => self.practise(now, None),
+            (Phase::Calibrate { .. }, Input::Tapped) => {
+                if let Phase::Calibrate { taps, tapped, .. } = &mut self.phase
+                    && !*tapped
+                    && phone::timely(t)
+                {
+                    taps.push(t);
+                    *tapped = true;
+                }
+            }
             (Phase::Practice { .. }, Input::Go) => self.next_ball(now),
             (Phase::Practice { .. }, Input::Swung { key, soft, how }) => {
                 let again = self.swung.replace(now) == Some(now);
@@ -452,7 +515,7 @@ impl Session {
                     key,
                     soft,
                     how,
-                    pressed: t + self.ahead(),
+                    pressed: t + self.ahead() - self.credit(),
                 };
                 let tolerance = self.difficulty.tolerance();
                 let met = shot::meets_at(&self.delivery.flight, &self.stance, shot, tolerance);
@@ -581,6 +644,21 @@ impl Session {
             Phase::Replay { start, cuts } => {
                 if camera::at(cuts, (now - start) as f32).is_none() {
                     self.next_ball(now);
+                }
+                Vec::new()
+            }
+            Phase::Calibrate { taps, balls, .. } => {
+                let done = self.release + TAP_WAIT;
+                if now >= done {
+                    if let Some(lag) = phone::lag(taps) {
+                        self.lag = Some(lag);
+                        self.practise(now, Some(lag_words(lag)));
+                    } else if *balls >= TAP_BALLS {
+                        self.practise(now, None);
+                    } else {
+                        let (taps, balls) = (taps.clone(), balls + 1);
+                        self.calibrate(done, taps, balls);
+                    }
                 }
                 Vec::new()
             }
@@ -722,6 +800,13 @@ impl Session {
     /// The one line under the score: who is bowling, then what came down,
     /// then what the bat did with it.
     pub fn caption(&self, now: f64) -> Option<String> {
+        if let Phase::Calibrate { taps, .. } = &self.phase {
+            return Some(format!(
+                "Tap your phone in time with the ball leaving the bowler's hand · {} of {}",
+                taps.len(),
+                phone::TAPS
+            ));
+        }
         if let Phase::Practice { did, .. } = &self.phase {
             let ask = "Flick your phone and watch the batter";
             return Some(did.clone().unwrap_or_else(|| ask.to_owned()));
@@ -791,6 +876,24 @@ impl Session {
         }
     }
 
+    /// How much sooner than it was made a phone's swing is judged, for the
+    /// player's lag: later, for one who acts early.
+    fn credit(&self) -> f32 {
+        match self.batting {
+            Batting::Phone => self.lag.unwrap_or(0.0).min(CREDIT_MOST),
+            _ => 0.0,
+        }
+    }
+
+    /// How much sooner the timing slider asks for a swing, for the lag that
+    /// judging can't allow for.
+    fn sooner(&self) -> f32 {
+        match self.batting {
+            Batting::Phone => (self.lag.unwrap_or(0.0) - self.credit()).clamp(0.0, MOST_SOONER),
+            _ => 0.0,
+        }
+    }
+
     /// The timing slider, for the whole of a ball.
     pub fn hint(&self, now: f64) -> Option<Hint> {
         if self.phase != Phase::Ball {
@@ -803,7 +906,7 @@ impl Session {
         let early = self.difficulty.tolerance().window;
         let late = shot::late_window(&self.delivery.flight, &self.stance, stroke, early);
         Some(Hint {
-            marker: at(self.ball_time(now) + self.ahead()),
+            marker: at(self.ball_time(now) + self.ahead() + self.sooner()),
             early: early * scale,
             late: late * scale,
             pressed: self.shot.map(|s| {
@@ -827,6 +930,15 @@ impl Session {
         }
     }
 
+    /// When a practice swing's bat is down. With no ball to wait for, it
+    /// comes down as quickly as it can: the phone's has already.
+    pub fn practised(&self) -> Option<f32> {
+        let Phase::Practice { .. } = self.phase else {
+            return None;
+        };
+        self.shot.map(|s| s.pressed + shot::QUICKEST)
+    }
+
     /// The shot played, and the stroke it became: in practice, the plain
     /// one it asks for.
     pub fn stroke(&self) -> Option<(Shot, Stroke)> {
@@ -835,6 +947,18 @@ impl Session {
         }
         let stroke = self.played.as_ref()?.stroked?.stroke;
         Some((self.shot?, stroke))
+    }
+}
+
+/// What the player is told of the `lag` found.
+fn lag_words(lag: f32) -> String {
+    let ms = (lag * 1000.0).round();
+    if ms.abs() < 10.0 {
+        "You're right on time".to_owned()
+    } else if ms > 0.0 {
+        format!("You're {ms:.0} ms late: allowed for")
+    } else {
+        format!("You're {:.0} ms early: allowed for", -ms)
     }
 }
 
@@ -1132,20 +1256,23 @@ mod tests {
     fn a_phone_swing_meets_the_ball_only_after_it_is_told_of() {
         // What the phone's word usually takes, the seconds from the start of
         // a swing until it is told of, and whether it hits: next to the
-        // game, then far off, then after a hitch.
-        for (word, delay, hits) in [
-            (0.0, 0.12, true),
-            (0.1, 0.22, true),
-            (0.2, 0.32, true),
-            (0.0, 0.5, false),
+        // game, then swung late but in time, then far off, then after a hitch.
+        for (word, delay, late, hits) in [
+            (0.0, 0.05, 0.0, true),
+            (0.0, 0.15, 0.0, true),
+            (0.0, 0.12, 0.07, true),
+            (0.1, 0.25, 0.0, true),
+            (0.2, 0.35, 0.0, true),
+            (0.0, 0.5, 0.0, false),
         ] {
             let mut s = Session::new(5);
             s.hears_after(word);
             s.input(Input::Batting(Batting::Phone), 0.0);
+            s.input(Input::Lag(Some(0.0)), 0.0);
             s.input(Input::Go, 0.0);
             s.input(Input::Go, 0.0);
             let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
-            let start = ideal - s.ahead();
+            let start = ideal - s.ahead() + late;
             let mut now = s.release;
             while s.ball_time(now) < start + delay {
                 now += 1.0 / 60.0;
@@ -1165,11 +1292,122 @@ mod tests {
         }
     }
 
+    /// A game batted with a phone by a player whose lag is `lag`, its first
+    /// ball under way.
+    fn lagging(seed: u64, lag: f32) -> Session {
+        let mut s = Session::new(seed);
+        s.input(Input::Batting(Batting::Phone), 0.0);
+        s.input(Input::Lag(Some(lag)), 0.0);
+        s.input(Input::Go, 0.0);
+        s.input(Input::Go, 0.0);
+        s
+    }
+
+    #[test]
+    fn a_player_with_a_lag_is_judged_on_time() {
+        // Seconds of lag. All of them swing as the slider reaches its
+        // centre, as they see it, and so that much later than it does.
+        for lag in [-0.05, 0.0, 0.04, 0.07, 0.15] {
+            for seed in 0..20 {
+                let mut s = lagging(seed, lag);
+                let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
+                let mut now = s.release;
+                while s.hint(now).unwrap().marker < CENTRE {
+                    now += 0.001;
+                }
+                let start = now + f64::from(lag);
+                // Told of 0.12 s on.
+                while now < start + 0.12 {
+                    now += 1.0 / 60.0;
+                    s.tick(now);
+                }
+                let swung = Input::Swung {
+                    key: Key::Any,
+                    soft: false,
+                    how: Manner::FULL,
+                };
+                s.input(swung, start);
+                let off = s.shot.unwrap().pressed - ideal;
+                assert!(off.abs() < 0.01, "lag {lag} seed {seed}: {off} s off");
+                if let Some(bat) = s.played.as_ref().unwrap().bat {
+                    // Contact is at a sample of the flight, the one before.
+                    let gone = s.ball_time(now) - bat;
+                    assert!(gone <= game::ball::DT, "lag {lag}: {gone} s gone");
+                }
+            }
+        }
+    }
+
+    /// Plays through calibration, tapping `late(ball)` seconds after each
+    /// release, if at all.
+    fn calibrated(late: impl Fn(u8) -> Option<f64>) -> (Session, u8) {
+        let mut s = Session::new(5);
+        s.input(Input::Batting(Batting::Phone), 0.0);
+        s.input(Input::Go, 0.0);
+        let (mut now, mut last) = (0.0, 0);
+        while let Phase::Calibrate { balls, .. } = s.phase {
+            now += 1.0 / 60.0;
+            if balls != last && now > s.release + 0.6 {
+                last = balls;
+                if let Some(late) = late(balls) {
+                    let at = s.release + late;
+                    s.input(Input::Tapped, at);
+                    s.input(Input::Tapped, at + 0.1);
+                }
+            }
+            s.tick(now);
+        }
+        assert!(matches!(s.phase, Phase::Practice { .. }));
+        (s, last)
+    }
+
+    #[test]
+    fn tapping_to_the_release_finds_the_lag() {
+        let (s, balls) = calibrated(|_| Some(0.06));
+        assert_eq!(balls, 5);
+        assert!((s.lag.unwrap() - 0.06).abs() < 1e-3, "{:?}", s.lag);
+        assert_eq!(s.caption(0.0).unwrap(), "You're 60 ms late: allowed for");
+        // A ball missed, and one tapped to far too late, are bowled again.
+        let (s, balls) = calibrated(|b| match b {
+            2 => None,
+            3 => Some(0.58),
+            _ => Some(-0.03),
+        });
+        assert_eq!(balls, 7);
+        assert!((s.lag.unwrap() + 0.03).abs() < 1e-3, "{:?}", s.lag);
+        let (s, balls) = calibrated(|_| None);
+        assert_eq!((s.lag, balls), (None, TAP_BALLS));
+    }
+
+    #[test]
+    fn balls_tapped_to_are_no_part_of_the_match() {
+        let (mut s, _) = calibrated(|_| Some(0.0));
+        s.input(Input::Go, 100.0);
+        let known = lagging(5, 0.0);
+        assert_eq!(s.phase, Phase::Ball);
+        assert_eq!(s.delivery, known.delivery);
+        assert_eq!((s.innings.balls, s.innings.runs), (0, 0));
+    }
+
+    #[test]
+    fn calibrating_can_be_skipped_and_is_not_asked_of_a_mouse() {
+        let mut s = Session::new(5);
+        s.input(Input::Batting(Batting::Phone), 0.0);
+        s.input(Input::Go, 0.0);
+        assert!(matches!(s.phase, Phase::Calibrate { .. }));
+        s.input(Input::Go, 1.0);
+        assert!(matches!(s.phase, Phase::Practice { .. }) && s.lag.is_none());
+        let mut s = Session::new(5);
+        s.input(Input::Go, 0.0);
+        assert_eq!(s.phase, Phase::Ball);
+    }
+
     #[test]
     fn a_phone_swing_settles_until_the_ball_is_away() {
         for (delay, lofts) in [(0.2, true), (0.5, false)] {
             let mut s = Session::new(5);
             s.input(Input::Batting(Batting::Phone), 0.0);
+            s.input(Input::Lag(Some(0.0)), 0.0);
             s.input(Input::Go, 0.0);
             s.input(Input::Go, 0.0);
             let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
@@ -1199,6 +1437,7 @@ mod tests {
     fn a_phone_batter_practises_for_twenty_seconds_before_the_first_ball() {
         let mut s = Session::new(5);
         s.input(Input::Batting(Batting::Phone), 0.0);
+        s.input(Input::Lag(Some(0.0)), 0.0);
         s.input(Input::Go, 0.0);
         let swung = Input::Swung {
             key: Key::Toward {
@@ -1224,6 +1463,8 @@ mod tests {
                 let (shot, stroke) = s.stroke().expect("the batter swings");
                 assert_eq!(stroke, Stroke::Pull);
                 assert!((s.ball_time(now) - shot.pressed).abs() < 0.02, "from now");
+                let down = s.practised().expect("the bat comes down");
+                assert!(down - s.ball_time(now) < 0.07, "at once");
             }
         }
         assert_eq!(
@@ -1244,6 +1485,7 @@ mod tests {
         assert_eq!(s.phase, Phase::Ball);
         let mut s = Session::new(5);
         s.input(Input::Batting(Batting::Phone), 0.0);
+        s.input(Input::Lag(Some(0.0)), 0.0);
         s.input(Input::Go, 0.0);
         s.input(Input::Go, 1.0);
         assert_eq!(s.phase, Phase::Ball);
@@ -1255,6 +1497,7 @@ mod tests {
         for seed in 0..200 {
             let mut s = Session::new(seed);
             s.input(Input::Batting(Batting::Phone), 0.0);
+            s.input(Input::Lag(Some(0.0)), 0.0);
             s.input(Input::Go, 0.0);
             s.input(Input::Go, 0.0);
             let mut now = s.release;

@@ -326,7 +326,7 @@ fn at_finish(stroke: Stroke) -> Body {
 
 /// Where the bat's middle passes as it comes through: the middle of
 /// the line it sweeps.
-fn sweet(stroke: Stroke) -> Vec3 {
+pub fn sweet(stroke: Stroke) -> Vec3 {
     let spec = stroke.spec();
     let m = spec.bat[1];
     Vec3::new(m.x, m.y, spec.contact_z)

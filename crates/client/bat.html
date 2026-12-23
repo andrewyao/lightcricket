@@ -17,6 +17,8 @@
       #link.off { color: var(--red); }
       button { font: inherit; font-size: 22px; font-weight: 800; padding: 22px; border-radius: 16px; border: none; background: var(--gold); color: #1b1606; }
       button.quiet { background: rgba(255,255,255,0.1); color: var(--ink); border: 1px solid rgba(255,255,255,0.28); font-size: 18px; padding: 14px; }
+      #tap { flex: 1; max-height: 60vh; font-size: 40px; touch-action: none; }
+      #tap:active { background: var(--ink); }
       .hidden { display: none !important; }
       body.hit { animation: hit 0.25s ease-out; }
       @keyframes hit { from { background: #3d3410; } to { background: #0b1a14; } }
@@ -28,6 +30,7 @@
     <p id="how">Hold it tight, like the handle of a bat, the top of the phone where the blade would be. A flick of the wrist is a full shot: never swing it hard.</p>
     <button id="start">Start</button>
     <button id="aim" class="hidden">Aim</button>
+    <button id="tap" class="hidden">Tap</button>
     <div id="link"></div>
     <script>
       // The phone as the bat: says which way it points, about sixty times a
@@ -108,6 +111,10 @@
           if (m.peer === "joined") { link("Connected to the game", "on"); here(); }
           if (m.peer === "left") link("The game has gone", "off");
           if (typeof m.say === "string") say(m.say);
+          if ("calibrate" in m) {
+            for (const id of ["aim", "how"]) $(id).classList.toggle("hidden", m.calibrate);
+            $("tap").classList.toggle("hidden", !m.calibrate);
+          }
           if ("aimed" in m) {
             say(m.aimed ? "Ready: flick your wrist to hit" : "Point the top of the phone at the screen, then tap Aim");
           }
@@ -177,6 +184,9 @@
         batch = [];
         send({ aim: 1 });
       };
+
+      // Timed here, so it doesn't matter how long it takes to arrive.
+      $("tap").onpointerdown = (e) => send({ tap: e.timeStamp / 1000 });
 
       // The browser lets the screen sleep again once the page is hidden.
       document.addEventListener("visibilitychange", () => {

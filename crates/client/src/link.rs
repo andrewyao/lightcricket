@@ -36,6 +36,8 @@ pub enum Said {
     Page(f64),
     /// Take where the phone points now as straight at the screen.
     Aim,
+    /// The phone's screen was tapped, at its time.
+    Tap(f64),
     Joined,
     Left,
 }
@@ -145,6 +147,9 @@ fn parse(text: &str, direct: bool) -> Option<Said> {
     }
     if let Some(id) = number(&v, "page") {
         return Some(Said::Page(id));
+    }
+    if let Some(at) = number(&v, "tap") {
+        return Some(Said::Tap(at));
     }
     if number(&v, "aim").is_some() {
         return Some(Said::Aim);

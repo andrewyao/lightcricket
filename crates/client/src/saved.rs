@@ -6,6 +6,7 @@ use game::innings::Format;
 use game::stance::Hand;
 
 use crate::nation::Nation;
+use crate::phone::timely;
 use crate::session::{Input, Person, Phase, Players, Session};
 
 const LEVELS: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard];
@@ -54,6 +55,9 @@ pub fn save(s: &Session, bests: &Bests) -> String {
         s.difficulty.name(),
         s.format.overs,
     );
+    if let Some(lag) = s.lag {
+        line.push_str(&format!(" lag={:.0}", lag * 1000.0));
+    }
     for (level, overs, runs) in &bests.0 {
         line.push_str(&format!(" best={}/{overs}/{runs}", level.name()));
     }
@@ -86,6 +90,10 @@ fn choice(key: &str, value: &str) -> Option<Input> {
         ("level", _) => Input::Difficulty(level(value)?),
         ("view", "first") => Input::Person(Person::First),
         ("view", "third") => Input::Person(Person::Third),
+        ("lag", _) => {
+            let late = f32::from(value.parse::<i16>().ok()?) / 1000.0;
+            Input::Lag(Some(late).filter(|&l| timely(l)))
+        }
         ("overs", _) => Input::Overs(value.parse().ok()?),
         _ => return None,
     })
@@ -120,6 +128,7 @@ mod tests {
             Input::Difficulty(Difficulty::Hard),
             Input::Overs(5),
             Input::Person(Person::Third),
+            Input::Lag(Some(-0.042)),
         ] {
             s.input(i, 0.0);
         }
@@ -136,6 +145,7 @@ mod tests {
         assert_eq!(back.difficulty, Difficulty::Hard);
         assert_eq!(back.format.overs, 5);
         assert_eq!(back.person, Person::Third);
+        assert_eq!(back.lag, Some(-0.042));
         assert_eq!(found.get(Difficulty::Easy, 2), Some(31));
         assert_eq!(found.get(Difficulty::Hard, 5), Some(18));
         assert_eq!(found.get(Difficulty::Hard, 2), None);
@@ -154,8 +164,7 @@ mod tests {
 
     #[test]
     fn nonsense_leaves_a_fresh_session() {
-        let line =
-            "nation=atlantis overs=3 level= hand best=Easy/3/9 best=Easy/2/-1 best=Easy \u{0}=";
+        let line = "nation=atlantis lag=9000 overs=3 level= hand best=Easy/3/9 best=Easy/2/-1 best=Easy \u{0}=";
         let mut s = Session::new(1);
         let bests = restore(line, &mut s);
         assert_eq!(bests, Bests::default());

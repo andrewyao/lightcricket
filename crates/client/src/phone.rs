@@ -57,9 +57,14 @@ const MOST_TURNED: f32 = 25.0;
 /// a stroke.
 const LEAST: f32 = 0.5;
 /// How long a swing has to show its way, in seconds; and how long until it
-/// is told of as it looks so far, so that the bat can start down.
+/// is told of as it looks so far, so that the bat can start down. One whose
+/// way is plain is told of as soon as it has turned enough to count.
 const DECIDE: f64 = 0.18;
 const EARLY: f64 = 0.09;
+/// Degrees round from straight within which a swing is plainly a drive, and
+/// past which it is plainly a pull or a cut. Between, it may be either: they
+/// begin by coming down, as a drive does.
+const PLAIN: (i16, i16) = (15, 60);
 /// How far the top must rise from its lowest, as a swing ends, for the
 /// ball to be lifted.
 const RISE: f32 = 0.3;
@@ -88,6 +93,14 @@ pub struct Struck {
     /// Whether the swing is through. One told of early is told of again,
     /// timed the same, once it is.
     pub settled: bool,
+}
+
+impl Struck {
+    /// Whether it plainly goes the way it looks to so far.
+    fn plain(&self) -> bool {
+        let round = self.swing.key.left().map_or(0, i16::abs);
+        round <= PLAIN.0 || round >= PLAIN.1
+    }
 }
 
 /// A swing being made: where the top began, when, its fastest from one
@@ -243,9 +256,12 @@ impl Phone {
                 self.tired = true;
                 return self.struck(m, tip, straight, hand, true);
             }
-            if !m.told && r.at - m.at >= EARLY {
+            if !m.told {
                 let so_far = *m;
-                let early = self.struck(so_far, tip, straight, hand, false);
+                let waited = r.at - m.at >= EARLY;
+                let early = self
+                    .struck(so_far, tip, straight, hand, false)
+                    .filter(|s| waited || s.plain());
                 if let Some(m) = self.making.as_mut() {
                     m.told = early.is_some();
                 }
@@ -347,6 +363,28 @@ impl Phone {
             settled,
         })
     }
+}
+
+/// How many balls the player taps along to, to find their lag.
+pub const TAPS: usize = 5;
+
+/// Whether a tap `late` seconds after the ball left the hand was meant for
+/// it.
+pub fn timely(late: f32) -> bool {
+    (-0.25..=0.5).contains(&late)
+}
+
+/// How late the player acts on what they see, in seconds, from how late each
+/// tap was: the average, the earliest and the latest left out. `None` until
+/// there are enough.
+pub fn lag(taps: &[f32]) -> Option<f32> {
+    if taps.len() < TAPS {
+        return None;
+    }
+    let mut taps = taps.to_vec();
+    taps.sort_by(f32::total_cmp);
+    let middle = &taps[1..taps.len() - 1];
+    Some(middle.iter().sum::<f32>() / middle.len() as f32)
 }
 
 /// The phone's clock against the game's, from pings: the phone's time
@@ -623,6 +661,36 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_flick_is_told_of_as_soon_as_it_has_turned() {
+        let mut p = Phone::default();
+        let read = |p: &mut Phone, at: f64, beta: f32| {
+            p.read(
+                Reading {
+                    at,
+                    alpha: 0.0,
+                    beta,
+                    gamma: 0.0,
+                },
+                Hand::Right,
+            )
+        };
+        read(&mut p, 0.0, 0.0);
+        assert!(p.aim());
+        read(&mut p, FRAME, 120.0);
+        for i in 1..40 {
+            read(&mut p, FRAME + f64::from(i) * FRAME, 120.0);
+        }
+        let begins = 40.0 * FRAME;
+        // Gathering speed and slowing, as a hand does, over 0.2 s.
+        let told = (1..20).map(|i| f64::from(i) * FRAME).find(|t| {
+            let u = (t / 0.2).min(1.0) as f32;
+            let k = u * u * u * (10.0 + u * (6.0 * u - 15.0));
+            read(&mut p, begins + t, 120.0 - 160.0 * k).is_some()
+        });
+        assert!(told.expect("a drive") < 0.085, "{told:?}");
+    }
+
+    #[test]
     fn a_slow_swing_plays_soft() {
         let s = swung(&DRIVE, 0.4, Hand::Right);
         assert_eq!(s.len(), 1, "{s:?}");
@@ -753,6 +821,13 @@ mod tests {
         assert_eq!(read(1.0, -60.0), 0.0);
         assert!(read(2.0, 45.0) > 0.5);
         assert_eq!(read(3.0, 90.0), 1.0);
+    }
+
+    #[test]
+    fn the_lag_is_the_average_tap_without_the_earliest_and_latest() {
+        assert_eq!(lag(&[0.05; 4]), None);
+        let found = lag(&[0.04, 0.45, 0.06, -0.2, 0.05]).unwrap();
+        assert!((found - 0.05).abs() < 1e-6, "{found}");
     }
 
     #[test]

@@ -68,6 +68,8 @@ struct Paired {
     direct: bool,
     /// What the phone was last told to show.
     said: String,
+    /// Whether it was last told to be tapped, not swung.
+    tapping: bool,
     /// Until when it shows that the last swing was too hard.
     easy_until: f64,
     /// The QR code to the phone's page, drawn.
@@ -98,6 +100,7 @@ impl Paired {
             unanswered: 0,
             direct: false,
             said: String::new(),
+            tapping: false,
             easy_until: f64::NEG_INFINITY,
         }
     }
@@ -125,7 +128,14 @@ impl Paired {
                 "Phone found: point its top at the screen and tap Aim".to_owned()
             }
             (true, true, true) => match self.offset.round_trip() {
-                Some(trip) => format!("Phone ready · {:.0} ms", trip * 1000.0),
+                Some(trip) => {
+                    let way = if self.direct {
+                        "local"
+                    } else {
+                        "over the internet"
+                    };
+                    format!("Phone ready · {way} · {:.0} ms", trip * 1000.0)
+                }
                 None => "Phone ready".to_owned(),
             },
         }
@@ -236,11 +246,12 @@ impl App {
         self.session.input(i, t);
     }
 
-    /// Whether there is play to stop: practice, a ball or its replay.
+    /// Whether there is play to stop: calibrating, practice, a ball or its
+    /// replay.
     fn pausable(&self) -> bool {
         matches!(
             self.session.phase,
-            Phase::Ball | Phase::Practice { .. } | Phase::Replay { .. }
+            Phase::Ball | Phase::Calibrate { .. } | Phase::Practice { .. } | Phase::Replay { .. }
         )
     }
 
@@ -407,6 +418,7 @@ impl App {
         let hand = self.session.stance.hand;
         let paired = self.paired.get_or_insert_with(Paired::new);
         let mut struck = Vec::new();
+        let mut taps = Vec::new();
         for (said, came) in paired.link.poll(page) {
             match said {
                 Said::Joined => {
@@ -424,11 +436,13 @@ impl App {
                         paired.phone = Phone::default();
                         paired.offset = Offset::default();
                         paired.link.renew();
+                        paired.tapping = false;
                     }
                     let aimed = paired.phone.aimed();
                     paired.link.send(&format!(r#"{{"aimed":{aimed}}}"#));
                     paired.said.clear();
                 }
+                Said::Tap(at) => taps.extend(paired.offset.page(at)),
                 Said::Left => paired.joined = false,
                 Said::Answer(answer) => paired.link.answered(&answer),
                 Said::Pong { sent, at, direct } => {
@@ -476,6 +490,13 @@ impl App {
             paired.link.ping(page);
         }
         let ready = paired.ready();
+        // Aimed first: a page opened again needs its Aim button.
+        let tapping = ready && matches!(self.session.phase, Phase::Calibrate { .. });
+        if paired.joined && paired.tapping != tapping {
+            paired.tapping = tapping;
+            let message = format!(r#"{{"calibrate":{tapping}}}"#);
+            paired.link.send(&message);
+        }
         if let Some(word) = paired.offset.one_way() {
             self.session.hears_after(word as f32);
         }
@@ -505,6 +526,12 @@ impl App {
             p.link.send(&format!(r#"{{"say":{}}}"#, link::quoted(easy)));
             p.said = easy.to_owned();
             p.easy_until = page + WARNED;
+        }
+        if !self.clock.paused() {
+            for tap in taps {
+                let at = self.clock.at(tap, f64::INFINITY);
+                self.session.input(Input::Tapped, at);
+            }
         }
         let bats = matches!(self.session.phase, Phase::Ball | Phase::Practice { .. });
         if bats && !self.clock.paused() {
@@ -1055,6 +1082,7 @@ fn listen(app: &Rc<RefCell<App>>) {
             (Some("medium"), _) => Input::Difficulty(Difficulty::Medium),
             (Some("hard"), _) => Input::Difficulty(Difficulty::Hard),
             (_, "play" | "finish" | "next") => Input::Go,
+            (_, "recalibrate") => Input::Lag(None),
             _ => return,
         };
         let mut app = a.borrow_mut();
@@ -1451,6 +1479,8 @@ fn hud(app: &mut App, now: f64) {
         _ => None,
     };
     let practice = left.is_some();
+    let calibrating = matches!(phase, Phase::Calibrate { .. });
+    let lag = s.lag;
     // Practice says it in the middle, not under a score there isn't yet.
     let (did, caption) = if practice {
         (caption, String::new())
@@ -1491,9 +1521,17 @@ fn hud(app: &mut App, now: f64) {
     show("menu", menu);
     show("over", over);
     show("break", between);
-    show("scoreboard", !menu && !practice);
+    show("scoreboard", !menu && !practice && !calibrating);
     show("replay-tag", replay);
-    show("keys", !menu && !over && !between && !practice);
+    show(
+        "keys",
+        !menu && !over && !between && !practice && !calibrating,
+    );
+    show("skip-calibrate", calibrating && !paused);
+    show("calibrated", lag.is_some());
+    if let Some(lag) = lag {
+        put(app, "lag", format!("Your timing: {:+.0} ms", lag * 1000.0));
+    }
     show("practice", practice && !paused);
     show("pad", pausable && !paused && batting == Batting::Click);
     show("nudges", matches!(phase, Phase::Ball) && !paused);

@@ -51,6 +51,8 @@ pub struct Moment<'a> {
     pub stance: Stance,
     pub shot: Option<(Shot, Stroke)>,
     pub backlift: Backlift,
+    /// When the bat is down in a swing at no ball, if not in its own time.
+    pub practised: Option<f32>,
     /// Seconds from release.
     pub t: f32,
     /// Seen through the batter's eyes: no batter drawn.
@@ -88,7 +90,11 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         .played
         .and_then(|p| p.stroked)
         .and_then(|s| s.hit)
-        .map(|h| (h.point, h.at));
+        .map(|h| (h.point, h.at))
+        .or_else(|| {
+            let (_, stroke) = m.shot?;
+            Some((m.stance.place(swing::sweet(stroke)), m.practised?))
+        });
     let play = if m.first_person {
         swing::play_within
     } else {
@@ -251,6 +257,7 @@ pub fn build(
                 stance: Stance::new(session.hands[0]),
                 shot: None,
                 backlift: Backlift::Timed,
+                practised: None,
                 t: -3.5 + (seconds % 1.0) * 0.0,
                 first_person: false,
                 sides: session.sides,
@@ -264,13 +271,14 @@ pub fn build(
                 stance: session.stance,
                 shot: session.stroke(),
                 backlift: session.backlift,
+                practised: session.practised(),
                 t: session.ball_time(now),
                 first_person: false,
                 sides: session.sides,
             };
             (camera::behind(aspect), scene(ground, &m, seconds))
         }
-        Phase::Ball => {
+        Phase::Ball | Phase::Calibrate { .. } => {
             let (delivery, played, stance, shot, t, fp) = moment(
                 session,
                 session.ball_time(now),
@@ -282,6 +290,7 @@ pub fn build(
                 stance,
                 shot,
                 backlift: session.backlift,
+                practised: None,
                 t,
                 first_person: fp,
                 sides: session.sides,
@@ -318,6 +327,7 @@ pub fn build(
                     Backlift::Timed => Backlift::Timed,
                     Backlift::Held(lift) => Backlift::Held(lift * Backlift::Timed.at(t)),
                 },
+                practised: None,
                 t,
                 first_person: false,
                 sides: session.sides,
@@ -406,6 +416,7 @@ mod tests {
                 stance,
                 shot: Some((shot, stroke)),
                 backlift: Backlift::Timed,
+                practised: None,
                 t: pressed,
                 first_person: true,
                 sides: Sides::drawn(Default::default(), 0),
@@ -460,6 +471,7 @@ mod tests {
                     stance,
                     shot: None,
                     backlift: Backlift::Timed,
+                    practised: None,
                     t,
                     first_person: true,
                     sides: Sides::drawn(Default::default(), 0),
