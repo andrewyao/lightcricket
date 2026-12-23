@@ -13,6 +13,8 @@
       #say { font-size: 22px; font-weight: 700; min-height: 2.8em; }
       #how { color: var(--muted); margin: 0; }
       #link { font-size: 14px; color: var(--muted); }
+      #clip { margin: 0; font-size: 13px; color: var(--muted); }
+      #sleepy { font-size: 14px; color: var(--red); }
       #link.on { color: var(--gold); }
       #link.off { color: var(--red); }
       button { font: inherit; font-size: 22px; font-weight: 800; padding: 22px; border-radius: 16px; border: none; background: var(--gold); color: #1b1606; }
@@ -27,11 +29,13 @@
   <body>
     <h1>Light Cricket</h1>
     <div id="say">Bat with this phone</div>
-    <p id="how">Hold it tight, like the handle of a bat, the top of the phone where the blade would be. A flick of the wrist is a full shot: never swing it hard.</p>
+    <p id="how">Hold it tight by its lower half, like the handle of a bat, the top of the phone where the blade would be. Keep your hand off the side button: squeezing it locks the phone. A flick of the wrist is a full shot: never swing it hard.</p>
     <button id="start">Start</button>
     <button id="aim" class="hidden">Aim</button>
     <button id="tap" class="hidden">Tap</button>
+    <p id="clip">Keep clipping the side button? Guided Access can turn it off: Settings, Accessibility, Guided Access. Start it on this page with three clicks of the side button, and under Options turn Side Button off and leave Motion on.</p>
     <div id="link"></div>
+    <div id="sleepy" class="hidden">This phone may lock by itself: set Auto-Lock to Never while you play, and turn off Low Power Mode.</div>
     <script>
       // The phone as the bat: says which way it points, about sixty times a
       // second, to the game through the pairing relay. The game reads the
@@ -142,9 +146,15 @@
         }
       }
 
+      // Keeps the screen on, and says so if it can't be kept.
+      let lock = null;
       async function awake() {
-        try { await navigator.wakeLock?.request("screen"); } catch { /* Not allowed: the screen may dim. */ }
+        if (lock && !lock.released) return;
+        try { lock = await navigator.wakeLock.request("screen"); } catch { lock = null; }
+        $("sleepy").classList.toggle("hidden", lock !== null || document.hidden);
       }
+      // A browser may only allow it straight after a touch.
+      document.addEventListener("click", () => { if (socket) awake(); });
 
       $("start").onclick = async () => {
         if (!room) {
@@ -174,7 +184,8 @@
         connect();
         $("start").classList.add("hidden");
         $("aim").classList.remove("hidden");
-        $("how").textContent = "Point the top of the phone at the screen, held level, and tap Aim. Then take your stance and flick your wrist to hit. Keep a tight grip: swinging hard gains nothing.";
+        $("clip").classList.add("hidden");
+        $("how").textContent = "Point the top of the phone at the screen, held level, and tap Aim. Then take your stance and flick your wrist to hit. Keep a tight grip on the lower half, off the side button: swinging hard gains nothing.";
         say("Point the top of the phone at the screen, then tap Aim");
       };
 

@@ -110,7 +110,7 @@ fn main() {
             stance,
             shot: Some((press, chosen)),
             backlift: Backlift::Timed,
-            practised: None,
+            told: None,
             t: hit + dt,
             first_person: false,
             sides: client::nation::Sides::drawn(Default::default(), 0),

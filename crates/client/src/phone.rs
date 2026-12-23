@@ -212,6 +212,19 @@ impl Phone {
         self.straight.is_some()
     }
 
+    /// Which way was taken as straight at the screen.
+    pub fn straight(&self) -> Option<Vec3> {
+        self.straight
+    }
+
+    /// The phone aimed `straight` at the screen, to play a recording to.
+    pub fn aimed_at(straight: Vec3) -> Phone {
+        Phone {
+            straight: Some(straight),
+            ..Phone::default()
+        }
+    }
+
     /// How far up the bat is held, 0 to 1, if the phone has said lately.
     pub fn lift(&self, now: f64) -> Option<f32> {
         let Point { at, tip, .. } = *self.been.back()?;

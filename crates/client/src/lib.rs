@@ -11,6 +11,7 @@ pub mod people;
 pub mod phone;
 pub mod pull;
 pub mod push;
+pub mod record;
 pub mod saved;
 pub mod session;
 pub mod stadium;

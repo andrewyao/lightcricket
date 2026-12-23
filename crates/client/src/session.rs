@@ -210,6 +210,8 @@ pub struct Session {
     word: f32,
     /// How late the player acts on what they see, in seconds, once found.
     pub lag: Option<f32>,
+    /// When the phone's swing being played was first told of, from release.
+    pub told: Option<f32>,
     /// When the phone's swing being played began.
     swung: Option<f64>,
     /// How Player 1 and Player 2 bat. One player bats the first way.
@@ -286,6 +288,7 @@ impl Session {
             by_hand: true,
             word: 0.0,
             lag: None,
+            told: None,
             swung: None,
             pulled: None,
             learned: false,
@@ -330,6 +333,7 @@ impl Session {
         self.step_to = self.stance;
         self.step_velocity = Vec2::ZERO;
         self.shot = None;
+        self.told = None;
         self.played = None;
         self.eyes = Eyes::new();
         self.backlift = Backlift::Timed;
@@ -346,6 +350,7 @@ impl Session {
         let until = now + PRACTICE;
         self.stance = Stance::new(self.innings.hand);
         self.shot = None;
+        self.told = None;
         self.played = None;
         self.backlift = Backlift::Held(0.0);
         // Far enough off that nobody stirs for it.
@@ -367,6 +372,7 @@ impl Session {
             },
         };
         self.shot = Some(shot);
+        self.told = Some(shot.pressed);
         let name = match key.plain(hand) {
             Stroke::SquareCut if key.goes_over(hand) => "Cut over the top".to_owned(),
             s if key.lofts(hand) => format!("Lofted {}", s.name().to_lowercase()),
@@ -430,6 +436,7 @@ impl Session {
         self.step_to = self.stance;
         self.step_velocity = Vec2::ZERO;
         self.shot = None;
+        self.told = None;
         self.played = None;
         self.eyes = Eyes::new();
         self.backlift = Backlift::Timed;
@@ -522,6 +529,7 @@ impl Session {
                 if met.is_none_or(|at| at < told) {
                     shot.pressed = shot.pressed.max(told);
                 }
+                self.told = Some(told);
                 self.shoot(key, soft, how, shot.pressed, now);
             }
             _ => {}
@@ -928,15 +936,6 @@ impl Session {
             Batting::Push => Some(Coach::Flick),
             Batting::Phone => Some(Coach::Swing),
         }
-    }
-
-    /// When a practice swing's bat is down. With no ball to wait for, it
-    /// comes down as quickly as it can: the phone's has already.
-    pub fn practised(&self) -> Option<f32> {
-        let Phase::Practice { .. } = self.phase else {
-            return None;
-        };
-        self.shot.map(|s| s.pressed + shot::QUICKEST)
     }
 
     /// The shot played, and the stroke it became: in practice, the plain
@@ -1463,8 +1462,7 @@ mod tests {
                 let (shot, stroke) = s.stroke().expect("the batter swings");
                 assert_eq!(stroke, Stroke::Pull);
                 assert!((s.ball_time(now) - shot.pressed).abs() < 0.02, "from now");
-                let down = s.practised().expect("the bat comes down");
-                assert!(down - s.ball_time(now) < 0.07, "at once");
+                assert_eq!(s.told, Some(shot.pressed), "at once");
             }
         }
         assert_eq!(

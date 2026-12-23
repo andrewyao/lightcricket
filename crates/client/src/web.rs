@@ -18,6 +18,7 @@ use client::native;
 use client::phone::{self, Offset, Phone, Reading};
 use client::pull::Pull;
 use client::push::{Push, Swing};
+use client::record::Recording;
 use client::saved::{self, Bests};
 use client::session::{
     Batting, CENTRE, Coach, Hint, Input, Person, Phase, Players, Session, Sound,
@@ -171,6 +172,8 @@ struct App {
     awake: bool,
     /// The phone, when it is the bat.
     paired: Option<Paired>,
+    /// The player's swings, being recorded.
+    recording: Option<Recording>,
 }
 
 fn window() -> web_sys::Window {
@@ -240,6 +243,12 @@ impl App {
         let unpaired = self.session.batting == Batting::Phone
             && !self.paired.as_ref().is_some_and(Paired::ready);
         if unpaired && self.session.phase == Phase::Menu && i == Input::Go {
+            return;
+        }
+        if self.recording.is_some() {
+            if i == Input::Back {
+                self.recording = None;
+            }
             return;
         }
         self.hold();
@@ -412,6 +421,7 @@ impl App {
     fn phone(&mut self) {
         if self.session.batting != Batting::Phone || native::present() {
             self.paired = None;
+            self.recording = None;
             return;
         }
         let page = wall();
@@ -466,6 +476,9 @@ impl App {
                         let Some(happened) = paired.offset.page(t) else {
                             continue;
                         };
+                        if let Some(r) = &mut self.recording {
+                            r.read(happened, came, [alpha, beta, gamma]);
+                        }
                         let at = happened.clamp(page - MOST_LATE, page);
                         struck.extend(paired.phone.read(
                             Reading {
@@ -500,8 +513,25 @@ impl App {
         if let Some(word) = paired.offset.one_way() {
             self.session.hears_after(word as f32);
         }
+        if !ready {
+            self.recording = None;
+        } else if self
+            .recording
+            .as_ref()
+            .is_some_and(|r| r.asks(page).is_none())
+            && let Some(done) = self.recording.take()
+        {
+            download("lightcricket-swings.csv", done.text());
+        }
         let now = self.clock.now();
         let words = match self.session.phase {
+            Phase::Menu if self.recording.is_some() => self
+                .recording
+                .as_ref()
+                .and_then(|r| r.asks(page))
+                .map_or_else(String::new, |(words, n, of)| {
+                    format!("{words} · {n} of {of}")
+                }),
             Phase::Menu => "Ready: press Play on the screen".to_owned(),
             _ => self
                 .session
@@ -554,6 +584,24 @@ impl App {
         }
     }
 
+    /// Begins to record the player's swings, on the menu.
+    fn record(&mut self) {
+        let straight = self
+            .paired
+            .as_ref()
+            .filter(|p| p.ready())
+            .and_then(|p| p.phone.straight());
+        if self.session.phase == Phase::Menu
+            && let Some(straight) = straight
+        {
+            let hand = match self.session.hands[0] {
+                Hand::Left => "left",
+                Hand::Right => "right",
+            };
+            self.recording = Some(Recording::new(wall(), straight, hand));
+        }
+    }
+
     /// Tells the phone it felt the ball, if it bats.
     fn buzz(&self, sound: Sound) {
         let Some(p) = self.paired.as_ref().filter(|p| p.ready()) else {
@@ -571,6 +619,32 @@ impl App {
 
 fn place_of(e: &PointerEvent) -> [f32; 2] {
     [e.client_x() as f32, e.client_y() as f32]
+}
+
+/// Saves `text` as `name` among the player's downloads.
+fn download(name: &str, text: &str) {
+    let parts = js_sys::Array::of1(&text.into());
+    let Ok(blob) = web_sys::Blob::new_with_str_sequence(&parts) else {
+        return;
+    };
+    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
+        return;
+    };
+    if let Some(a) = document()
+        .create_element("a")
+        .ok()
+        .and_then(|a| a.dyn_into::<web_sys::HtmlAnchorElement>().ok())
+    {
+        a.set_href(&url);
+        a.set_download(name);
+        a.click();
+    }
+    // Let go of only once the browser has surely read it.
+    let done = Closure::once_into_js(move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
+    let _ = window()
+        .set_timeout_with_callback_and_timeout_and_arguments_0(done.unchecked_ref(), 60_000);
 }
 
 fn storage() -> Option<web_sys::Storage> {
@@ -644,6 +718,7 @@ async fn run() -> Result<(), String> {
         saved,
         awake: false,
         paired: None,
+        recording: None,
     }));
     listen(&app);
     animate(app, canvas);
@@ -1040,6 +1115,8 @@ fn listen(app: &Rc<RefCell<App>>) {
             "pause" => return a.borrow_mut().pause(),
             "resume" => return a.borrow_mut().clock.resume(),
             "quit" => return a.borrow_mut().quit(),
+            "record" => return a.borrow_mut().record(),
+            "record-stop" => return a.borrow_mut().input(Input::Back),
             _ => {}
         }
         if let Some(n) = el.get_attribute("data-overs").and_then(|n| n.parse().ok()) {
@@ -1518,7 +1595,13 @@ fn hud(app: &mut App, now: f64) {
             .class_list()
             .toggle_with_force("dragging", matches!(batting, Batting::Pull | Batting::Push));
     }
-    show("menu", menu);
+    let asks = app.recording.as_ref().and_then(|r| r.asks(wall()));
+    show("menu", menu && asks.is_none());
+    show("recording", asks.is_some());
+    if let Some((words, n, of)) = asks {
+        put(app, "record-asks", words.to_owned());
+        put(app, "record-count", format!("{n} of {of}"));
+    }
     show("over", over);
     show("break", between);
     show("scoreboard", !menu && !practice && !calibrating);
@@ -1643,6 +1726,7 @@ fn pairing(app: &mut App, menu: bool, paused: bool) {
     if let Some(play) = element("play") {
         let _ = play.toggle_attribute_with_force("disabled", !ready);
     }
+    show("record", ready);
     put(app, "pair-status", status.clone());
     put(
         app,

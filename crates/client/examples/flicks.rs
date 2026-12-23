@@ -1,5 +1,7 @@
 //! How long a flick of the phone takes to be told of, for flicks that gather
 //! speed and slow down as a hand's do: `cargo run -p client --example flicks`.
+//! Or for real ones, saved by the game's "Record my swings": the same, with
+//! `-- FILE`.
 
 use client::phone::{Phone, Reading};
 use game::shot::Key;
@@ -24,7 +26,66 @@ fn left(key: Key) -> i16 {
     key.left().unwrap_or(0)
 }
 
+/// Plays a recording back, and says what each thing asked for was taken to
+/// be: how long after the swing began it was told of, and which way it went.
+fn replay(file: &str) {
+    let text = std::fs::read_to_string(file).expect("a recording to read");
+    let number = |s: &str| s.parse::<f64>().expect("a number");
+    let (mut hand, mut phone) = (Hand::Right, Phone::default());
+    let mut asked: Vec<(f64, &str)> = Vec::new();
+    let mut struck = Vec::new();
+    let (mut last, mut gaps, mut waits) = (None, Vec::new(), Vec::new());
+    for line in text.lines() {
+        let words: Vec<_> = line.split(',').collect();
+        match words[..] {
+            ["hand", "left"] => hand = Hand::Left,
+            ["straight", x, y, z] => {
+                phone = Phone::aimed_at([x, y, z].map(|n| number(n) as f32).into());
+            }
+            ["asked", at, name] => asked.push((number(at), name)),
+            ["read", at, came, a, b, c] => {
+                let (at, came) = (number(at), number(came));
+                gaps.extend(last.map(|l| at - l));
+                waits.push(came - at);
+                last = Some(at);
+                let [alpha, beta, gamma] = [a, b, c].map(|n| number(n) as f32);
+                let r = Reading {
+                    at,
+                    alpha,
+                    beta,
+                    gamma,
+                };
+                struck.extend(phone.read(r, hand).map(|s| (at, s)));
+            }
+            _ => {}
+        }
+    }
+    let middle = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v.get(v.len() / 2).map_or(0.0, |x| x * 1000.0)
+    };
+    println!(
+        "{} readings, every {:.1} ms, {:.1} ms on the way",
+        waits.len(),
+        middle(&mut gaps),
+        middle(&mut waits)
+    );
+    for (i, &(from, name)) in asked.iter().enumerate() {
+        let to = asked.get(i + 1).map_or(f64::INFINITY, |a| a.0);
+        print!("{name:15}");
+        for (at, s) in struck.iter().filter(|(at, _)| (from..to).contains(at)) {
+            let how = if s.settled { "settled" } else { "told" };
+            let ms = (at - s.swing.at) * 1000.0;
+            print!(" {how} {ms:.0} ms, {} left;", left(s.swing.key));
+        }
+        println!();
+    }
+}
+
 fn main() {
+    if let Some(file) = std::env::args().nth(1) {
+        return replay(&file);
+    }
     println!("flick         secs   told ms (least-most)   way first told, then settled");
     for (name, [a, by, b]) in WAYS {
         for secs in [0.12, 0.15, 0.2, 0.3] {

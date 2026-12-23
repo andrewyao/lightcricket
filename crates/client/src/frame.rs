@@ -6,16 +6,16 @@ use lightrender::{Grade, Instance, Placed, SceneDraw, Veil, View};
 
 use game::delivery::Delivery;
 use game::play::Played;
-use game::shot::{Shot, Stroke};
+use game::shot::{self, Shot, Stroke};
 use game::stance::Stance;
 
 use crate::camera::{self, Angle, Eyes, Focus};
-use crate::kit::{ball, bat, wicket};
+use crate::kit::{BatPose, ball, bat, wicket};
 use crate::nation::Sides;
 use crate::people;
 use crate::session::{Person, Phase, Session};
 use crate::stadium;
-use crate::swing::{self, Backlift};
+use crate::swing::{self, Backlift, Body};
 
 /// What a frame draws, owned.
 #[derive(Clone, Debug, Default)]
@@ -51,8 +51,9 @@ pub struct Moment<'a> {
     pub stance: Stance,
     pub shot: Option<(Shot, Stroke)>,
     pub backlift: Backlift,
-    /// When the bat is down in a swing at no ball, if not in its own time.
-    pub practised: Option<f32>,
+    /// When a phone's swing was told of: its bat sets off then, whenever the
+    /// press is judged to be.
+    pub told: Option<f32>,
     /// Seconds from release.
     pub t: f32,
     /// Seen through the batter's eyes: no batter drawn.
@@ -86,21 +87,7 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         veils = trail(|t| path.at(t), m.t, path.vel(m.t));
     }
     instances.push(leather);
-    let met = m
-        .played
-        .and_then(|p| p.stroked)
-        .and_then(|s| s.hit)
-        .map(|h| (h.point, h.at))
-        .or_else(|| {
-            let (_, stroke) = m.shot?;
-            Some((m.stance.place(swing::sweet(stroke)), m.practised?))
-        });
-    let play = if m.first_person {
-        swing::play_within
-    } else {
-        swing::play
-    };
-    let (pose, body) = play(&m.stance, m.shot, met, m.backlift, m.t);
+    let (pose, body) = swung(m, m.first_person);
     instances.extend(bat(&pose));
 
     let field = m.delivery.field;
@@ -204,15 +191,37 @@ pub fn track(eyes: &mut Eyes, m: &Moment, dt: f32) {
     eyes.follow(m.stance.eyes() + head_moved(m), at, focus, dt);
 }
 
-/// How far the batter's head has moved from the stance at `m`: the eye
-/// goes with it.
-pub fn head_moved(m: &Moment) -> Vec3 {
-    let met = m
+/// The bat and the batter's body at `m`, as the batter sees them if `within`.
+fn swung(m: &Moment, within: bool) -> (BatPose, Body) {
+    let mut met = m
         .played
         .and_then(|p| p.stroked)
         .and_then(|s| s.hit)
         .map(|h| (h.point, h.at));
-    let (pose, body) = swing::play_within(&m.stance, m.shot, met, m.backlift, m.t);
+    let mut shot = m.shot;
+    if let (Some((s, stroke)), Some(told)) = (&mut shot, m.told) {
+        // In practice, with no ball to wait for, it is down at once: the
+        // phone's has been already.
+        let takes = match m.played {
+            Some(_) => shot::lead(*stroke),
+            None => shot::QUICKEST,
+        };
+        let point = m.stance.place(swing::sweet(*stroke));
+        met = met.or(Some((point, s.pressed + takes)));
+        s.pressed = told;
+    }
+    let play = if within {
+        swing::play_within
+    } else {
+        swing::play
+    };
+    play(&m.stance, shot, met, m.backlift, m.t)
+}
+
+/// How far the batter's head has moved from the stance at `m`: the eye
+/// goes with it.
+pub fn head_moved(m: &Moment) -> Vec3 {
+    let (pose, body) = swung(m, true);
     let moved = people::head_moved(&m.stance, &pose, &body);
     // Look around the gloves as the hands rise in a drive's follow-through.
     let Some(bat) = m.played.and_then(|p| p.bat) else {
@@ -257,7 +266,7 @@ pub fn build(
                 stance: Stance::new(session.hands[0]),
                 shot: None,
                 backlift: Backlift::Timed,
-                practised: None,
+                told: None,
                 t: -3.5 + (seconds % 1.0) * 0.0,
                 first_person: false,
                 sides: session.sides,
@@ -271,7 +280,7 @@ pub fn build(
                 stance: session.stance,
                 shot: session.stroke(),
                 backlift: session.backlift,
-                practised: session.practised(),
+                told: session.told,
                 t: session.ball_time(now),
                 first_person: false,
                 sides: session.sides,
@@ -290,7 +299,7 @@ pub fn build(
                 stance,
                 shot,
                 backlift: session.backlift,
-                practised: None,
+                told: session.told,
                 t,
                 first_person: fp,
                 sides: session.sides,
@@ -327,7 +336,7 @@ pub fn build(
                     Backlift::Timed => Backlift::Timed,
                     Backlift::Held(lift) => Backlift::Held(lift * Backlift::Timed.at(t)),
                 },
-                practised: None,
+                told: session.told,
                 t,
                 first_person: false,
                 sides: session.sides,
@@ -416,7 +425,7 @@ mod tests {
                 stance,
                 shot: Some((shot, stroke)),
                 backlift: Backlift::Timed,
-                practised: None,
+                told: None,
                 t: pressed,
                 first_person: true,
                 sides: Sides::drawn(Default::default(), 0),
@@ -449,6 +458,44 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_s_bat_sets_off_when_told_and_meets_the_ball_when_judged() {
+        let mut rng = Rng::new(3);
+        let bowler = game::delivery::Bowler::Pace;
+        let d = Delivery::bowl(&mut rng, Difficulty::Easy, bowler, Hand::Right);
+        let stance = Stance::new(Hand::Right);
+        let (pressed, _) = game::shot::ideal(&d.flight, &stance).expect("a ball to hit");
+        let shot = Shot {
+            key: game::shot::Key::Any,
+            soft: false,
+            how: game::shot::Manner::FULL,
+            pressed,
+        };
+        let p = play(&d, stance, Some(shot), Difficulty::Easy, &mut rng);
+        let hit = p.bat.expect("a hit");
+        let grip = |told: Option<f32>, t: f32| {
+            let m = Moment {
+                delivery: &d,
+                played: Some(&p),
+                stance,
+                shot: Some((shot, p.stroked.unwrap().stroke)),
+                backlift: Backlift::Held(1.0),
+                told,
+                t,
+                first_person: true,
+                sides: Sides::drawn(Default::default(), 0),
+            };
+            swung(&m, true).0.grip
+        };
+        // Told of a little before the press is judged to be, or after.
+        for told in [pressed - 0.03, pressed + 0.04] {
+            let up = grip(Some(told), told);
+            assert!(up.distance(grip(None, 0.0)) < 1e-3, "no jump at {told}");
+            assert!(grip(Some(told), told + 0.034).distance(up) > 0.01, "{told}");
+            assert!(grip(Some(told), hit).distance(grip(None, hit)) < 1e-3);
+        }
+    }
+
+    #[test]
     fn the_eyes_watch_the_bowler_then_the_ball() {
         art::installed();
         for seed in 0..6 {
@@ -471,7 +518,7 @@ mod tests {
                     stance,
                     shot: None,
                     backlift: Backlift::Timed,
-                    practised: None,
+                    told: None,
                     t,
                     first_person: true,
                     sides: Sides::drawn(Default::default(), 0),
