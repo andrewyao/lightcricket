@@ -14,6 +14,9 @@ const PAIR = /\/pair\/([0-9a-f]{32})$/;
 const LARGEST = 4096;
 // A room with nothing said for this long is closed, in milliseconds.
 const IDLE = 30 * 60 * 1000;
+// How often talk puts that off, in milliseconds: each time is billed as a
+// row written, and a phone says thirty things a second.
+const PUT_OFF_EVERY = 60 * 1000;
 
 export default {
   async fetch(request, env) {
@@ -36,6 +39,9 @@ export default {
 export class Room {
   constructor(state) {
     this.state = state;
+    // When closing was last put off. Forgotten if the room is unloaded,
+    // which only means putting it off again.
+    this.putOffAt = -Infinity;
   }
 
   async fetch(request) {
@@ -51,7 +57,7 @@ export class Room {
     if (this.open(other(role)).length > 0) {
       server.send(JSON.stringify({ peer: "joined" }));
     }
-    await this.state.storage.setAlarm(Date.now() + IDLE);
+    await this.putOff();
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -64,7 +70,7 @@ export class Room {
     for (const to of this.open(other(role))) {
       to.send(message);
     }
-    await this.state.storage.setAlarm(Date.now() + IDLE);
+    await this.putOff();
   }
 
   async webSocketClose(ws, code) {
@@ -83,6 +89,15 @@ export class Room {
     if (!this.open(role).some((s) => s !== ws)) {
       this.tell(other(role), { peer: "left" });
     }
+  }
+
+  async putOff() {
+    const now = Date.now();
+    if (now - this.putOffAt < PUT_OFF_EVERY) {
+      return;
+    }
+    this.putOffAt = now;
+    await this.state.storage.setAlarm(now + IDLE);
   }
 
   async alarm() {
