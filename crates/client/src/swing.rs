@@ -34,9 +34,9 @@ const GUARD: Key = Key {
     grip: GUARD_GRIP,
     along: GUARD_ALONG,
 };
-/// The way the waiting bat's face looks, near enough: up and toward the
-/// bowler, which puts the top hand over the handle.
-const GUARD_FACE: Vec3 = Vec3::new(0.0, 1.0, 1.0);
+/// The way a raised bat's face looks, near enough: down at the turf, the
+/// ridged back up, as when a bat is lifted straight back from the ball.
+const RAISED_FACE: Vec3 = Vec3::NEG_Y;
 
 /// Seconds the bat takes to come down from ready to the ball, given time.
 const DOWNSWING: f32 = 0.4;
@@ -229,7 +229,7 @@ struct Waits {
 /// Seen from outside.
 const OUTSIDE: Waits = Waits {
     guard: GUARD,
-    face: GUARD_FACE,
+    face: RAISED_FACE,
     stance: STANCE,
     trigger: TRIGGER,
 };
@@ -250,6 +250,18 @@ impl Waits {
     /// movement as the bowler gathers.
     fn body(&self, t: f32) -> Body {
         self.stance.mix(self.trigger, Backlift::Timed.at(t))
+    }
+
+    /// The way the face looks with the bat at `bat`, `lift` of the way up
+    /// from guard: turned by the time it is ready to look down.
+    fn facing(&self, bat: Key, lift: f32) -> Vec3 {
+        let face = square(self.face, self.guard);
+        let turn = roll(
+            carry(self.guard, READY, face),
+            square(RAISED_FACE, READY),
+            READY,
+        );
+        rolled(carry(self.guard, bat, face), bat, turn * lift)
     }
 }
 
@@ -397,6 +409,22 @@ fn carry(from: Key, to: Key, face: Vec3) -> Vec3 {
     Quat::from_rotation_arc(from.along.normalize(), to.along.normalize()) * face
 }
 
+/// `face` as near as a face can look on a bat held at `k`.
+fn square(face: Vec3, k: Key) -> Vec3 {
+    face.reject_from(k.along).normalize()
+}
+
+/// How far the wrists roll about the handle, in radians, to turn the face
+/// `from` one way `to` another on a bat held at `k`.
+fn roll(from: Vec3, to: Vec3, k: Key) -> f32 {
+    from.cross(to).dot(k.along.normalize()).atan2(from.dot(to))
+}
+
+/// `face` with the wrists rolled `turn` radians about the handle.
+fn rolled(face: Vec3, k: Key, turn: f32) -> Vec3 {
+    Quat::from_axis_angle(k.along.normalize(), turn) * face
+}
+
 /// Lift the moving foot and plant it before the shoulders unwind.
 fn stride(from: Body, to: Body, u: f32) -> Body {
     let mut b = from.mix(to, smooth(u));
@@ -460,11 +488,11 @@ fn played(
     t: f32,
 ) -> (BatPose, Body) {
     let guard = waits.guard;
-    let facing = waits.face.reject_from(guard.along).normalize();
     let waiting = |t: f32| waits.body(t);
     let idle = |t: f32| backlift.bat(guard, t);
+    let facing = |t: f32| waits.facing(idle(t), backlift.at(t));
     let (local, body, face_way) = match shot {
-        None => (idle(t), waiting(t), carry(guard, idle(t), facing)),
+        None => (idle(t), waiting(t), facing(t)),
         Some((shot, stroke)) => {
             let lead = shot::lead(stroke);
             let point = met.map_or(sweet(stroke), |(p, _)| stance.local(p));
@@ -542,23 +570,28 @@ fn played(
             let face = Vec3::new(yaw.sin(), 0.0, yaw.cos())
                 .reject_from_normalized(through)
                 .normalize();
-            let lifted = carry(guard, start, facing);
+            let lifted = facing(off);
             let loaded = carry(contact, load, face);
             let out = carry(contact, extension, face);
             let face = if t < off {
-                carry(guard, bat, facing)
+                facing(t)
             } else if s < release {
-                carry(start, bat, lifted).slerp(
-                    carry(load, bat, loaded),
-                    smooth((t - off) / (at + release - off)),
-                )
+                let turn = roll(carry(start, load, lifted), loaded, load);
+                let u = smooth((t - off) / (at + release - off));
+                rolled(carry(start, bat, lifted), bat, turn * u)
             } else if s < extend {
                 carry(contact, bat, face)
             } else if s < 1.26 {
                 carry(extension, bat, out)
             } else {
-                carry(extension, bat, out)
-                    .slerp(carry(guard, bat, facing), smooth((s - 1.26) / 0.4))
+                // One way round throughout: the face can be nearly opposite.
+                let home = waits.facing(guard, 0.0);
+                let turn = roll(carry(extension, guard, out), home, guard);
+                rolled(
+                    carry(extension, bat, out),
+                    bat,
+                    turn * smooth((s - 1.26) / 0.4),
+                )
             };
             (bat, body, face)
         }
@@ -768,6 +801,85 @@ mod tests {
                     "{stroke:?} {lift}: {} under {floor}",
                     lowest(lift)
                 );
+            }
+        }
+    }
+
+    /// Degrees between the ways two vectors point.
+    fn apart(a: Vec3, b: Vec3) -> f32 {
+        a.angle_between(b).to_degrees()
+    }
+
+    #[test]
+    fn a_raised_bat_waits_with_its_face_to_the_ground() {
+        for hand in [Hand::Right, Hand::Left] {
+            let stance = Stance::new(hand);
+            for (waits, from) in [(&OUTSIDE, -3.5), (&WITHIN, LIFT.1)] {
+                let mut t = from;
+                while t < 0.6 {
+                    let (bat, _) = played(waits, &stance, None, None, Backlift::Timed, t);
+                    let down = Vec3::NEG_Y.reject_from(bat.along);
+                    let off = apart(bat.face, down);
+                    assert!(off < 3.0, "{hand:?} {off} from down at {t}");
+                    assert!(bat.face.y < -0.7, "{hand:?} {} at {t}", bat.face);
+                    t += 0.05;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_face_turns_smoothly_to_meet_the_ball_and_back_to_the_ground() {
+        for hand in [Hand::Right, Hand::Left] {
+            let stance = Stance::new(hand);
+            for (waits, stroke) in [&OUTSIDE, &WITHIN]
+                .into_iter()
+                .flat_map(|w| Stroke::ALL.map(|s| (w, s)))
+            {
+                // Pressed in good time, and as late as can be.
+                for (pressed, soft) in [(0.0, false), (0.0, true), (0.5, false)] {
+                    let shot = Shot {
+                        how: game::shot::Manner::FULL,
+                        key: Press::Right,
+                        soft,
+                        pressed,
+                    };
+                    let at = 0.5 + shot::QUICKEST;
+                    let met = Some((stance.place(sweet(stroke)), at));
+                    let pose = |t| {
+                        let shot = Some((shot, stroke));
+                        played(waits, &stance, shot, met, Backlift::Timed, t).0
+                    };
+                    let why = format!("{hand:?} {stroke:?} {pressed} soft={soft}");
+                    let hit = pose(at);
+                    assert!(hit.face.dot(hit.along).abs() < 1e-3, "{why}: not square");
+                    // To the bowler's side, and square to where the ball goes.
+                    let yaw = stroke.spec().yaw * 0.65;
+                    let to = hand.mirror(Vec3::new(yaw.sin(), 0.0, yaw.cos()));
+                    let to = to.reject_from(hit.along);
+                    assert!(hit.face.z > 0.0, "{why}: {} at the ball", hit.face);
+                    assert!(apart(hit.face, to) < 1.0, "{why}: {}", hit.face);
+                    // Half a turn at the most, eased over the time there is.
+                    let swing = (at - pressed).min(DOWNSWING);
+                    let most = |time: f32| 1.6 * 180.0 / time;
+                    let down = most(swing - (swing * 0.4).min(0.105));
+                    let dt = 1.0 / 480.0;
+                    let mut last = pose(0.0);
+                    for k in 1..=(2.4 / dt) as i32 {
+                        let t = k as f32 * dt;
+                        let now = pose(t);
+                        // How fast the wrists roll, over the blade's own turn.
+                        let kept =
+                            Quat::from_rotation_arc(last.along.normalize(), now.along.normalize())
+                                * last.face;
+                        let roll = apart(kept, now.face) / dt;
+                        let most = if t < at { down } else { most(0.4) };
+                        assert!(roll < most, "{why}: rolls {roll} deg/s at {:.3}", t - at);
+                        last = now;
+                    }
+                    let guard = played(waits, &stance, None, None, Backlift::Timed, -2.0).0;
+                    assert!(apart(last.face, guard.face) < 1.0, "{why}: not home");
+                }
             }
         }
     }
