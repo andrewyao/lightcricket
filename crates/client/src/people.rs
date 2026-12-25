@@ -14,6 +14,7 @@ use game::delivery::{Bowler, release};
 use game::fielding::{Chase, Fielder, Role};
 use game::play::{Outcome, Played};
 use game::stance::{Hand, Stance};
+use game::umpire::Dismissal;
 
 use crate::kit::{BatPose, bat, oriented};
 use crate::nation::{Sides, Strip};
@@ -147,6 +148,12 @@ fn reaching(figure: &Figure, left: Option<Vec3>, right: Option<Vec3>, reach: Rea
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+/// How fast `smooth` is changing at `x`.
+fn smooth_rate(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    6.0 * x * (1.0 - x)
 }
 
 /// The delivery stride's length, in seconds before release.
@@ -537,37 +544,53 @@ pub fn others(
     let fielding = sides.fielding.strip();
     let mut out = Vec::new();
     let celebrate = played.and_then(|p| match p.outcome {
+        // Not before it is safe in the hands.
+        Outcome::Out(Dismissal::Caught { .. }) => p.chase.map(|c| c.arrive),
         Outcome::Out(_) => Some(p.bat.or(p.pads).or(p.stumps).unwrap_or(p.dead) + 0.5),
         _ => None,
     });
-    let chase = played.and_then(|p| p.chase);
+    let chase = played.and_then(going);
     let striker = Vec3::new(0.0, 0.0, 1.0);
     // Off the bat, every eye goes to the ball.
-    let watched = played.and_then(|p| {
+    let watched = |t: f32| {
+        let p = played?;
         let hit = p.bat?;
         let ball = held(p, t).unwrap_or_else(|| p.path.at(t));
         Some((ball, smooth((t - hit - 0.1) / 0.35)))
-    });
+    };
     for (k, f) in field.iter().enumerate() {
         let at = Vec3::new(f.at.x, 0.0, f.at.y);
         let from = Vec3::new(f.from.x, 0.0, f.from.y);
         let chaser = chase.filter(|c| c.by == k);
-        let fig = match (chaser, played) {
-            (Some(c), Some(p)) if t > c.start => match p.outcome {
-                Outcome::Four | Outcome::Six => after(k, &c, p, t),
-                _ => chasing(k, &c, p, t),
-            },
-            _ if f.keeper() => keeper(k, at, t),
-            // Running in, bowling, following through, until a ball comes
-            // back to them.
-            _ if f.role == Role::Bowler => self::bowler(bowler, t),
-            _ => walking_in(k, from, at, striker, t),
+        // Until a ball comes to them.
+        let waiting = |t: f32| {
+            let fig = match f.role {
+                _ if f.keeper() => keeper(k, at, t),
+                // Running in, bowling, following through.
+                Role::Bowler => self::bowler(bowler, t),
+                _ => walking_in(k, from, at, striker, t),
+            };
+            match watched(t) {
+                Some((ball, turn)) => watching(fig, ball, turn),
+                None => fig,
+            }
         };
-        let fig = match watched {
-            Some((ball, turn)) if !chaser.is_some_and(|c| t > c.start) => watching(fig, ball, turn),
-            _ => fig,
+        let fig = match (chaser, played) {
+            (Some(c), Some(p)) if t > c.start => {
+                let run = |t: f32| match p.outcome {
+                    Outcome::Four | Outcome::Six => after(k, &c, p, t),
+                    _ => chasing(k, &c, p, t),
+                };
+                setting_off(&waiting(c.start), &run(c.start), run(t), t - c.start)
+            }
+            _ => waiting(t),
         };
         let fig = dressed(fig, fielding);
+        // The bowler pulls up first.
+        let celebrate = celebrate.map(|c| match f.role {
+            Role::Bowler => c.max(FOLLOW),
+            _ => c,
+        });
         out.push(match celebrate {
             // The catcher holds the ball up instead.
             Some(c) if t > c && fig.pose.speed < 0.1 && chaser.is_none() => cheer(fig, t - c),
@@ -577,6 +600,103 @@ pub fn others(
     out.push(umpire(t));
     out.push(dressed(non_striker(t), sides.batting.strip()));
     out
+}
+
+/// `played`'s chase from where the fielder is when it starts: the bowler has
+/// followed through down the pitch by then, and needs longer to get back.
+fn going(played: &Played) -> Option<Chase> {
+    let mut c = played.chase?;
+    if played.delivery.field[c.by].role == Role::Bowler {
+        let hit = played.bat.unwrap_or(c.start);
+        c.start = c.start.min(c.arrive - 0.8).max(hit);
+        c.from = bowler(played.delivery.bowler, c.start).feet;
+    }
+    if matches!(played.outcome, Outcome::Four | Outcome::Six) {
+        // Beaten anyway: no faster than they can run.
+        c.arrive = c
+            .arrive
+            .max(c.start + c.from.distance(c.to) / SPRINT + GET_GOING);
+    }
+    Some(c)
+}
+
+/// The fastest a fielder runs, metres a second.
+const SPRINT: f32 = 7.5;
+
+/// Where in the stride the feet come together: runs end here, so that the
+/// last step sets down where the figure stands.
+const SQUARE: f32 = 0.2;
+
+/// Seconds a fielder takes to get up to speed, and to pull up.
+const GET_GOING: f32 = 0.3;
+
+/// How far a fielder has run, `t` seconds into covering `dist` in `time`,
+/// how fast they are going, and their pace between setting off and pulling up.
+fn running(dist: f32, time: f32, t: f32) -> (f32, f32, f32) {
+    let ease = GET_GOING.min(time / 2.0);
+    let pace = dist / (time - ease);
+    let t = t.clamp(0.0, time);
+    // The way run while getting to `u` seconds' worth of speed.
+    let part = |u: f32| pace * u * u / (2.0 * ease);
+    let left = time - t;
+    if t < ease {
+        (part(t), pace * t / ease, pace)
+    } else if left < ease {
+        (dist - part(left), pace * left / ease, pace)
+    } else {
+        (pace * (t - ease / 2.0), pace, pace)
+    }
+}
+
+/// `run`, `since` seconds after `from` broke into it as `first`: turning,
+/// falling into step, and letting the hands go as they get going.
+fn setting_off(from: &Figure, first: &Figure, mut run: Figure, since: f32) -> Figure {
+    let u = smooth(since / GET_GOING);
+    let turn = (run.yaw - from.yaw + PI).rem_euclid(2.0 * PI) - PI;
+    run.yaw = from.yaw + turn * u;
+    let step = (from.pose.phase - first.pose.phase + 0.5).rem_euclid(1.0) - 0.5;
+    run.pose.phase = (run.pose.phase + step * (1.0 - u)).rem_euclid(1.0);
+    run.pose.speed += from.pose.speed * (1.0 - u);
+    run.pose.clock = from.pose.clock + since;
+    run.pose.hands = between(from.pose.hands, run.pose.hands, u);
+    run
+}
+
+/// Hands `u` of the way from `a`'s place to `b`'s.
+fn between(a: Hands, b: Hands, u: f32) -> Hands {
+    let none = Reach {
+        weight: 0.0,
+        ..Reach::default()
+    };
+    let reach = |h| match h {
+        Hands::Reach(r) => r,
+        _ => none,
+    };
+    let (a, b) = (reach(a), reach(b));
+    let (from, to) = (a.weight * (1.0 - u), b.weight * u);
+    let weight = from + to;
+    if weight <= 0.0 {
+        return Hands::Free;
+    }
+    let k = to / weight;
+    let at = |a: f32, b: f32| a + (b - a) * k;
+    let place = |a: Option<Vec3>, b: Option<Vec3>| match (a, b) {
+        (Some(a), Some(b)) => Some(a.lerp(b, k)),
+        _ => a.or(b),
+    };
+    Hands::Reach(Reach {
+        left: place(a.left, b.left),
+        right: place(a.right, b.right),
+        left_elbow: a.left_elbow.lerp(b.left_elbow, k),
+        right_elbow: a.right_elbow.lerp(b.right_elbow, k),
+        twist: at(a.twist, b.twist),
+        lean: at(a.lean, b.lean),
+        crouch: at(a.crouch, b.crouch),
+        hips: at(a.hips, b.hips),
+        feet: std::array::from_fn(|i| place(a.feet[i], b.feet[i])),
+        look: if k < 0.5 { a.look } else { b.look },
+        weight,
+    })
 }
 
 /// Seconds from release over which a fielder the captain has moved goes
@@ -594,14 +714,13 @@ fn walking_in(n: usize, from: Vec3, at: Vec3, striker: Vec3, t: f32) -> Figure {
     let walk = smooth((t + 1.8) / 1.8);
     let feet = (from - back).lerp(at - back, go) + back * walk;
     let crossing = across > 0.05 && (MOVE_FROM..MOVE_TO).contains(&t);
-    let moving = crossing || (-1.8..0.0).contains(&t);
-    let speed = if crossing {
+    // Walking in, they slow to a stop as the ball is bowled.
+    let (speed, pace) = if crossing {
         // The smoothstep's mean pace, a little over its peak's half.
-        1.5 * across / (MOVE_TO - MOVE_FROM)
-    } else if moving {
-        1.3
+        let speed = 1.5 * across / (MOVE_TO - MOVE_FROM);
+        (speed, speed.max(1.3))
     } else {
-        0.0
+        (2.2 * smooth_rate((t + 1.8) / 1.8) / 1.8, 1.3)
     };
     let gone = go * across + walk * 2.2;
     let facing = if crossing {
@@ -614,14 +733,14 @@ fn walking_in(n: usize, from: Vec3, at: Vec3, striker: Vec3, t: f32) -> Figure {
         feet,
         facing,
         Pose {
-            phase: (gone * strides(speed.max(1.3))).rem_euclid(1.0),
+            phase: (gone * strides(pace)).rem_euclid(1.0),
             speed,
             clock: t + n as f32,
             ..Pose::default()
         },
     );
     let set = smooth((t + 0.3) / 0.3) * (1.0 - smooth((t - 1.2) / 0.6));
-    if set > 0.0 && !moving {
+    if set > 0.0 {
         f.pose.hands = Hands::Reach(Reach {
             left: Some(Vec3::new(-0.15, -0.6, 0.6)),
             right: Some(Vec3::new(0.15, -0.6, 0.6)),
@@ -699,7 +818,7 @@ fn leap(c: &Chase, ball: Vec3, t: f32) -> f32 {
 /// Where the ball is once a fielder has it: in their hands, lifted over
 /// their head if it was a catch, to the chest for the throw if not.
 pub fn held(played: &Played, t: f32) -> Option<Vec3> {
-    let c = played.chase?;
+    let c = going(played)?;
     if matches!(played.outcome, Outcome::Four | Outcome::Six) || t < c.arrive {
         return None;
     }
@@ -719,17 +838,16 @@ pub fn held(played: &Played, t: f32) -> Option<Vec3> {
 fn chasing(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
     let (ball, stand, way) = taking(c, played);
     let time = (c.arrive - c.start).max(0.05);
-    let run = (t - c.start) / time;
     let dist = c.from.distance(stand);
-    let speed = if run < 1.0 { dist / time } else { 0.0 };
-    let feet = c.from.lerp(stand, run.clamp(0.0, 1.0)) + Vec3::Y * leap(c, ball, t);
+    let (gone, speed, pace) = running(dist, time, t - c.start);
+    let feet = c.from + (stand - c.from).normalize_or_zero() * gone + Vec3::Y * leap(c, ball, t);
     let yaw = facing_to(Vec3::ZERO, way);
     let mut f = person(
         n + 2,
         feet,
         yaw,
         Pose {
-            phase: (run.min(1.0) * dist * strides(speed.max(1.0))).rem_euclid(1.0),
+            phase: (SQUARE + (gone - dist) * strides(pace.max(1.0))).rem_euclid(1.0),
             speed,
             clock: t,
             ..Pose::default()
@@ -737,7 +855,9 @@ fn chasing(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
     );
     // Hands go to where the ball will be, then stay on it.
     let at = held(played, t).unwrap_or(ball);
-    let ready = smooth((t - c.arrive + 0.45) / 0.35);
+    let ready = smooth((t - c.arrive + 0.5) / 0.3);
+    // Stooping only once the hands are there and the legs are slowing.
+    let stoop = smooth((t - c.arrive + 0.2) / 0.2);
     let side = Vec3::new(way.z, 0.0, -way.x) * 0.07;
     let low = low(at);
     f.pose.hands = reaching(
@@ -746,7 +866,7 @@ fn chasing(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
         Some(at - side),
         Reach {
             lean: 1.2 * low,
-            crouch: 0.6 * low,
+            crouch: 0.6 * low * stoop,
             weight: ready,
             ..Reach::default()
         },
@@ -772,16 +892,14 @@ fn watching(mut f: Figure, ball: Vec3, turn: f32) -> Figure {
 /// their line to cut it off, then pulling up to watch it go.
 fn after(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
     let time = (c.arrive - c.start).max(0.05);
-    let run = ((t - c.start) / time).clamp(0.0, 1.0);
     let dist = c.from.distance(c.to);
-    let running = t < c.arrive && dist > 0.1;
-    let speed = if running { dist / time } else { 0.0 };
+    let (gone, speed, pace) = running(dist, time, t - c.start);
     let f = person(
         n + 2,
-        c.from.lerp(c.to, run),
+        c.from + (c.to - c.from).normalize_or_zero() * gone,
         facing_to(c.from, c.to),
         Pose {
-            phase: (run * dist * strides(speed.max(1.0))).rem_euclid(1.0),
+            phase: (SQUARE + (gone - dist) * strides(pace.max(1.0))).rem_euclid(1.0),
             speed,
             clock: t,
             ..Pose::default()
@@ -792,11 +910,12 @@ fn after(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
 }
 
 fn cheer(mut f: Figure, since: f32) -> Figure {
-    f.pose.hands = Hands::Free;
+    let u = smooth(since / 0.3);
+    f.pose.hands = between(f.pose.hands, Hands::Free, u);
     f.pose.act = Some(Acting {
         act: Act::Cheer,
         seconds: since,
-        weight: smooth(since / 0.3),
+        weight: u,
     });
     f
 }
@@ -829,8 +948,8 @@ fn non_striker(t: f32) -> Figure {
         NON_STRIKER_AT - Vec3::Z * step,
         PI,
         Pose {
-            speed: if (-0.5..0.1).contains(&t) { 1.8 } else { 0.0 },
-            phase: (step * strides(1.8)).rem_euclid(1.0),
+            speed: smooth_rate((t + 0.5) / 0.6) * 1.2 / 0.6,
+            phase: (SQUARE + (step - 1.2) * strides(1.8)).rem_euclid(1.0),
             clock: t,
             ..Pose::default()
         },
@@ -1127,7 +1246,6 @@ mod tests {
     use crate::swing;
     use game::innings::Innings;
     use game::shot::{self, Key, Shot};
-    use game::umpire::Dismissal;
 
     #[test]
     fn the_bowling_arm_stays_straight_and_releases_from_the_hand() {
