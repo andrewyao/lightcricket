@@ -10,7 +10,7 @@ use game::innings::{Format, Innings, Status};
 use game::play::{Outcome, Played};
 use game::shot::{self, Contact, Key, Manner, Shot, Stroke};
 use game::stance::{Hand, Stance};
-use game::umpire::Dismissal;
+use game::umpire::{self, Dismissal};
 
 use crate::camera::{self, Cut, Eyes};
 use crate::nation::{Nation, Sides};
@@ -245,6 +245,13 @@ pub struct Session {
     /// How far up the player is pulling the bat, if they are the one
     /// lifting it.
     pulled: Option<f32>,
+    /// Where the batter stood and how the bat was held up at each tick of
+    /// this ball, by ball time: what its replay shows.
+    held: Vec<(f32, Stance, Backlift)>,
+    /// What becomes of a ball left alone, from when it strikes the pads or
+    /// the stumps. It is only to show: until the ball has gone by, a press
+    /// still counts.
+    passing: Option<Played>,
     /// Whether the batter has timed a pull or a push, and needs no more
     /// telling.
     learned: bool,
@@ -291,6 +298,8 @@ impl Session {
             told: None,
             swung: None,
             pulled: None,
+            held: Vec::new(),
+            passing: None,
             learned: false,
             ticked: 0.0,
             seed,
@@ -440,6 +449,8 @@ impl Session {
         self.played = None;
         self.eyes = Eyes::new();
         self.backlift = Backlift::Timed;
+        self.held.clear();
+        self.passing = None;
         self.heard = f32::NEG_INFINITY;
         self.phase = Phase::Ball;
     }
@@ -573,9 +584,55 @@ impl Session {
             pressed: t,
         };
         self.shot = Some(shot);
-        self.played = Some(self.innings.play(&self.delivery, self.stance, Some(shot)));
+        self.settled(Some(shot));
         let timed = self.hint(now).and_then(|h| h.pressed);
         self.learned |= self.by_hand && timed.is_some_and(|(_, good)| good);
+    }
+
+    /// Has the innings judge the ball, `shot` played at it if any. One that
+    /// has struck the pads or stumps already goes on the way it was seen to.
+    fn settled(&mut self, shot: Option<Shot>) {
+        let mut played = self.innings.play(&self.delivery, self.stance, shot);
+        if let Some(seen) = self.passing.take()
+            && played.bat.is_none()
+            && played.pads.is_some() == seen.pads.is_some()
+        {
+            played.path = seen.path;
+        }
+        self.played = Some(played);
+    }
+
+    /// The ball as it is seen to go: as it was played, or on its way past a
+    /// batter who has not.
+    pub fn seen(&self) -> Option<&Played> {
+        self.played.as_ref().or(self.passing.as_ref())
+    }
+
+    /// Where the batter stood at `t` in this ball, and how the bat was held
+    /// up.
+    pub fn stood(&self, t: f32) -> (Stance, Backlift) {
+        let i = self.held.partition_point(|&(at, ..)| at < t);
+        let Some(&(at, stance, backlift)) = self.held.get(i).or(self.held.last()) else {
+            return (self.stance, self.backlift);
+        };
+        let Some(&(from, was, held)) = i.checked_sub(1).and_then(|i| self.held.get(i)) else {
+            return (stance, backlift);
+        };
+        if t >= at {
+            return (stance, backlift);
+        }
+        let u = (t - from) / (at - from);
+        let mix = |a: f32, b: f32| a + (b - a) * u;
+        let between = Stance {
+            across: mix(was.across, stance.across),
+            forward: mix(was.forward, stance.forward),
+            ..stance
+        };
+        let backlift = match (held, backlift) {
+            (Backlift::Timed, Backlift::Timed) => Backlift::Timed,
+            (a, b) => Backlift::Held(mix(a.at(from), b.at(at))),
+        };
+        (between, backlift)
     }
 
     /// Puts the bat in the player's hands, pulled this far up (0 to 1), or
@@ -626,13 +683,22 @@ impl Session {
                 if self.played.is_none() {
                     self.step(dt);
                     if t > self.unplayed_by() {
-                        self.played = Some(self.innings.play(&self.delivery, self.stance, None));
+                        self.settled(None);
+                    } else if self.passing.is_none() && t > 0.0 {
+                        let flight = &self.delivery.flight;
+                        let struck = umpire::hits_pads(flight, &self.stance, 0.0, t)
+                            .or_else(|| umpire::hits_stumps(flight, 0.0).filter(|&at| at <= t));
+                        if struck.is_some() {
+                            let mut innings = self.innings.clone();
+                            self.passing = Some(innings.play(&self.delivery, self.stance, None));
+                        }
                     }
                 }
+                self.held.push((t, self.stance, self.backlift));
                 let sounds = self.sounds(t);
                 // Until the ball is played nothing sounds, and a phone's
                 // swing is told of after the bat has met it.
-                if self.played.is_some() {
+                if self.seen().is_some() {
                     self.heard = t;
                 }
                 // The result shows, then a replay of the big moments, then
@@ -691,7 +757,7 @@ impl Session {
     }
 
     fn sounds(&self, t: f32) -> Vec<Sound> {
-        let Some(p) = &self.played else {
+        let Some(p) = self.seen() else {
             return Vec::new();
         };
         let now = |at: Option<f32>| at.is_some_and(|a| a > self.heard && a <= t);
@@ -1201,6 +1267,41 @@ mod tests {
             out += u32::from(board.wickets > 0);
         }
         assert!(scored > 0 && out > 0, "{scored} scored, {out} out");
+    }
+
+    #[test]
+    fn a_press_after_the_ball_has_struck_is_judged_as_ever_and_moves_nothing() {
+        let mut late = 0;
+        for seed in 0..300 {
+            let mut s = Session::new(seed);
+            s.input(Input::Go, 0.0);
+            let mut now = s.release;
+            while s.played.is_none() && s.passing.is_none() {
+                now += 1.0 / 60.0;
+                s.tick(now);
+            }
+            let Some(seen) = s.passing.clone() else {
+                continue;
+            };
+            let left = s.innings.clone().play(&s.delivery, s.stance, None);
+            assert_eq!(seen, left, "{seed}: as it will be if left alone");
+            now += 1.0 / 60.0;
+            let shot = Shot {
+                key: Key::Right,
+                soft: false,
+                how: Manner::FULL,
+                pressed: s.ball_time(now),
+            };
+            let judged = s.innings.clone().play(&s.delivery, s.stance, Some(shot));
+            let (key, soft) = (shot.key, shot.soft);
+            s.input(Input::Shot { key, soft }, now);
+            let played = s.played.expect("a press still counts");
+            assert_eq!(played.outcome, judged.outcome, "{seed}");
+            assert_eq!(played.bat, None, "{seed}: too late to hit");
+            assert_eq!(played.path, seen.path, "{seed}: the ball goes on");
+            late += 1;
+        }
+        assert!(late > 5, "{late}");
     }
 
     #[test]

@@ -250,7 +250,7 @@ pub fn build(
     let moment = |s: &Session, t: f32, first_person: bool| {
         (
             s.delivery.clone(),
-            s.played.clone(),
+            s.seen().cloned(),
             s.stance,
             s.stroke(),
             t,
@@ -322,7 +322,8 @@ pub fn build(
             let r = (now - start) as f32;
             let (cut, t) =
                 camera::at(&cuts, r).unwrap_or((cuts[cuts.len() - 1], cuts[cuts.len() - 1].to));
-            let (delivery, played, stance, shot, _, _) = moment(session, t, false);
+            let (delivery, played, _, shot, _, _) = moment(session, t, false);
+            let (stance, backlift) = session.stood(t);
             let Some(p) = played.as_ref() else {
                 return (camera::orbit(seconds, aspect), Scene::default());
             };
@@ -331,11 +332,7 @@ pub fn build(
                 played: Some(p),
                 stance,
                 shot,
-                // As far up as the player had it, lifted in good time.
-                backlift: match session.backlift {
-                    Backlift::Timed => Backlift::Timed,
-                    Backlift::Held(lift) => Backlift::Held(lift * Backlift::Timed.at(t)),
-                },
+                backlift,
                 told: session.told,
                 t,
                 first_person: false,
@@ -364,10 +361,14 @@ mod tests {
     use super::*;
     use game::delivery::{Bowler, Delivery};
     use game::difficulty::Difficulty;
+    use game::play::Outcome;
     use game::play::play;
     use game::rand::Rng;
     use game::shot::{self, Key};
     use game::stance::Hand;
+    use game::umpire::Dismissal;
+
+    use crate::session::{Input, Players};
 
     #[test]
     fn motion_blur_stays_on_the_flight_and_fades_towards_release() {
@@ -538,6 +539,180 @@ mod tests {
                     assert!(o < 1.0, "{seed}: {o:.1}° off the ball at {t:.2}");
                 }
                 t += dt;
+            }
+        }
+    }
+
+    const JOINTS: [Joint; 13] = [
+        Joint::Head,
+        Joint::Chest,
+        Joint::Hips,
+        Joint::LeftShoulder,
+        Joint::RightShoulder,
+        Joint::LeftElbow,
+        Joint::RightElbow,
+        Joint::LeftHand,
+        Joint::RightHand,
+        Joint::LeftKnee,
+        Joint::RightKnee,
+        Joint::LeftFoot,
+        Joint::RightFoot,
+    ];
+
+    /// The furthest any joint is in `b` from where it is in `a`.
+    fn moved(a: &Figure, b: &Figure) -> f32 {
+        let at = |f, j| Vec3::from(figure::joint(f, j).unwrap().translation);
+        JOINTS
+            .iter()
+            .map(|&j| at(a, j).distance(at(b, j)))
+            .fold(0.0, f32::max)
+    }
+
+    /// The first ball from `seed` worth a replay, as it was seen live from
+    /// just before release, a sixtieth of a second apart, and the session
+    /// as its replay begins. It is pressed `off` from the best moment, if at
+    /// all, by a batter who steps about first if they are `restless`.
+    fn seen_live(
+        seed: u64,
+        hand: Hand,
+        off: Option<f32>,
+        restless: bool,
+        second: bool,
+    ) -> (Vec<(f32, Scene)>, Session, f64) {
+        let mut s = Session::new(seed);
+        s.person = Person::Third;
+        s.input(Input::Hand(hand), 0.0);
+        s.input(Input::Hand2(hand), 0.0);
+        if second {
+            // The second of two players bats, in the other side's colours.
+            s.input(Input::Players(Players::Two), 0.0);
+        }
+        s.input(Input::Go, 0.0);
+        if second {
+            s.first = Some(s.innings.clone());
+            s.sides = Sides {
+                batting: s.sides.fielding,
+                fielding: s.sides.batting,
+            };
+        }
+        let mut live = Vec::new();
+        let (mut now, mut release) = (0.0, f64::NAN);
+        let mut best = None;
+        loop {
+            now += 1.0 / 60.0;
+            s.tick(now);
+            if matches!(s.phase, Phase::Replay { .. }) {
+                return (live, s, now);
+            }
+            assert_eq!(s.phase, Phase::Ball, "{seed}: nothing to replay");
+            if s.release != release {
+                release = s.release;
+                live.clear();
+                best = shot::ideal(&s.delivery.flight, &s.stance).map(|(at, _)| at);
+            }
+            let t = s.ball_time(now);
+            if t < -0.5 {
+                continue;
+            }
+            if restless && t < 0.2 && (t * 60.0) as i32 % 6 == 0 {
+                s.input(Input::Nudge(if t < -0.1 { -1 } else { 1 }, 1), now);
+            }
+            if let (Some(best), Some(off)) = (best, off)
+                && s.played.is_none()
+                && t >= best + off
+            {
+                let key = [Key::Right, Key::Left][seed as usize % 2];
+                s.input(Input::Shot { key, soft: false }, now);
+            }
+            live.push((t, build(&mut s, &[], now, 1.0 / 60.0, 1.0).1));
+        }
+    }
+
+    #[test]
+    fn a_replay_shows_what_was_seen_live() {
+        art::installed();
+        let mut kinds = std::collections::BTreeSet::new();
+        for (seed, off, restless, second) in [
+            // A cut, a pull, a square drive and an on drive.
+            (4, Some(0.0), false, false),
+            (14, Some(0.02), true, false),
+            (16, Some(0.02), true, false),
+            (17, Some(-0.05), true, true),
+            // Caught, by the bowler and in the field.
+            (2, Some(0.0), false, false),
+            (16, Some(-0.3), false, true),
+            // Missed, then left alone.
+            (3, Some(0.12), false, false),
+            (3, None, true, false),
+            (8, None, true, false),
+            (8, None, false, true),
+        ] {
+            let hand = [Hand::Right, Hand::Left][seed as usize / 2 % 2];
+            let (live, mut s, now) = seen_live(seed, hand, off, restless, second);
+            let p = s.played.clone().unwrap();
+            kinds.insert(match p.outcome {
+                Outcome::Out(Dismissal::Caught { .. }) => "caught",
+                Outcome::Out(Dismissal::Bowled) => "bowled",
+                Outcome::Out(_) => "lbw",
+                _ => "boundary",
+            });
+            for (t, was) in live.iter().step_by(3) {
+                // The replay, when it comes to `t`.
+                let cut = camera::Cut {
+                    angle: Angle::Broadcast,
+                    from: *t,
+                    to: t + 1.0,
+                    speed: 1.0,
+                };
+                s.phase = Phase::Replay {
+                    start: now,
+                    cuts: vec![cut],
+                };
+                let is = build(&mut s, &[], now, 0.0, 1.0).1;
+                let why = format!("{seed} {hand:?} {:?} at {t:.2}", p.outcome);
+                assert_eq!(was.figures.len(), is.figures.len(), "{why}");
+                for (k, (a, b)) in was.figures.iter().zip(&is.figures).enumerate() {
+                    assert!(moved(a, b) < 1e-3, "{why}: {k} is {} off", moved(a, b));
+                    assert_eq!(a.paint, b.paint, "{why}: {k} dressed otherwise");
+                }
+                // The ball, the stumps, the bat and the kit, each turned the
+                // same way.
+                assert_eq!(was.instances.len(), is.instances.len(), "{why}");
+                for (k, (a, b)) in was.instances.iter().zip(&is.instances).enumerate() {
+                    assert!(a.model.abs_diff_eq(b.model, 2e-3), "{why}: piece {k}");
+                }
+                for (a, b) in was.models.iter().zip(&is.models) {
+                    assert!(a.at.distance(b.at) < 1e-3, "{why}: a glove");
+                }
+            }
+        }
+        assert_eq!(kinds.len(), 4, "{kinds:?}");
+    }
+
+    #[test]
+    fn nobody_jumps_and_nor_does_the_ball() {
+        art::installed();
+        for (seed, off) in [
+            (4, Some(0.0)),
+            (5, Some(0.0)),
+            (2, Some(0.0)),
+            (16, Some(-0.3)),
+            (3, None),
+            (8, None),
+        ] {
+            let (live, s, _) = seen_live(seed, Hand::Right, off, false, false);
+            let p = s.played.unwrap();
+            for w in live.windows(2) {
+                let [(_, a), (t, b)] = w else { unreachable!() };
+                let why = format!("{seed} {:?} at {t:.2}", p.outcome);
+                // All but the batter, whose bat arm may be far quicker.
+                let n = a.figures.len() - 1;
+                for (k, (a, b)) in a.figures[..n].iter().zip(&b.figures).enumerate() {
+                    assert!(moved(a, b) < 0.5, "{why}: {k} jumps {}", moved(a, b));
+                }
+                // After the wicket's five pieces.
+                let [a, b] = [a, b].map(|s| s.instances[5].model.w_axis.truncate());
+                assert!(a.distance(b) < 0.9, "{why}: the ball jumps {a} to {b}");
             }
         }
     }

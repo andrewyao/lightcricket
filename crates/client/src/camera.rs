@@ -153,7 +153,12 @@ impl Cut {
     }
 }
 
-/// The replay of `played`.
+/// How fast the replay runs up to the shot, and through a wicket.
+const SLOW: f32 = 0.45;
+
+/// The replay of `played`. Each cut carries on from the last, so nothing is
+/// seen to happen twice, and what is one movement keeps one speed. The ball
+/// is then followed as fast as it went.
 pub fn cuts(played: &Played) -> Vec<Cut> {
     let start = -0.5;
     let near = played
@@ -162,38 +167,28 @@ pub fn cuts(played: &Played) -> Vec<Cut> {
         .or(played.stumps)
         .or_else(|| played.path.crossing(0.0, 0.0))
         .unwrap_or(0.6);
-    let mut out = vec![Cut {
+    // Where the first cut ends, and what the second shows from there.
+    let (cut, then) = if played.pads.is_some() || played.stumps.is_some() {
+        let to = near.max(played.stumps.unwrap_or(near)) + 0.9;
+        (near - 0.3, Some((Angle::SideOn, to, SLOW)))
+    } else if played.bat.is_some() {
+        (near + 0.35, Some((Angle::Chase, played.dead, 1.0)))
+    } else {
+        (near + 0.35, None)
+    };
+    let first = Cut {
         angle: Angle::Broadcast,
         from: start,
-        to: near + 0.35,
-        speed: 0.45,
-    }];
-    if let Some(bat) = played.bat {
-        if played.stumps.is_some() {
-            out.push(Cut {
-                angle: Angle::SideOn,
-                from: bat - 0.15,
-                to: played.dead,
-                speed: 0.35,
-            });
-        } else {
-            let long = played.dead - bat;
-            out.push(Cut {
-                angle: Angle::Chase,
-                from: bat,
-                to: played.dead,
-                speed: if long > 4.0 { 1.5 } else { 1.0 },
-            });
-        }
-    } else if played.pads.is_some() || played.stumps.is_some() {
-        out.push(Cut {
-            angle: Angle::SideOn,
-            from: near - 0.3,
-            to: near + 0.9,
-            speed: 0.3,
-        });
-    }
-    out
+        to: cut,
+        speed: SLOW,
+    };
+    let second = then.map(|(angle, to, speed)| Cut {
+        angle,
+        from: cut,
+        to,
+        speed,
+    });
+    [Some(first), second].into_iter().flatten().collect()
 }
 
 pub fn length(cuts: &[Cut]) -> f32 {
@@ -222,12 +217,19 @@ pub fn replay(angle: Angle, played: &Played, t: f32, aspect: f32) -> View {
             aspect,
             7.5,
         ),
-        Angle::SideOn => lens(
-            Vec3::new(-6.5 * side, 1.1, 0.9),
-            Vec3::new(0.0, 0.45, 0.6),
-            aspect,
-            22.0,
-        ),
+        Angle::SideOn => {
+            // Wide enough for the stumps and the front of the pads, however
+            // far down the pitch the batter stood.
+            let (back, front) = (-0.3, played.stance.forward + 1.9);
+            let (mid, half) = ((back + front) / 2.0, (front - back) / 2.0);
+            let fov = 2.0 * (half / 6.5 / aspect.max(1e-3)).atan();
+            lens(
+                Vec3::new(-6.5 * side, 1.1, mid + 0.3),
+                Vec3::new(0.0, 0.45, mid),
+                aspect,
+                fov.to_degrees().max(22.0),
+            )
+        }
         Angle::Chase => {
             let ball = played.path.at(t);
             let lag = played.path.at(t - 0.5);
@@ -330,5 +332,56 @@ mod tests {
         assert_eq!(at(&cuts, 1.0), Some((cuts[0], 0.0)));
         assert_eq!(at(&cuts, 3.0), Some((cuts[1], 1.5)));
         assert_eq!(at(&cuts, 5.1), None);
+    }
+
+    #[test]
+    fn a_replay_never_goes_back_or_hurries() {
+        use game::innings::Innings;
+        use game::shot::{self, Key, Manner, Shot};
+        use game::stance::Hand;
+        let mut twice = 0;
+        for seed in 0..60 {
+            let mut innings = Innings::new(Default::default(), Hand::Right, seed);
+            let d = innings.bowl();
+            let mut stance = Stance::new(Hand::Right);
+            stance.nudge(0, seed as i32 % 3 * 3);
+            let shot = shot::ideal(&d.flight, &stance).map(|(ideal, _)| Shot {
+                how: Manner::FULL,
+                key: Key::ALL[seed as usize % 2],
+                soft: false,
+                pressed: ideal - 0.1 * (seed % 4) as f32,
+            });
+            let played = innings.play(&d, stance, shot.filter(|_| seed % 5 > 0));
+            let cuts = cuts(&played);
+            for c in &cuts {
+                assert!(c.to > c.from && c.speed <= 1.0, "{seed} {c:?}");
+            }
+            for w in cuts.windows(2) {
+                assert_eq!(w[0].to, w[1].from, "{seed}: carries on");
+                twice += 1;
+            }
+            // Bat and ball meet, or the wicket falls, within one cut.
+            for at in [played.bat, played.pads, played.stumps]
+                .into_iter()
+                .flatten()
+            {
+                assert!(
+                    cuts.iter().any(|c| c.from < at - 0.04 && at + 0.3 < c.to),
+                    "{seed} {at}: {cuts:?}"
+                );
+                // In the picture, on a wide screen and an upright phone.
+                let cut = cuts.iter().find(|c| c.to > at).expect("a cut");
+                for size in [[1280, 720], [390, 664]] {
+                    let view = replay(cut.angle, &played, at, size[0] as f32 / size[1] as f32);
+                    let [x, y] = view.project(played.path.at(at), size).expect("ahead");
+                    assert!(
+                        (0.0..size[0] as f32).contains(&x) && (0.0..size[1] as f32).contains(&y),
+                        "{seed} {size:?} {:?}: {x} {y}",
+                        cut.angle
+                    );
+                }
+            }
+        }
+        assert!(twice > 20);
     }
 }
