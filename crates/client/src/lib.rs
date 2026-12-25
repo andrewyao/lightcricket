@@ -1,6 +1,7 @@
 //! The game's picture and sound, apart from the browser: everything here
 //! builds and tests natively. `main.rs` is the web shell around it.
 
+pub mod board;
 pub mod camera;
 pub mod frame;
 pub mod kit;

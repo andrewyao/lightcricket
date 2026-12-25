@@ -6,6 +6,8 @@ use lightrender::assets::{self, Assets, Installed};
 use lightrender::figure::{BadAsset, Character};
 use lightrender::{ModelId, ModelInfo};
 
+pub mod letters;
+
 /// The body in pads and a helmet, second in the figures file. Its helmet
 /// takes `Paint::hair`, and it has no hands: `GLOVES` close round the bat.
 pub const BATTER: Character = Character::Woman;
@@ -40,7 +42,10 @@ pub mod surface {
     pub const GLOVE: u8 = 7;
     pub const BALL: u8 = 8;
     pub const GLASS: u8 = 9;
+    /// The sight screens: slatted, with plain paper for words along the top.
     pub const SCREEN: u8 = 10;
+    /// One letter on a sight screen, `letters::colour` saying which.
+    pub const LETTER: u8 = 11;
 }
 
 /// WGSL for `surface`'s slots.

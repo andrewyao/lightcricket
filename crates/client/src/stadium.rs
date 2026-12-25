@@ -11,6 +11,7 @@ use lightrender::{Environment, Grade, Instance, Material, Shape};
 use art::surface;
 use game::ground::{MID, PITCH, PITCH_HALF_WIDTH, ROPE};
 
+use crate::board;
 use crate::kit::wicket;
 
 const GRASS: [f32; 3] = [0.295, 0.455, 0.185];
@@ -91,13 +92,12 @@ pub fn stadium() -> Vec<Instance> {
     }
     stands(&mut out);
     // A sight screen behind each end, in front of the stands.
-    for z in [MID + 71.0, MID - 71.0] {
-        let w = 21.0;
+    for z in [MID + board::AWAY, MID - board::AWAY] {
         out.push(
             Instance::new(
                 Shape::Box,
-                Vec3::new(0.0, 4.5, z),
-                Vec3::new(w, 9.0, 0.6),
+                Vec3::new(0.0, board::SIZE.y / 2.0, z),
+                board::SIZE,
                 0.0,
                 [0.96, 0.96, 0.95],
             )
@@ -107,7 +107,7 @@ pub fn stadium() -> Vec<Instance> {
             Instance::new(
                 Shape::Box,
                 Vec3::new(0.0, 0.25, z),
-                Vec3::new(w + 1.0, 0.5, 2.0),
+                Vec3::new(board::SIZE.x + 1.0, 0.5, 2.0),
                 0.0,
                 CONCRETE,
             )

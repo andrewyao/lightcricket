@@ -12,6 +12,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
 
+use client::board;
 use client::frame;
 use client::nation::Nation;
 use client::native;
@@ -174,6 +175,8 @@ struct App {
     paired: Option<Paired>,
     /// The player's swings, being recorded.
     recording: Option<Recording>,
+    /// Where the score is read.
+    place: board::Place,
 }
 
 fn window() -> web_sys::Window {
@@ -719,6 +722,7 @@ async fn run() -> Result<(), String> {
         awake: false,
         paired: None,
         recording: None,
+        place: board::Place::default(),
     }));
     listen(&app);
     animate(app, canvas);
@@ -1225,9 +1229,15 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
                 session,
                 ground,
                 gpu,
+                place,
                 ..
             } = &mut *app;
-            let (view, scene) = frame::build(session, ground, t, dt, aspect);
+            let (view, mut scene) = frame::build(session, ground, t, dt, aspect);
+            let window = [canvas.client_width(), canvas.client_height()].map(i32::unsigned_abs);
+            place.choose(session, t, board::readable(&view, window));
+            scene
+                .instances
+                .extend(board::letters(session, t, place.scored));
             gpu.draw(&view, &scene.draw());
             perf(&mut app, wall());
             keep(&mut app);
@@ -1530,16 +1540,7 @@ fn hud(app: &mut App, now: f64) {
     let between = matches!(phase, Phase::Break);
     let replay = matches!(phase, Phase::Replay { .. });
     let i = s.scoreboard(now);
-    let score = format!("{}/{}", i.runs, i.wickets);
-    let overs = format!("{}.{}/{} ov", i.balls / 6, i.balls % 6, i.format.overs);
-    let left = i.balls_left();
-    let need = match i.needed() {
-        Some(0) => String::new(),
-        Some(needed) if left == 1 => format!("Need {needed} from 1 ball"),
-        Some(needed) => format!("Need {needed} from {left} balls"),
-        None if left == 1 => "1 ball left".to_owned(),
-        None => format!("{left} balls left"),
-    };
+    let (score, overs, need) = (board::score(i), board::overs(i), board::need(i));
     let aim = match i.target {
         Some(target) => format!("Target {target}"),
         None => "Setting the target".to_owned(),
@@ -1550,7 +1551,15 @@ fn hud(app: &mut App, now: f64) {
     } else {
         s.banner(now).unwrap_or_default()
     };
-    let caption = s.caption(now).unwrap_or_default();
+    let paused = app.clock.paused();
+    // The paused card covers the board.
+    let on_board = app.place.on_board && !paused;
+    let caption = if on_board {
+        s.caption_by_board(now)
+    } else {
+        s.caption(now)
+    }
+    .unwrap_or_default();
     let left = match phase {
         Phase::Practice { until, .. } => Some((until - now).ceil().max(0.0)),
         _ => None,
@@ -1581,7 +1590,6 @@ fn hud(app: &mut App, now: f64) {
     let (difficulty, batting, person) = (s.difficulty, s.batting, s.person);
     let coach = s.coaching();
     let mine = s.match_sides();
-    let paused = app.clock.paused();
     let pausable = app.pausable();
     let awake = pausable && !paused;
     if awake != app.awake {
@@ -1604,7 +1612,10 @@ fn hud(app: &mut App, now: f64) {
     }
     show("over", over);
     show("break", between);
-    show("scoreboard", !menu && !practice && !calibrating);
+    show(
+        "scoreboard",
+        !menu && !practice && !calibrating && !on_board,
+    );
     show("replay-tag", replay);
     show(
         "keys",

@@ -51,7 +51,16 @@ final class MacPlayTests: XCTestCase {
         try await shows("pause")
         let level = try await text("level")
         XCTAssertEqual(level, "Easy")
-        let aligned = try await js("document.getElementById('scoreboard').offsetHeight === document.getElementById('pause').offsetHeight")
+        // Hidden while the board behind the bowler can be read, so shown to be measured.
+        let aligned = try await js("""
+            (() => {
+                const panel = document.getElementById('scoreboard'), was = panel.className;
+                panel.classList.remove('hidden');
+                const same = panel.offsetHeight === document.getElementById('pause').offsetHeight;
+                panel.className = was;
+                return same;
+            })()
+            """)
         XCTAssertTrue(aligned)
         let frames = try await pitch.web.callAsyncJavaScript(
             """

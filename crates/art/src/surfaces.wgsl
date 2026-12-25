@@ -196,12 +196,63 @@ fn custom_glass(s: CustomIn) -> CustomOut {
     return CustomOut(mix(glass, s.base, frame), vec3<f32>(0.), (1.0 - frame) * reflection);
 }
 
+// The words' own white, the same on the screen and on each letter's tile.
+const CUSTOM_PAPER: vec3<f32> = vec3<f32>(0.91, 0.91, 0.89);
+// How much of the screen's height is slats, for the batter to see the ball
+// against. The rest is for words.
+const CUSTOM_SLATS: f32 = 0.49;
+
 fn custom_screen(s: CustomIn) -> CustomOut {
     let fw = max(0.003, s.fw * 0.4);
-    let slat = custom_line(fract(s.p.x / 0.32) - 0.5, 0.039, fw / 0.32);
+    let slat = custom_line(fract(s.p.x / 0.32) - 0.5, 0.039, fw / 0.32)
+        * step(s.p.y, (CUSTOM_SLATS - 0.5) * s.size.y);
     let edge = s.size.xy * 0.5 - abs(s.p.xy);
     let panel = smoothstep(0.14 - fw, 0.14 + fw, min(edge.x, edge.y));
-    let col = mix(vec3<f32>(0.09), s.base * (1.0 - slat * 0.17), panel);
+    let col = mix(vec3<f32>(0.09), CUSTOM_PAPER * (1.0 - slat * 0.17), panel);
+    return CustomOut(col, col * 0.12, 0.0);
+}
+
+// Every stroke a letter can have, from end to end, on a letter one tall
+// centred on the origin: `letters.rs` names them, in this order.
+const CUSTOM_STROKES = array<vec4<f32>, 42>(
+    vec4<f32>(-0.095, 0.405, 0.095, 0.405), vec4<f32>(-0.225, 0.405, -0.095, 0.405), vec4<f32>(0.095, 0.405, 0.225, 0.405),
+    vec4<f32>(-0.225, 0.275, -0.095, 0.405), vec4<f32>(0.225, 0.275, 0.095, 0.405), vec4<f32>(-0.225, 0.275, -0.225, 0.13),
+    vec4<f32>(0.225, 0.275, 0.225, 0.13), vec4<f32>(-0.225, 0.405, -0.225, 0.275), vec4<f32>(0.225, 0.405, 0.225, 0.275),
+    vec4<f32>(-0.095, 0.0, 0.095, 0.0), vec4<f32>(-0.225, 0.0, -0.095, 0.0), vec4<f32>(0.095, 0.0, 0.225, 0.0),
+    vec4<f32>(-0.225, 0.13, -0.225, -0.13), vec4<f32>(0.225, 0.13, 0.225, -0.13), vec4<f32>(-0.225, 0.13, -0.095, 0.0),
+    vec4<f32>(0.225, 0.13, 0.095, 0.0), vec4<f32>(-0.225, -0.13, -0.095, 0.0), vec4<f32>(0.225, -0.13, 0.095, 0.0),
+    vec4<f32>(-0.095, -0.405, 0.095, -0.405), vec4<f32>(-0.225, -0.405, -0.095, -0.405), vec4<f32>(0.095, -0.405, 0.225, -0.405),
+    vec4<f32>(-0.225, -0.275, -0.095, -0.405), vec4<f32>(0.225, -0.275, 0.095, -0.405), vec4<f32>(-0.225, -0.13, -0.225, -0.275),
+    vec4<f32>(0.225, -0.13, 0.225, -0.275), vec4<f32>(-0.225, -0.275, -0.225, -0.405), vec4<f32>(0.225, -0.275, 0.225, -0.405),
+    vec4<f32>(-0.225, 0.405, 0.0, 0.0), vec4<f32>(0.225, 0.405, 0.0, 0.0), vec4<f32>(0.0, 0.0, -0.225, -0.405),
+    vec4<f32>(0.0, 0.0, 0.225, -0.405), vec4<f32>(0.0, 0.405, 0.0, 0.0), vec4<f32>(0.0, 0.0, 0.0, -0.405),
+    vec4<f32>(-0.225, 0.405, 0.0, -0.405), vec4<f32>(0.225, 0.405, 0.0, -0.405), vec4<f32>(0.0, -0.405, 0.0, -0.405),
+    vec4<f32>(-0.14, 0.27, 0.0, 0.405), vec4<f32>(0.225, 0.0, 0.225, -0.13), vec4<f32>(0.0, 0.405, -0.24, -0.405),
+    vec4<f32>(0.0, 0.405, 0.24, -0.405), vec4<f32>(-0.15, -0.17, 0.15, -0.17), vec4<f32>(0.225, 0.405, -0.16, -0.17)
+);
+const CUSTOM_PER_CHANNEL: u32 = 14u;
+
+// Dark blue on the screen's white: far from the red of the ball.
+const CUSTOM_INK: vec3<f32> = vec3<f32>(0.008, 0.022, 0.075);
+
+// One letter, viewed from inside the oval. Its colour packs its strokes and
+// its ink, as `letters::colour` has it.
+fn custom_letter(s: CustomIn) -> CustomOut {
+    let p = vec2<f32>(-s.p.x, s.p.y) / s.size.y;
+    let packed = vec3<u32>(round(s.base * 32768.0));
+    var d = 1.0;
+    for (var i = 0u; i < 42u; i++) {
+        if ((packed[i / CUSTOM_PER_CHANNEL] >> (i % CUSTOM_PER_CHANNEL)) & 1u) == 1u {
+            let ends = CUSTOM_STROKES[i];
+            let along = ends.zw - ends.xy;
+            let u = clamp(dot(p - ends.xy, along) / max(dot(along, along), 0.000001), 0.0, 1.0);
+            d = min(d, distance(p, ends.xy + along * u));
+        }
+    }
+    let level = packed >> vec3<u32>(CUSTOM_PER_CHANNEL);
+    let ink = mix(0.16, 1.0, f32(level.x + 2u * level.y + 4u * level.z) / 7.0);
+    let fw = s.fw * 0.4 / s.size.y;
+    let col = mix(CUSTOM_PAPER, CUSTOM_INK, ink * (1.0 - smoothstep(0.095 - fw, 0.095 + fw, d)));
     return CustomOut(col, col * 0.12, 0.0);
 }
 
@@ -267,6 +318,7 @@ fn custom_surface(s: CustomIn) -> CustomOut {
         case 8u: { return custom_ball(s); }
         case 9u: { return custom_glass(s); }
         case 10u: { return custom_screen(s); }
+        case 11u: { return custom_letter(s); }
         default: { return CustomOut(s.base, vec3<f32>(0.0), 0.0); }
     }
 }
