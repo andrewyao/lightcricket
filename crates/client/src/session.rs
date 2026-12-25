@@ -6,7 +6,7 @@ use glam::Vec2;
 
 use game::delivery::Delivery;
 use game::difficulty::Difficulty;
-use game::innings::{Format, Innings, Status};
+use game::innings::{BALLS_PER_OVER, Format, Innings, Status};
 use game::play::{Outcome, Played};
 use game::shot::{self, Contact, Key, Manner, Shot, Stroke};
 use game::stance::{Hand, Stance};
@@ -780,6 +780,20 @@ impl Session {
         }
     }
 
+    /// The balls of the over in play, as the scoreboard has them. A new over
+    /// starts with its first run-up, not as the last ball of the old one dies.
+    pub fn this_over(&self, now: f64) -> &[Outcome] {
+        let start = self.before.balls / BALLS_PER_OVER * BALLS_PER_OVER;
+        let log = &self.scoreboard(now).log;
+        log.get(usize::from(start)..).unwrap_or_default()
+    }
+
+    /// Whether the ball has come: hit, and being followed, or else dead.
+    pub fn ball_met(&self, now: f64) -> bool {
+        let met = |p: &Played| self.ball_time(now) >= p.bat.unwrap_or(p.dead);
+        self.played.as_ref().is_some_and(met)
+    }
+
     /// The headline for the ball, once it is dead.
     pub fn banner(&self, now: f64) -> Option<String> {
         let p = self.played.as_ref()?;
@@ -860,12 +874,28 @@ impl Session {
         if replay || t >= 0.0 {
             return Some(format!("{}, {:.0} km/h", d.length.name(), d.kmh));
         }
-        let batter = match (self.players, &self.first) {
+        Some(match self.turn() {
+            "" => d.style.name.to_owned(),
+            turn => format!("{turn} · {}", d.style.name),
+        })
+    }
+
+    /// Whose turn it is to bat, in a two-player match.
+    fn turn(&self) -> &'static str {
+        match (self.players, &self.first) {
             (Players::One, _) => "",
-            (Players::Two, None) => "Player 1 · ",
-            (Players::Two, Some(_)) => "Player 2 · ",
-        };
-        Some(format!("{batter}{}", d.style.name))
+            (Players::Two, None) => "Player 1",
+            (Players::Two, Some(_)) => "Player 2",
+        }
+    }
+
+    /// The caption for a player reading the scoreboard, which already names
+    /// the bowler.
+    pub fn caption_by_board(&self, now: f64) -> Option<String> {
+        if self.phase == Phase::Ball && self.ball_time(now) < 0.0 && self.coaching().is_none() {
+            return Some(self.turn().to_owned());
+        }
+        self.caption(now)
     }
 
     /// Says how long a phone's word takes to come. The slider must not jump,

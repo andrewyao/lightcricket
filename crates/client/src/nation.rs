@@ -59,6 +59,24 @@ impl Nation {
         }
     }
 
+    /// How a scoreboard names it.
+    pub fn code(self) -> &'static str {
+        match self {
+            Nation::Afghanistan => "AFG",
+            Nation::Australia => "AUS",
+            Nation::Bangladesh => "BAN",
+            Nation::England => "ENG",
+            Nation::India => "IND",
+            Nation::Ireland => "IRE",
+            Nation::NewZealand => "NZ",
+            Nation::Pakistan => "PAK",
+            Nation::SouthAfrica => "SA",
+            Nation::SriLanka => "SL",
+            Nation::WestIndies => "WI",
+            Nation::Zimbabwe => "ZIM",
+        }
+    }
+
     /// How the menu names it.
     pub fn slug(self) -> &'static str {
         match self {
