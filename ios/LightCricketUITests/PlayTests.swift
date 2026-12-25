@@ -15,8 +15,7 @@ final class PlayTests: XCTestCase {
         app.buttons["Play"].firstMatch.tap()
         let hit = app.buttons["Hit"].firstMatch
         XCTAssertTrue(hit.waitForExistence(timeout: 15), "the touch pad shows")
-        XCTAssertTrue(text("Easy").exists)
-        XCTAssertTrue(text("from 12 balls").exists)
+        XCTAssertTrue(text("FROM 12 BALLS").exists)
         for direction in ["left", "up", "down", "right"] {
             let step = app.buttons["Step \(direction)"].firstMatch
             XCTAssertTrue(step.isHittable)
@@ -43,7 +42,7 @@ final class PlayTests: XCTestCase {
         app.terminate()
         open()
         app.buttons["Play"].firstMatch.tap()
-        XCTAssertTrue(text("/5 ov").waitForExistence(timeout: 15), "the length survives a relaunch")
+        XCTAssertTrue(text("/5 OV").waitForExistence(timeout: 15), "the length survives a relaunch")
         snap("5 hard")
         app.buttons["Pause"].firstMatch.tap()
         XCTAssertTrue(text("Hard").waitForExistence(timeout: 5), "the level survives a relaunch")
@@ -61,8 +60,8 @@ final class PlayTests: XCTestCase {
         for (level, x) in [("Medium", 0.25), ("Hard", 0.75)] {
             app.buttons[level].firstMatch.tap()
             app.buttons["Play"].firstMatch.tap()
-            XCTAssertTrue(text(level).waitForExistence(timeout: 10))
             let pause = app.buttons["Pause"].firstMatch
+            XCTAssertTrue(pause.waitForExistence(timeout: 10))
             XCTAssertTrue(pause.isHittable)
             XCTAssertTrue(app.buttons["Hit"].firstMatch.isHittable)
 

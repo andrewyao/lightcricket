@@ -175,8 +175,6 @@ struct App {
     paired: Option<Paired>,
     /// The player's swings, being recorded.
     recording: Option<Recording>,
-    /// Where the score is read.
-    place: board::Place,
 }
 
 fn window() -> web_sys::Window {
@@ -722,7 +720,6 @@ async fn run() -> Result<(), String> {
         awake: false,
         paired: None,
         recording: None,
-        place: board::Place::default(),
     }));
     listen(&app);
     animate(app, canvas);
@@ -1229,15 +1226,11 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
                 session,
                 ground,
                 gpu,
-                place,
                 ..
             } = &mut *app;
             let (view, mut scene) = frame::build(session, ground, t, dt, aspect);
-            let window = [canvas.client_width(), canvas.client_height()].map(i32::unsigned_abs);
-            place.choose(session, t, board::readable(&view, window));
-            scene
-                .instances
-                .extend(board::letters(session, t, place.scored));
+            let covered = board::covered(session.person, aspect);
+            scene.instances.extend(board::letters(session, t, covered));
             gpu.draw(&view, &scene.draw());
             perf(&mut app, wall());
             keep(&mut app);
@@ -1540,32 +1533,37 @@ fn hud(app: &mut App, now: f64) {
     let between = matches!(phase, Phase::Break);
     let replay = matches!(phase, Phase::Replay { .. });
     let i = s.scoreboard(now);
-    let (score, overs, need) = (board::score(i), board::overs(i), board::need(i));
     let aim = match i.target {
         Some(target) => format!("Target {target}"),
         None => "Setting the target".to_owned(),
     };
-    let stakes = format!("{aim} · {} · {}", s.difficulty.name(), i.hand.name());
+    let stakes = format!(
+        "{}/{} · {aim} · {} · {}",
+        i.runs,
+        i.wickets,
+        s.difficulty.name(),
+        i.hand.name()
+    );
     let banner = if menu || over || between {
         String::new()
     } else {
         s.banner(now).unwrap_or_default()
     };
     let paused = app.clock.paused();
-    // The paused card covers the board.
-    let on_board = app.place.on_board && !paused;
-    let caption = if on_board {
-        s.caption_by_board(now)
-    } else {
-        s.caption(now)
-    }
-    .unwrap_or_default();
+    let caption = s.caption_by_board(now).unwrap_or_default();
+    // Once the ball is bowled its caption takes the place of the keys' help.
+    let bowled = replay || (phase == Phase::Ball && s.ball_time(now) >= 0.0);
     let left = match phase {
         Phase::Practice { until, .. } => Some((until - now).ceil().max(0.0)),
         _ => None,
     };
     let practice = left.is_some();
     let calibrating = matches!(phase, Phase::Calibrate { .. });
+    let score = if menu || practice || calibrating {
+        String::new()
+    } else {
+        board::Words::of(s, now).spoken()
+    };
     let lag = s.lag;
     // Practice says it in the middle, not under a score there isn't yet.
     let (did, caption) = if practice {
@@ -1612,14 +1610,10 @@ fn hud(app: &mut App, now: f64) {
     }
     show("over", over);
     show("break", between);
-    show(
-        "scoreboard",
-        !menu && !practice && !calibrating && !on_board,
-    );
     show("replay-tag", replay);
     show(
         "keys",
-        !menu && !over && !between && !practice && !calibrating,
+        !menu && !over && !between && !practice && !calibrating && !bowled,
     );
     show("skip-calibrate", calibrating && !paused);
     show("calibrated", lag.is_some());
@@ -1641,10 +1635,7 @@ fn hud(app: &mut App, now: f64) {
     show("pause", pausable && !paused);
     show("paused", paused);
     pairing(app, menu, paused);
-    put(app, "level", difficulty.name().to_owned());
     put(app, "score", score);
-    put(app, "need", need);
-    put(app, "overs", overs);
     put(app, "banner", banner);
     put(app, "caption", caption);
     if let Some(left) = left {

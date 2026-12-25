@@ -22,14 +22,12 @@
       #loading-bar { width: 200px; height: 6px; border-radius: 3px; overflow: hidden; background: rgba(255,255,255,0.14); }
       /* Scaled, not widened: that keeps moving while the page is busy. */
       #loading-bar::before { content: ""; display: block; height: 100%; border-radius: 3px; background: var(--gold); transform-origin: left; transform: scaleX(var(--loaded, 0)); transition: transform 0.4s ease-out; }
-      /* As on television: one strip that stays, one caption that changes. */
-      #hud { position: fixed; top: calc(14px + var(--top)); left: 14px; width: 360px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-      #scoreboard { width: 100%; height: var(--bar); box-sizing: border-box; display: flex; align-items: center; gap: 9px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-      #score { font-size: 30px; line-height: 1.1; font-weight: 800; }
-      #match { font-size: 14px; line-height: 1.2; color: var(--muted); }
-      #level { font-size: 12px; font-weight: 700; color: var(--gold); }
-      #need { margin-left: auto; font-size: 17px; font-weight: 700; }
-      #caption { font-size: 16px; font-weight: 600; padding: 7px 14px; }
+      /* The board behind the bowler has the score: this is for screen readers. */
+      #score { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      /* As on television: one caption along the bottom that changes. */
+      #hud { position: fixed; left: 14px; right: 14px; bottom: calc(14px + var(--bottom)); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+      #caption { font-size: 18px; font-weight: 700; padding: 8px 18px; text-align: center; }
+      body:has(#skip-calibrate:not(.hidden)) #hud { bottom: 60px; }
       /* Long words wrap short of the slider. */
       #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); width: calc(2 * min(22vw, 260px) - 40px); text-align: center; line-height: 1.1; }
       /* Frames a second and triangles a frame, as in every light app. */
@@ -54,7 +52,7 @@
       #meter-mark { background: #fff; box-shadow: 0 0 8px rgba(255,255,255,0.8); }
       #meter-press { background: var(--red); height: 4px; margin-top: -2px; }
       #meter-press.good { background: var(--gold); }
-      #keys { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 14px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+      #keys { display: flex; gap: 14px; font-size: 13px; color: var(--muted); white-space: nowrap; }
       kbd { display: inline-block; min-width: 18px; text-align: center; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.25); color: var(--ink); font: 700 12px system-ui, sans-serif; }
       .card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(590px, calc(100vw - 32px)); max-height: calc(100vh - 32px - 2 * max(var(--top), var(--bottom))); overflow-y: auto; box-sizing: border-box; padding: 22px 26px; }
       /* The touch pad: one wide button along the bottom. How far across it
@@ -96,17 +94,11 @@
       #drag svg { width: 100%; height: 100%; display: block; fill: #fff; }
       @keyframes drag { from { transform: translateY(-14px); opacity: 0.15; } 55% { opacity: 0.5; } to { transform: translateY(26px); opacity: 0.1; } }
       @media (prefers-reduced-motion: reduce) { #drag { animation: none; } }
-      /* On a phone the strip runs up to the pause button, and the slider
+      /* On a phone the caption is just above the word Hit, and the slider
          keeps to the right edge, clear of the field and the buttons. */
-      body.touch #hud { width: auto; right: calc(22px + var(--bar)); max-width: 420px; }
+      body.touch #hud { bottom: calc(54px + var(--bottom)); }
       body.touch #banner { top: 38%; width: calc(100vw - 104px); }
       body.touch #meter { left: auto; right: 16px; top: 44%; height: min(34vh, 280px); }
-      @media (max-width: 440px) {
-        #scoreboard { padding: 6px 9px; gap: 6px; }
-        #score { font-size: clamp(21px, 6.4vw, 27px); }
-        #match { font-size: 12px; }
-        #need { font-size: clamp(13px, 3.8vw, 16px); white-space: normal; text-align: right; line-height: 1.15; }
-      }
       /* Phones get a short menu: no intro, key caps, ten-over game or
          keyboard help. */
       body.touch .desktop-only, body.touch button kbd, body:not(.touch) .touch-only { display: none !important; }
@@ -177,16 +169,15 @@
       <div>Rolling the pitch…</div>
       <div id="loading-bar" role="progressbar" aria-label="Loading"></div>
     </div>
+    <div id="score" class="hidden"></div>
     <div id="hud">
-      <div id="scoreboard" class="panel hidden">
-        <div id="score"></div>
-        <div id="match">
-          <div id="level"></div>
-          <div id="overs"></div>
-        </div>
-        <div id="need"></div>
-      </div>
       <div id="caption" class="panel hidden"></div>
+      <div id="keys" class="panel hidden">
+        <span id="keys-hit"></span>
+        <span>press as the marker crosses the band</span>
+        <span><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> stance</span>
+        <span><kbd>Esc</kbd> pause</span>
+      </div>
     </div>
     <button id="pause" class="hidden" aria-label="Pause" title="Pause (Esc)"><span></span><span></span></button>
     <div id="banner" class="hidden"></div>
@@ -212,12 +203,6 @@
       <div id="meter-centre"></div>
       <div id="meter-press" class="hidden"></div>
       <div id="meter-mark"></div>
-    </div>
-    <div id="keys" class="panel hidden">
-      <span id="keys-hit"></span>
-      <span>press as the marker crosses the band</span>
-      <span><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> stance</span>
-      <span><kbd>Esc</kbd> pause</span>
     </div>
     <div id="pad" class="hidden">
       <button class="zone" data-key="guide" aria-label="Hit"><span>◀</span><span>Hit</span><span>▶</span></button>
