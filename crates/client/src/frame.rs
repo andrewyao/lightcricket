@@ -541,6 +541,58 @@ mod tests {
     }
 
     #[test]
+    fn through_the_batter_s_eyes_a_hit_ball_is_soon_in_the_picture() {
+        use game::innings::Innings;
+        art::installed();
+        for size in [[1440, 900], [390, 844], [844, 390]] {
+            let [w, h] = size.map(|s| s as f32);
+            let (mut hits, mut lost) = (0, 0);
+            for seed in 0..80 {
+                let hand = [Hand::Right, Hand::Left][seed as usize % 2];
+                let mut innings = Innings::new(Default::default(), hand, seed);
+                let d = innings.bowl();
+                let stance = Stance::new(hand);
+                let Some((pressed, _)) = shot::ideal(&d.flight, &stance) else {
+                    continue;
+                };
+                let shot = Shot {
+                    how: game::shot::Manner::FULL,
+                    key: [Key::Any, Key::Left, Key::Right][seed as usize % 3],
+                    soft: seed % 7 == 0,
+                    pressed,
+                };
+                let p = innings.play(&d, stance, Some(shot));
+                let Some(bat) = p.bat else { continue };
+                let mut m = Moment {
+                    delivery: &d,
+                    played: Some(&p),
+                    stance,
+                    shot: Some((shot, p.stroked.unwrap().stroke)),
+                    backlift: Backlift::Timed,
+                    told: None,
+                    t: pressed,
+                    first_person: true,
+                    sides: Sides::drawn(Default::default(), 0),
+                };
+                let mut eyes = Eyes::new();
+                while m.t < bat + 0.2 {
+                    track(&mut eyes, &m, 1.0 / 60.0);
+                    m.t += 1.0 / 60.0;
+                }
+                let ball = p.path.at(m.t);
+                let view = eyes.view(&stance, head_moved(&m), camera::closer(ball), w / h);
+                let seen = view
+                    .project(ball, size)
+                    .is_some_and(|[x, y]| (0.0..w).contains(&x) && (0.0..h).contains(&y));
+                hits += 1;
+                lost += i32::from(!seen);
+            }
+            // All but the odd edge behind the batter.
+            assert!(hits > 60 && lost * 20 <= hits, "{size:?} {lost} of {hits}");
+        }
+    }
+
+    #[test]
     fn a_phone_s_bat_sets_off_when_told_and_meets_the_ball_when_judged() {
         let mut rng = Rng::new(3);
         let bowler = game::delivery::Bowler::Pace;

@@ -46,8 +46,11 @@ const LOOK_DOWN: f32 = 0.96;
 /// Far enough over the shoulder to see an edge behind us on a wide screen.
 const LOOK_ASIDE: f32 = 140.0_f32.to_radians();
 /// How quickly the head turns after a shot: a critically damped spring, so
-/// that it sets off and stops gently.
-const TURN_RATE: f32 = 9.0;
+/// that it sets off and stops gently. Any slower, and a ball hit hard is out
+/// of the picture before the head is up.
+const TURN_RATE: f32 = 22.0;
+/// The fastest it turns, radians per second.
+const TURN_SPEED: f32 = 10.0;
 
 impl Eyes {
     pub fn new() -> Eyes {
@@ -112,7 +115,9 @@ fn turn_to_shot(from: Vec3, to: Vec3, turning: Vec2, dt: f32) -> (Vec3, Vec2) {
     }
     target.x = target.x.clamp(-LOOK_ASIDE, LOOK_ASIDE);
     target.y = target.y.clamp(-LOOK_DOWN, 1.2);
-    let off = start - target;
+    // Held this far behind, the spring turns at `off * TURN_RATE / 2`.
+    let off = (start - target).clamp_length_max(TURN_SPEED * 2.0 / TURN_RATE);
+    let target = start - off;
     let change = (turning + TURN_RATE * off) * dt;
     let decay = (-TURN_RATE * dt).exp();
     let end = target + (off + change) * decay;
@@ -387,7 +392,7 @@ mod tests {
                 eyes.follow(eye, ball, Focus::Shot, 1.0 / 60.0);
                 // No faster than a head turns, and never a jump.
                 let turned = previous.angle_between(eyes.look);
-                assert!(turned < 9.0 / 60.0, "{turned}");
+                assert!(turned < 1.05 * TURN_SPEED / 60.0, "{turned}");
             }
             let view = eyes.view(&stance, Vec3::ZERO, 0.0, 16.0 / 9.0);
             let [u, v] = view.project(ball, [1280, 720]).unwrap();
