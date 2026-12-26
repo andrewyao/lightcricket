@@ -9,10 +9,6 @@
     <link data-trunk rel="rust" data-bin="client" data-wasm-opt="z" data-initializer="loading.mjs" />
     <link data-trunk rel="copy-dir" href="../art/assets" />
     <link data-trunk rel="copy-file" href="bat.html" />
-    <link data-trunk rel="copy-file" href="watch.mjs" />
-    <link data-trunk rel="copy-file" href="watch-worker.mjs" />
-    <link data-trunk rel="copy-file" href="watch-place.mjs" />
-    <link data-trunk rel="copy-dir" href="vision" />
     <script>
       // The webcam, for `watch.rs`: fetched only if the player picks it.
       window.openEye = async (seen, lost) => {
@@ -342,8 +338,9 @@
         <button data-view="third">Third person</button>
       </div>
       </div>
-      <!-- Pull, Push and Phone bat are put away for now. -->
-      <div class="row web-only"><span class="label">Batting</span>
+      <!-- Pull, Push and Phone bat are put away for now, and Camera is in only
+           with LIGHTCRICKET_CAMERA (web.rs), so there may be nothing to choose. -->
+      <div id="batting" class="row web-only hidden"><span class="label">Batting</span>
         <button data-batting="click"><span class="desktop-only">Mouse</span><span class="touch-only">Touch</span></button>
         <button data-batting="camera">Camera</button>
         <button data-batting="pull" class="hidden">Pull (Advanced)</button>

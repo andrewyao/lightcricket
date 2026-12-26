@@ -146,6 +146,10 @@ impl Paired {
     }
 }
 
+/// Whether the menu offers the camera: only in a build made with this set
+/// (`just serve-camera`), which also brings the files it needs.
+const CAMERA: bool = option_env!("LIGHTCRICKET_CAMERA").is_some();
+
 /// A camera watching the player, and what it makes of them.
 struct Eye {
     webcam: Webcam,
@@ -637,7 +641,7 @@ impl App {
 
     /// Watches the player, when a camera moves the batter.
     fn watch(&mut self) {
-        if self.session.batting != Batting::Camera || native::present() {
+        if !CAMERA || self.session.batting != Batting::Camera || native::present() {
             self.eye = None;
             return;
         }
@@ -1275,7 +1279,7 @@ fn listen(app: &Rc<RefCell<App>>) {
                 "pull" => Batting::Pull,
                 "push" => Batting::Push,
                 "phone" => Batting::Phone,
-                "camera" => Batting::Camera,
+                "camera" if CAMERA => Batting::Camera,
                 _ => Batting::Click,
             };
             let mut app = a.borrow_mut();
@@ -1755,6 +1759,7 @@ fn hud(app: &mut App, now: f64) {
     }
     let asks = app.recording.as_ref().and_then(|r| r.asks(wall()));
     show("menu", menu && asks.is_none());
+    show("batting", CAMERA);
     show("recording", asks.is_some());
     if let Some((words, n, of)) = asks {
         put(app, "record-asks", words.to_owned());
