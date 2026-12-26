@@ -13,6 +13,7 @@ use wasm_bindgen::prelude::*;
 use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
 
 use client::board;
+use client::camera;
 use client::frame;
 use client::nation::Nation;
 use client::native;
@@ -1574,8 +1575,20 @@ fn hud(app: &mut App, now: f64) {
     let score = words.map_or_else(String::new, |w| w.spoken());
     let played = replay || s.played.is_some();
     let struck = s.played.as_ref().and_then(|p| p.bat);
-    let struck = struck.is_some_and(|at| s.ball_time(now) >= at);
+    let struck = struck.map(|at| s.ball_time(now) - at).filter(|t| *t >= 0.0);
+    // On a phone nothing is said until the view has turned to the ball.
+    let turning = !replay && struck.is_some_and(|since| since < 0.6);
+    let struck = struck.is_some();
     let left_handed = i.hand == Hand::Left;
+    // The caption keeps to the other side from the batter or, through their
+    // eyes, from the bat.
+    let on_the_right = match s.person {
+        Person::First => left_handed,
+        Person::Third => {
+            let hit = s.told(now).filter(|p| p.bat.is_some());
+            camera::batter_on_the_left(&s.stance, hit, app.gpu.aspect())
+        }
+    };
     let lag = s.lag;
     // Practice says it in the middle, not under a score there isn't yet.
     let (did, caption) = if practice {
@@ -1613,7 +1626,9 @@ fn hud(app: &mut App, now: f64) {
             ("dragging", matches!(batting, Batting::Pull | Batting::Push)),
             ("played", played),
             ("struck", struck),
+            ("turning", turning),
             ("left-handed", left_handed),
+            ("caption-right", on_the_right),
         ] {
             let _ = body.class_list().toggle_with_force(class, on);
         }
