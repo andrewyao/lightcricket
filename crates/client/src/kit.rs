@@ -55,6 +55,12 @@ impl BatPose {
         [along.cross(face), along, face]
     }
 
+    /// The two ends of the blade.
+    pub fn blade(&self) -> [Vec3; 2] {
+        let along = self.along.normalize_or(Vec3::NEG_Y);
+        [SHOULDER, TOE].map(|u| self.grip + along * u)
+    }
+
     /// Where the top and bottom hands hold it.
     pub fn hands(&self) -> (Vec3, Vec3) {
         let along = self.along.normalize_or(Vec3::NEG_Y);

@@ -34,11 +34,70 @@ pub struct Eyes {
     /// How fast the head is turning after a shot, round and up, in radians a
     /// second.
     turning: Vec2,
+    pub reach: Reach,
 }
 
-/// The batter's field of view, degrees.
-const EYES_FOV: f32 = 58.0;
-/// And once a ball they hit is far away.
+/// How far round the batter looks, and how widely they see.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Reach {
+    /// They look at least this far ahead, of 1, to keep the pitch in sight
+    /// until the ball comes off the bat.
+    ahead: f32,
+    /// The field of view, degrees.
+    fov: f32,
+}
+
+/// Until they need more.
+const REACH: Reach = Reach {
+    ahead: 0.6,
+    fov: 58.0,
+};
+/// The widest they see before they look further round instead, degrees, and
+/// the widest of all.
+const WIDE: f32 = 72.0;
+const WIDEST: f32 = 90.0;
+/// How far out from the middle of the picture, of 1, what is hit may be.
+const EDGE: f32 = 0.9;
+
+impl Default for Reach {
+    fn default() -> Reach {
+        REACH
+    }
+}
+
+impl Reach {
+    /// The least that has all of `things` in the picture for a batter looking
+    /// at `ball`, each from the eye: more only on a screen too narrow.
+    pub fn to(ball: Vec3, things: &[Vec3], aspect: f32) -> Reach {
+        let mut ahead = REACH.ahead;
+        loop {
+            let dir = facing(ball.normalize_or(Vec3::Z), ahead).normalize();
+            let right = dir.cross(Vec3::Y).normalize_or(Vec3::NEG_X);
+            let up = right.cross(dir);
+            let out = things.iter().map(|p| {
+                let aside = (p.dot(right) / aspect).abs().max(p.dot(up).abs());
+                aside / p.dot(dir).max(1e-3)
+            });
+            let fov = 2.0 * (out.fold(0.0, f32::max) / EDGE).atan().to_degrees();
+            if fov <= WIDE || ahead == 0.0 {
+                let fov = fov.clamp(REACH.fov, WIDEST);
+                return Reach { ahead, fov };
+            }
+            ahead = (ahead - 0.1).max(0.0);
+        }
+    }
+
+    /// `u` of the way to this, 0 to 1.
+    pub fn eased(self, u: f32) -> Reach {
+        let u = smooth(u);
+        Reach {
+            ahead: REACH.ahead + (self.ahead - REACH.ahead) * u,
+            fov: REACH.fov + (self.fov - REACH.fov) * u,
+        }
+    }
+}
+
+/// The batter's field of view once a ball they hit is far away, degrees.
 const EYES_FAR_FOV: f32 = 30.0;
 /// The furthest the batter looks down, radians below level: enough to
 /// see the bat meet the ball low in the picture.
@@ -58,6 +117,7 @@ impl Eyes {
             look: Vec3::Z,
             last: (Focus::Bowler, Vec3::Z),
             turning: Vec2::ZERO,
+            reach: REACH,
         }
     }
 
@@ -86,12 +146,7 @@ impl Eyes {
         if self.last.0 == Focus::Shot {
             return self.look;
         }
-        // Keep the pitch in sight until the ball comes off the bat.
-        let mut dir = self.look;
-        dir.z = dir.z.max(0.6);
-        let level = Vec3::new(dir.x, 0.0, dir.z).length();
-        dir.y = dir.y.max(-level * LOOK_DOWN.tan());
-        dir
+        facing(self.look, self.reach.ahead)
     }
 
     /// Through the batter's eyes, `moved` from where they are in the
@@ -99,9 +154,18 @@ impl Eyes {
     /// is how far they have fixed on a ball a long way off.
     pub fn view(&self, stance: &Stance, moved: Vec3, closer: f32, aspect: f32) -> View {
         let eye = stance.eyes() + moved;
-        let fov = EYES_FOV + (EYES_FAR_FOV - EYES_FOV) * closer;
+        let fov = self.reach.fov + (EYES_FAR_FOV - self.reach.fov) * closer;
         lens(eye, eye + self.direction(), aspect, fov)
     }
+}
+
+/// The way a batter faces to `look` at the ball coming.
+fn facing(look: Vec3, ahead: f32) -> Vec3 {
+    let mut dir = look;
+    dir.z = dir.z.max(ahead);
+    let level = Vec3::new(dir.x, 0.0, dir.z).length();
+    dir.y = dir.y.max(-level * LOOK_DOWN.tan());
+    dir
 }
 
 /// Pan and tilt separately so a ball passing close by can't flip the view.

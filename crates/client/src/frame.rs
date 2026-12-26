@@ -9,7 +9,7 @@ use game::play::Played;
 use game::shot::{self, Shot, Stroke};
 use game::stance::Stance;
 
-use crate::camera::{self, Angle, Eyes, Focus};
+use crate::camera::{self, Angle, Eyes, Focus, Reach};
 use crate::kit::{BatPose, ball, bat, wicket};
 use crate::nation::Sides;
 use crate::people;
@@ -245,7 +245,8 @@ pub fn watching(m: &Moment) -> (Vec3, Focus) {
     let ball = path.at(m.t);
     // Once it has gone by untouched, the head comes back up to the bowler's end.
     let eye = m.stance.eyes();
-    if ball.z < eye.z + 0.3 {
+    let to_be_hit = m.played.is_some_and(|p| p.bat.is_some());
+    if ball.z < eye.z + 0.3 && !to_be_hit {
         (Vec3::new(eye.x, 1.0, 14.0), Focus::Bowler)
     } else {
         (ball, Focus::Delivery)
@@ -256,6 +257,30 @@ pub fn watching(m: &Moment) -> (Vec3, Focus) {
 pub fn track(eyes: &mut Eyes, m: &Moment, dt: f32) {
     let (at, focus) = watching(m);
     eyes.follow(m.stance.eyes() + head_moved(m), at, focus, dt);
+}
+
+/// How long the batter's sight takes to narrow again after a hit, in seconds.
+const NARROWS: f32 = 0.4;
+
+/// How far round and how widely the batter sees at `m`. From when they swing
+/// they take in the ball and the blade where the two will meet, if a phone
+/// held upright would not show them. Until then nothing tells of the shot.
+fn reach(m: &Moment, still: bool, aspect: f32) -> Reach {
+    let u = match (m.shot, m.played.and_then(|p| p.bat)) {
+        (Some((s, _)), Some(bat)) if m.t < bat => (m.t - s.pressed) / (bat - s.pressed),
+        (Some(_), Some(bat)) if still => f32::from(m.t < bat + camera::AFTER_CUT),
+        (Some(_), Some(bat)) => 1.0 - (m.t - bat - AT_THE_BAT) / NARROWS,
+        _ => 0.0,
+    };
+    if u <= 0.0 || aspect >= 1.0 {
+        return Reach::default();
+    }
+    let met = m.played.and_then(|p| p.bat).unwrap_or(m.t);
+    let then = Moment { t: met, ..*m };
+    let eye = m.stance.eyes() + head_moved(&then);
+    let ball = m.delivery.flight.at(met) - eye;
+    let [top, toe] = swung(&then, true).0.blade().map(|p| p - eye);
+    Reach::to(ball, &[ball, top, toe], aspect).eased(u)
 }
 
 /// The bat and the batter's body at `m`, as the batter sees them if `within`.
@@ -378,9 +403,10 @@ pub fn build(
                     scene(ground, &m, seconds),
                 );
             }
+            session.eyes.reach = reach(&m, session.still, aspect);
             match hit {
                 // For less motion the head stays down, then is up at once.
-                Some((_, since)) if session.still => {
+                Some((_, since)) if session.still && since >= AT_THE_BAT => {
                     if since >= camera::AFTER_CUT {
                         track(&mut session.eyes, &m, 1.0);
                     }
@@ -589,6 +615,84 @@ mod tests {
             }
             // All but the odd edge behind the batter.
             assert!(hits > 60 && lost * 20 <= hits, "{size:?} {lost} of {hits}");
+        }
+    }
+
+    #[test]
+    fn an_upright_phone_shows_the_ball_and_the_blade_as_they_meet() {
+        art::installed();
+        for (size, still) in [
+            ([320, 568], false),
+            ([390, 844], false),
+            ([390, 844], true),
+            ([1440, 900], false),
+        ] {
+            let [w, h] = size.map(|s| s as f32);
+            let (mut hits, mut widened) = (0, 0);
+            for seed in 0..120 {
+                let hand = [Hand::Right, Hand::Left][seed as usize % 2];
+                let mut rng = Rng::new(seed);
+                let d = Delivery::bowl(&mut rng, Difficulty::Medium, Bowler::Pace, hand);
+                let stance = Stance::new(hand);
+                let Some((pressed, _)) = shot::ideal(&d.flight, &stance) else {
+                    continue;
+                };
+                let shot = Shot {
+                    how: game::shot::Manner::FULL,
+                    key: [Key::Any, Key::Left, Key::Right][seed as usize % 3],
+                    soft: false,
+                    pressed,
+                };
+                let p = play(&d, stance, Some(shot), Difficulty::Medium, &mut rng);
+                let Some(bat) = p.bat else { continue };
+                let mut m = Moment {
+                    delivery: &d,
+                    played: None,
+                    stance,
+                    shot: None,
+                    backlift: Backlift::Timed,
+                    told: None,
+                    t: pressed - 0.3,
+                    first_person: true,
+                    sides: Sides::drawn(Default::default(), 0),
+                };
+                let mut eyes = Eyes::new();
+                let mut look = |m: &Moment, dt| {
+                    eyes.reach = reach(m, still, w / h);
+                    track(&mut eyes, m, dt);
+                    eyes.view(&stance, head_moved(m), 0.0, w / h)
+                };
+                let before = look(&m, 1.0).proj;
+                while m.t < pressed {
+                    assert_eq!(look(&m, 1.0 / 60.0).proj, before, "before the swing");
+                    m.t += 1.0 / 60.0;
+                }
+                m.played = Some(&p);
+                m.shot = Some((shot, p.stroked.unwrap().stroke));
+                while m.t < bat {
+                    look(&m, 1.0 / 60.0);
+                    m.t += 1.0 / 60.0;
+                }
+                m.t = bat;
+                let view = look(&m, 1.0 / 60.0);
+                let [top, toe] = swung(&m, true).0.blade();
+                for at in [p.path.at(bat), top.midpoint(toe)] {
+                    let seen = view
+                        .project(at, size)
+                        .is_some_and(|[x, y]| (0.0..w).contains(&x) && (0.0..h).contains(&y));
+                    assert!(seen || w > h, "{size:?} {seed} {hand:?} {still}");
+                }
+                hits += 1;
+                widened += i32::from(view.proj != before);
+                m.t = bat + AT_THE_BAT + NARROWS;
+                assert_eq!(look(&m, 1.0 / 60.0).proj, before, "and back again");
+            }
+            assert!(hits > 80, "{hits}");
+            assert_eq!(widened > 0, w < h, "{size:?}");
+            assert!(
+                widened * 2 < hits,
+                "only where it needs to: {widened} of {hits}"
+            );
         }
     }
 
