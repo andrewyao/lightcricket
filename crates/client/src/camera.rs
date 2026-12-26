@@ -57,7 +57,7 @@ const REACH: Reach = Reach {
 const WIDE: f32 = 72.0;
 const WIDEST: f32 = 90.0;
 /// How far out from the middle of the picture, of 1, what is hit may be.
-const EDGE: f32 = 0.9;
+const EDGE: f32 = 0.85;
 
 impl Default for Reach {
     fn default() -> Reach {
