@@ -267,17 +267,19 @@ const AFTER_BACK: f32 = 5.6;
 const AFTER_UP: f32 = 2.6;
 /// Radians below level it looks, with the batter in the picture.
 const AFTER_DOWN: f32 = 0.14;
-/// How long the camera takes to get there: for a straight hit, more for each
-/// radian the ball goes round from straight, and more again for each past
-/// square, so that an edge to the keeper does not spin the picture.
-const AFTER_TAKES: f32 = 0.45;
-const AFTER_SWING: f32 = 0.1;
-const AFTER_ROUND: f32 = 0.45;
+/// How long the camera takes to get there: for a straight hit, which stays in
+/// the picture, and for one `AFTER_ASIDE` radians round from straight or
+/// more, which soon would not. More for each radian past square, so that an
+/// edge to the keeper does not spin the picture.
+const AFTER_TAKES: f32 = 0.4;
+const AFTER_TAKES_ASIDE: f32 = 0.22;
+const AFTER_ASIDE: f32 = 0.4;
+const AFTER_ROUND: f32 = 0.3;
 /// Its field of view once the ball is far away, degrees.
 const AFTER_FAR_FOV: f32 = 24.0;
 /// Where a viewer who asks for less motion is cut to it, in seconds after
 /// contact.
-pub const AFTER_CUT: f32 = 0.35;
+pub const AFTER_CUT: f32 = 0.2;
 /// How far off a ball starts to be looked at more closely, and is watched as
 /// closely as can be, in metres.
 const CLOSER: (f32, f32) = (22.0, 62.0);
@@ -301,7 +303,9 @@ impl Shot {
     /// Seconds from contact until the camera is there.
     fn takes(&self) -> f32 {
         let way = self.way.abs();
-        AFTER_TAKES + AFTER_SWING * way + AFTER_ROUND * (way - FRAC_PI_2).max(0.0)
+        AFTER_TAKES
+            + (AFTER_TAKES_ASIDE - AFTER_TAKES) * (way / AFTER_ASIDE).min(1.0)
+            + AFTER_ROUND * (way - FRAC_PI_2).max(0.0)
     }
 
     /// `u` of the way, 0 to 1, from the view the ball was faced in. Unless it
@@ -456,6 +460,26 @@ mod tests {
     }
 
     #[test]
+    fn a_hit_ball_is_soon_in_the_picture_from_behind() {
+        let hits = hits();
+        for size in SCREENS {
+            let aspect = size[0] as f32 / size[1] as f32;
+            let lost = |since: f32| {
+                let lost = hits.iter().filter(|p| {
+                    let ball = p.path.at(p.bat.unwrap() + since);
+                    let view = from_behind(Some((p, since)), ball, false, aspect);
+                    !sees(&view, ball, size)
+                });
+                lost.count()
+            };
+            // A few of the widest are a moment later.
+            assert!(lost(0.2) * 10 <= hits.len(), "{size:?} {}", lost(0.2));
+            assert!(lost(0.3) * 20 <= hits.len(), "{size:?} {}", lost(0.3));
+            assert_eq!(lost(0.6), 0, "{size:?}");
+        }
+    }
+
+    #[test]
     fn a_shot_is_seen_with_the_batter_who_hit_it() {
         for size in SCREENS {
             let aspect = size[0] as f32 / size[1] as f32;
@@ -464,6 +488,7 @@ mod tests {
                 let batter = p.stance.feet() + Vec3::Y * 1.2;
                 let takes = Shot::of(&p).takes();
                 for still in [false, true] {
+                    let there = if still { AFTER_CUT } else { takes };
                     let mut was: Option<View> = None;
                     let end = (p.dead - bat + 0.5).min(8.0);
                     for i in 0..(end * 60.0) as i32 {
@@ -472,20 +497,20 @@ mod tests {
                         let view = from_behind(Some((&p, s)), ball, still, aspect);
                         let way = |v: &View| -v.view.row(2).truncate();
                         let why = format!("{size:?} still={still} {:?} at {s:.2}", p.outcome);
-                        if s > takes {
+                        if s > there {
                             assert!(sees(&view, ball, size), "{why}: no ball at {ball}");
                         }
                         // Both, until the ball is too far off to see so wide.
-                        if s < takes || still || closer(ball) < 0.05 {
+                        if s < there || still || closer(ball) < 0.05 {
                             assert!(sees(&view, batter, size), "{why}: no batter");
                         }
                         if let Some(was) = was
                             && !still
                         {
                             let turned = way(&was).angle_between(way(&view));
-                            assert!(turned < 4.0 / 60.0, "{why}: turns {turned}");
+                            assert!(turned < TURN_SPEED / 60.0, "{why}: turns {turned}");
                             let moved = was.eye.distance(view.eye);
-                            assert!(moved < 0.45, "{why}: moves {moved}");
+                            assert!(moved < 0.9, "{why}: moves {moved}");
                         }
                         was = Some(view);
                     }
