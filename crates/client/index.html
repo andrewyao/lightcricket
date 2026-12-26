@@ -138,7 +138,8 @@
         body.touch #caption { max-width: 150px; }
         body.touch #banner { top: 17%; font-size: 36px; }
         body.touch #replay-tag { left: auto; right: calc(14px + var(--right)); top: auto; bottom: var(--foot); }
-        body.touch #meter { height: 34vh; top: calc(76px + var(--top)); bottom: auto; }
+        /* Shorter on the smallest screens, to end above the steps. */
+        body.touch #meter { height: min(34vh, calc(70vh - 134px - var(--top))); top: calc(76px + var(--top)); bottom: auto; }
         body.touch:not(.dragging) #nudges { bottom: calc(30vh + 8px); }
         body.touch:not(.dragging) #nudges .pair, body.touch:not(.dragging) #nudges .pair:last-child { flex-direction: row; gap: 6px; }
       }
