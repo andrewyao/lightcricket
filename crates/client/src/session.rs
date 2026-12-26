@@ -854,12 +854,6 @@ impl Session {
         log.get(usize::from(start)..).unwrap_or_default()
     }
 
-    /// Whether the ball has come: hit, and being followed, or else dead.
-    pub fn ball_met(&self, now: f64) -> bool {
-        let met = |p: &Played| self.ball_time(now) >= p.bat.unwrap_or(p.dead);
-        self.played.as_ref().is_some_and(met)
-    }
-
     /// The headline for the ball, once it is dead.
     pub fn banner(&self, now: f64) -> Option<String> {
         let p = self.played.as_ref()?;
@@ -885,7 +879,7 @@ impl Session {
         })
     }
 
-    /// The one line under the score: who is bowling, then what came down,
+    /// The one line along the bottom: who is bowling, then what came down,
     /// then what the bat did with it.
     pub fn caption(&self, now: f64) -> Option<String> {
         if let Phase::Calibrate { taps, .. } = &self.phase {

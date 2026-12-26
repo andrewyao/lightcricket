@@ -1,17 +1,17 @@
-//! The scoreboard: the words on the white sight screens, how they are laid
-//! out, and whether the player can read them there or needs the corner panel.
+//! The scoreboard: the words on the white sight screens, and how they are laid
+//! out. The score is shown nowhere else.
 
 use std::f32::consts::PI;
 
 use glam::Vec3;
-use lightrender::{Instance, Shape, View};
+use lightrender::{Instance, Shape};
 
 use art::{letters, surface};
 use game::ground::MID;
 use game::innings::{Innings, Status};
 use game::play::Outcome;
 
-use crate::session::{Phase, Players, Session};
+use crate::session::{Person, Phase, Players, Session};
 
 /// The screens stand this far from the middle of the ground, one behind each
 /// end, and are this big.
@@ -38,14 +38,6 @@ pub struct Words {
 }
 
 impl Words {
-    /// Who is playing, and nothing else.
-    fn teams(s: &Session) -> Words {
-        Words {
-            score: format!("{} V {}", s.sides.batting.code(), s.sides.fielding.code()),
-            ..Words::default()
-        }
-    }
-
     pub fn of(s: &Session, now: f64) -> Words {
         let (batting, fielding) = (s.sides.batting, s.sides.fielding);
         if matches!(
@@ -53,8 +45,9 @@ impl Words {
             Phase::Menu | Phase::Calibrate { .. } | Phase::Practice { .. }
         ) {
             return Words {
+                score: format!("{} V {}", batting.code(), fielding.code()),
                 need: "LIGHT CRICKET".to_owned(),
-                ..Words::teams(s)
+                ..Words::default()
             };
         }
         let i = s.scoreboard(now);
@@ -82,18 +75,23 @@ impl Words {
             balls: s.this_over(now).iter().map(|&o| ball(o)).collect(),
         }
     }
+
+    /// For a screen reader, which can't see the board.
+    pub fn spoken(&self) -> String {
+        format!("{}. {}. {}", self.score, self.overs, self.need)
+    }
 }
 
-pub fn score(i: &Innings) -> String {
+fn score(i: &Innings) -> String {
     format!("{}/{}", i.runs, i.wickets)
 }
 
-pub fn overs(i: &Innings) -> String {
+fn overs(i: &Innings) -> String {
     format!("{}.{}/{} ov", i.balls / 6, i.balls % 6, i.format.overs)
 }
 
 /// What the side batting still has to do, or how long it has left.
-pub fn need(i: &Innings) -> String {
+fn need(i: &Innings) -> String {
     let left = i.balls_left();
     let balls = if left == 1 { "ball" } else { "balls" };
     match i.needed() {
@@ -186,18 +184,33 @@ fn ink(s: &Session, now: f64) -> u8 {
     (share.clamp(0.0, 1.0) * f32::from(letters::FULL)).round() as u8
 }
 
+/// A phone held upright, looking from behind the batter: the notch and the
+/// pause button cover the top of the board and its right-hand corner.
+pub fn covered(person: Person, aspect: f32) -> bool {
+    person == Person::Third && aspect < 1.0
+}
+
+/// The words made smaller, and moved to the left and down, to be clear of both.
+fn lowered(lines: &mut [Line]) {
+    const SCALE: f32 = 0.88;
+    const TO: f32 = 8.3;
+    let edge = SIZE.x / 2.0 - MARGIN;
+    for l in lines {
+        l.x = (l.x + edge) * SCALE - edge;
+        l.y = TO - (WORDS_TO - l.y) * SCALE;
+        l.size *= SCALE;
+    }
+}
+
 /// How thick a letter's tile is: too thin for its edges to show.
 const TILE: f32 = 1e-5;
 
-/// The letters on both screens at `now`: the scoreboard, or only the teams
-/// if the corner panel has the score for the whole of this ball.
-pub fn letters(s: &Session, now: f64, scored: bool) -> Vec<Instance> {
-    let playing = matches!(s.phase, Phase::Ball | Phase::Replay { .. });
-    let lines = lines(&if scored || !playing {
-        Words::of(s, now)
-    } else {
-        Words::teams(s)
-    });
+/// The letters on both screens at `now`, lower down if the top is `covered`.
+pub fn letters(s: &Session, now: f64, covered: bool) -> Vec<Instance> {
+    let mut lines = lines(&Words::of(s, now));
+    if covered {
+        lowered(&mut lines);
+    }
     let ink = ink(s, now);
     let mut out = Vec::new();
     // The screen behind the bowler is read looking along +Z, where +X is to
@@ -221,62 +234,6 @@ pub fn letters(s: &Session, now: f64, scored: bool) -> Vec<Instance> {
         }
     }
     out
-}
-
-/// The fewest pixels a metre of the screen may take up for its small words
-/// to be about the size of the corner panel's.
-const PIXELS_PER_METRE: f32 = 8.5;
-/// A window narrower or shorter than this is a phone's.
-const PHONE: u32 = 600;
-
-/// Whether the words behind the bowler can be read in `view`, in a window of
-/// `size` CSS pixels, clear of its edges, the caption and the pause button.
-pub fn readable(view: &View, size: [u32; 2]) -> bool {
-    if size[0].min(size[1]) < PHONE {
-        return false;
-    }
-    let edge = SIZE.x / 2.0 - MARGIN;
-    let z = MID + AWAY - SIZE.z / 2.0;
-    let corner = |x: f32, y: f32| view.project(Vec3::new(-x, y, z), size);
-    let (Some([left, top]), Some([right, bottom])) =
-        (corner(-edge, WORDS_TO), corner(edge, WORDS_FROM))
-    else {
-        return false;
-    };
-    let (wide, tall) = (size[0] as f32, size[1] as f32);
-    let on = left > 0.0 && right < wide && top > 0.0 && bottom < tall;
-    let clear = top > 80.0 || (left > 300.0 && right < wide - 80.0);
-    on && clear && (right - left) / (2.0 * edge) >= PIXELS_PER_METRE
-}
-
-/// Where the player reads the score: off the board for as long as it can be
-/// read, else off the corner panel. It changes from one to the other at most
-/// once a ball, and never as the ball comes.
-#[derive(Copy, Clone, Debug, Default)]
-pub struct Place {
-    /// The ball it was chosen for, by its release.
-    ball: Option<f64>,
-    /// Whether the board could be read as this ball began.
-    pub scored: bool,
-    pub on_board: bool,
-}
-
-impl Place {
-    /// Chooses at `now`, when the board can be read or not as `readable`
-    /// says.
-    pub fn choose(&mut self, s: &Session, now: f64, readable: bool) {
-        if s.phase != Phase::Ball {
-            self.on_board = false;
-        } else if self.ball != Some(s.release) {
-            *self = Place {
-                ball: Some(s.release),
-                scored: readable,
-                on_board: readable,
-            };
-        } else if s.ball_met(now) {
-            self.on_board &= readable;
-        }
-    }
 }
 
 #[cfg(test)]
@@ -489,54 +446,53 @@ mod tests {
         assert_eq!(at(&s, dead + 0.35), letters::FULL);
     }
 
+    /// The words keep clear of the pause button, and of an iPhone's notch.
     #[test]
-    fn it_is_read_on_a_tv_or_a_desk_but_not_a_phone_or_looking_down() {
-        let stance = Stance::default();
-        let up = Eyes::new();
-        let mut down = Eyes::new();
-        for _ in 0..60 {
-            down.follow(stance.eyes(), Vec3::new(0.0, 0.0, 3.0), Focus::Bowler, 0.05);
-        }
-        let aspect = |[w, h]: [u32; 2]| w as f32 / h as f32;
-        for size in [[1920, 1080], [3840, 2160], [1440, 789], [1280, 800]] {
-            let eyes = up.view(&stance, Vec3::ZERO, aspect(size));
-            assert!(readable(&eyes, size), "{size:?}");
-            let looks = down.view(&stance, Vec3::ZERO, aspect(size));
-            assert!(!readable(&looks, size), "{size:?}");
-        }
-        for size in [[390, 844], [440, 956], [844, 390], [1280, 500]] {
-            let eyes = up.view(&stance, Vec3::ZERO, aspect(size));
-            assert!(!readable(&eyes, size), "{size:?}");
-        }
-        let tv = [1920, 1080];
-        let mut behind = Eyes::new();
-        behind.follow_from_behind(Vec3::Z, Focus::Delivery, 0.1);
-        assert!(readable(&behind.view_from_behind(aspect(tv)), tv));
-    }
-
-    #[test]
-    fn the_score_moves_at_most_once_a_ball_and_not_as_it_comes() {
+    fn nothing_covers_the_words_on_a_tv_a_desk_or_a_phone() {
         let mut s = game(Players::One, 4);
-        let start = s.release - 1.0;
-        let mut place = Place::default();
-        let mut on_board = |s: &Session, now: f64, readable: bool| {
-            place.choose(s, now, readable);
-            place.on_board
-        };
-        assert!(on_board(&s, start, true));
-        // Looking down at the ball coming in.
-        assert!(on_board(&s, s.release + 0.4, false));
-        s.tick(s.release + 0.3);
-        s.tick(s.release + 1.5);
-        let dead = s.release + f64::from(s.played.as_ref().unwrap().dead);
-        assert!(on_board(&s, dead, true));
-        assert!(!on_board(&s, dead + 0.1, false));
-        assert!(!on_board(&s, dead + 0.2, true));
-        // The next ball starts afresh, and stays with the panel if it must.
-        s.tick(dead + 9.0);
-        assert_eq!(s.phase, Phase::Ball);
-        assert!(!on_board(&s, dead + 9.0, false));
-        assert!(!on_board(&s, dead + 9.1, true));
+        s.sides.batting = Nation::Zimbabwe;
+        let mut behind = Eyes::new();
+        behind.follow_from_behind(Vec3::Z, Focus::Bowler, 0.1);
+        let z = MID + AWAY - SIZE.z / 2.0;
+        for (size, notch) in [
+            ([1920, 1080], 0.0),
+            ([1440, 789], 0.0),
+            ([1280, 720], 0.0),
+            ([844, 390], 0.0),
+            ([768, 1024], 0.0),
+            ([390, 844], 0.0),
+            ([390, 844], 59.0),
+            ([440, 956], 62.0),
+            ([375, 667], 20.0),
+        ] {
+            let aspect = size[0] as f32 / size[1] as f32;
+            let views = [
+                (
+                    Person::First,
+                    Eyes::new().view(&s.stance, Vec3::ZERO, aspect),
+                ),
+                (Person::Third, behind.view_from_behind(aspect)),
+            ];
+            for (person, view) in views {
+                let mut lines = lines(&Words::of(&s, 0.1));
+                if covered(person, aspect) {
+                    lowered(&mut lines);
+                }
+                for l in &lines {
+                    let half = l.size / 2.0;
+                    let at = |x: f32, y: f32| view.project(Vec3::new(-x, y, z), size).unwrap();
+                    let [left, top] = at(l.x, l.y + half);
+                    let [right, _] = at(l.x + Line::width(&l.text) * l.size, l.y - half);
+                    let what = format!("{:?} {person:?} {size:?}", l.text);
+                    assert!(left > 0.0 && right < size[0] as f32, "{what}");
+                    assert!(top > notch, "{what}");
+                    assert!(
+                        right < size[0] as f32 - 68.0 || top > notch + 68.0,
+                        "{what}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -544,7 +500,7 @@ mod tests {
         let mut s = game(Players::One, 4);
         s.sides = Sides::drawn(Nation::Australia, 0);
         s.difficulty = Difficulty::Easy;
-        let all = letters(&s, 0.0, true);
+        let all = letters(&s, 0.0, false);
         let (far, near) = all.split_at(all.len() / 2);
         let at = |i: &Instance| i.model.transform_point3(Vec3::ZERO);
         // Looking down the pitch +X is to the left; looking back, the right.
