@@ -97,7 +97,7 @@ fn main() {
         }
         shoot(
             name,
-            &eyes.view(&stance, head_moved(&m), aspect),
+            &eyes.view(&stance, head_moved(&m), 0.0, aspect),
             &scene(&ground, &m, 1.0),
         );
     }
@@ -130,7 +130,7 @@ fn main() {
         }
         shoot(
             name,
-            &eyes.view(&stance, head_moved(&m), aspect),
+            &eyes.view(&stance, head_moved(&m), 0.0, aspect),
             &scene(&ground, &m, 1.0),
         );
     }
@@ -147,7 +147,7 @@ fn main() {
         let m = still(t, Some(&played), Some((press, stroke)), false);
         shoot(
             name,
-            &camera::replay(angle, &played, t, aspect),
+            &camera::replay(angle, &played, played.path.at(t), false, aspect),
             &scene(&ground, &m, 1.0),
         );
     }
@@ -176,7 +176,7 @@ fn main() {
         };
         shoot(
             "replay-bowled",
-            &camera::replay(Angle::SideOn, &gone, ts + 0.15, aspect),
+            &camera::replay(Angle::SideOn, &gone, gone.path.at(ts + 0.15), false, aspect),
             &scene(&ground, &m, 1.0),
         );
     }

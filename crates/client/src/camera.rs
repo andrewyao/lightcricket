@@ -1,5 +1,7 @@
 //! The batter's eyes, and the broadcast cameras the replay cuts between.
 
+use std::f32::consts::{FRAC_PI_2, PI};
+
 use glam::camera::rh::proj::directx;
 use glam::{Quat, Vec2, Vec3};
 use lightrender::View;
@@ -29,23 +31,30 @@ pub struct Eyes {
     pub look: Vec3,
     /// The last target and the direction to it.
     last: (Focus, Vec3),
+    /// How fast the head is turning after a shot, round and up, in radians a
+    /// second.
+    turning: Vec2,
 }
 
 /// The batter's field of view, degrees.
 const EYES_FOV: f32 = 58.0;
+/// And once a ball they hit is far away.
+const EYES_FAR_FOV: f32 = 30.0;
 /// The furthest the batter looks down, radians below level: enough to
 /// see the bat meet the ball low in the picture.
 const LOOK_DOWN: f32 = 0.96;
 /// Far enough over the shoulder to see an edge behind us on a wide screen.
 const LOOK_ASIDE: f32 = 140.0_f32.to_radians();
-/// Fastest turn off the bat, radians per second.
-const TURN_SPEED: f32 = 10.0;
+/// How quickly the head turns after a shot: a critically damped spring, so
+/// that it sets off and stops gently.
+const TURN_RATE: f32 = 9.0;
 
 impl Eyes {
     pub fn new() -> Eyes {
         Eyes {
             look: Vec3::Z,
             last: (Focus::Bowler, Vec3::Z),
+            turning: Vec2::ZERO,
         }
     }
 
@@ -54,8 +63,9 @@ impl Eyes {
     pub fn follow(&mut self, eye: Vec3, at: Vec3, focus: Focus, dt: f32) {
         let want = (at - eye).normalize_or(self.look);
         if focus == Focus::Shot {
-            self.look = turn_to_shot(self.direction(), want, dt);
+            (self.look, self.turning) = turn_to_shot(self.direction(), want, self.turning, dt);
         } else {
+            self.turning = Vec2::ZERO;
             let (previous, kept) = self.last;
             if focus == Focus::Delivery && previous == focus {
                 self.look = Quat::from_rotation_arc(kept, want) * self.look;
@@ -67,21 +77,6 @@ impl Eyes {
                 .normalize_or(want);
         }
         self.last = (focus, want);
-    }
-
-    /// Watches from behind the batter instead: still while the ball comes,
-    /// then after it off the bat.
-    pub fn follow_from_behind(&mut self, at: Vec3, focus: Focus, dt: f32) {
-        if focus == Focus::Shot {
-            self.follow(BEHIND, at, focus, dt);
-        } else {
-            self.look = (BEHIND_LOOKS - BEHIND).normalize();
-            self.last = (Focus::Bowler, self.look);
-        }
-    }
-
-    pub fn view_from_behind(&self, aspect: f32) -> View {
-        lens(BEHIND, BEHIND + self.direction(), aspect, BEHIND_FOV)
     }
 
     fn direction(&self) -> Vec3 {
@@ -97,15 +92,17 @@ impl Eyes {
     }
 
     /// Through the batter's eyes, `moved` from where they are in the
-    /// stance as the body strides, crouches and leans.
-    pub fn view(&self, stance: &Stance, moved: Vec3, aspect: f32) -> View {
+    /// stance as the body strides, crouches and leans. `closer`, from 0 to 1,
+    /// is how far they have fixed on a ball a long way off.
+    pub fn view(&self, stance: &Stance, moved: Vec3, closer: f32, aspect: f32) -> View {
         let eye = stance.eyes() + moved;
-        lens(eye, eye + self.direction(), aspect, EYES_FOV)
+        let fov = EYES_FOV + (EYES_FAR_FOV - EYES_FOV) * closer;
+        lens(eye, eye + self.direction(), aspect, fov)
     }
 }
 
 /// Pan and tilt separately so a ball passing close by can't flip the view.
-fn turn_to_shot(from: Vec3, to: Vec3, dt: f32) -> Vec3 {
+fn turn_to_shot(from: Vec3, to: Vec3, turning: Vec2, dt: f32) -> (Vec3, Vec2) {
     let angles = |v: Vec3| Vec2::new(v.x.atan2(v.z), v.y.atan2(v.x.hypot(v.z)));
     let start = angles(from);
     let mut target = angles(to);
@@ -115,9 +112,13 @@ fn turn_to_shot(from: Vec3, to: Vec3, dt: f32) -> Vec3 {
     }
     target.x = target.x.clamp(-LOOK_ASIDE, LOOK_ASIDE);
     target.y = target.y.clamp(-LOOK_DOWN, 1.2);
-    let step = (target - start) * (1.0 - (-22.0 * dt).exp());
-    let end = start + step.clamp_length_max(TURN_SPEED * dt);
-    Quat::from_rotation_y(end.x) * Quat::from_rotation_x(-end.y) * Vec3::Z
+    let off = start - target;
+    let change = (turning + TURN_RATE * off) * dt;
+    let decay = (-TURN_RATE * dt).exp();
+    let end = target + (off + change) * decay;
+    let turning = (turning - TURN_RATE * change) * decay;
+    let look = Quat::from_rotation_y(end.x) * Quat::from_rotation_x(-end.y) * Vec3::Z;
+    (look, turning)
 }
 
 impl Default for Eyes {
@@ -207,8 +208,9 @@ pub fn at(cuts: &[Cut], mut r: f32) -> Option<(Cut, f32)> {
     None
 }
 
-/// What `angle` sees at ball time `t`.
-pub fn replay(angle: Angle, played: &Played, t: f32, aspect: f32) -> View {
+/// What `angle` sees with the ball at `ball`, keeping `still` or not as
+/// `from_behind` does.
+pub fn replay(angle: Angle, played: &Played, ball: Vec3, still: bool, aspect: f32) -> View {
     let side = played.stance.hand.side();
     match angle {
         Angle::Broadcast => lens(
@@ -230,13 +232,7 @@ pub fn replay(angle: Angle, played: &Played, t: f32, aspect: f32) -> View {
                 fov.to_degrees().max(22.0),
             )
         }
-        Angle::Chase => {
-            let ball = played.path.at(t);
-            let lag = played.path.at(t - 0.5);
-            let from = Vec3::new(0.0, 3.0, -7.0);
-            let eye = from + (lag - from) * 0.55 + Vec3::Y * 4.0;
-            lens(eye, ball, aspect, 38.0)
-        }
+        Angle::Chase => Shot::of(played).view(1.0, ball, still, aspect),
     }
 }
 
@@ -247,6 +243,120 @@ const BEHIND: Vec3 = Vec3::new(0.0, 3.0, -3.0);
 const BEHIND_FOV: f32 = 50.0;
 /// Where it looks as the ball comes, that high at that range.
 const BEHIND_LOOKS: Vec3 = Vec3::new(0.0, 1.0, 3.2);
+
+/// How a shot is watched from behind the batter. The camera draws back and
+/// swings round to their far side from the ball, only as far as it takes to
+/// have both in the picture: the batter low and to one side, the ball going
+/// away on the other.
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Shot {
+    /// The middle of the batter.
+    about: Vec3,
+    /// The way the ball went: radians round from straight, + to +X.
+    way: f32,
+}
+
+/// How far from the batter the camera draws back to, and how high above
+/// their middle it goes.
+const AFTER_BACK: f32 = 5.6;
+const AFTER_UP: f32 = 2.6;
+/// Radians below level it looks, with the batter in the picture.
+const AFTER_DOWN: f32 = 0.14;
+/// How long the camera takes to get there: for a straight hit, more for each
+/// radian the ball goes round from straight, and more again for each past
+/// square, so that an edge to the keeper does not spin the picture.
+const AFTER_TAKES: f32 = 0.45;
+const AFTER_SWING: f32 = 0.1;
+const AFTER_ROUND: f32 = 0.45;
+/// Its field of view once the ball is far away, degrees.
+const AFTER_FAR_FOV: f32 = 24.0;
+/// Where a viewer who asks for less motion is cut to it, in seconds after
+/// contact.
+pub const AFTER_CUT: f32 = 0.35;
+/// How far off a ball starts to be looked at more closely, and is watched as
+/// closely as can be, in metres.
+const CLOSER: (f32, f32) = (22.0, 62.0);
+
+/// How much more closely a ball at `ball`, off the bat, is watched, 0 to 1.
+pub fn closer(ball: Vec3) -> f32 {
+    let far = Vec2::new(ball.x, ball.z).length();
+    smooth((far - CLOSER.0) / (CLOSER.1 - CLOSER.0))
+}
+
+impl Shot {
+    fn of(played: &Played) -> Shot {
+        let from = played.bat.unwrap_or(0.0);
+        let went = played.path.at(from + 0.5) - played.path.at(from);
+        Shot {
+            about: played.stance.feet() + Vec3::Y,
+            way: went.x.atan2(went.z),
+        }
+    }
+
+    /// Seconds from contact until the camera is there.
+    fn takes(&self) -> f32 {
+        let way = self.way.abs();
+        AFTER_TAKES + AFTER_SWING * way + AFTER_ROUND * (way - FRAC_PI_2).max(0.0)
+    }
+
+    /// `u` of the way, 0 to 1, from the view the ball was faced in. Unless it
+    /// is to keep `still`, it looks in on a ball far away.
+    fn view(&self, u: f32, ball: Vec3, still: bool, aspect: f32) -> View {
+        let half = 0.5 * BEHIND_FOV.to_radians();
+        let wide = 2.0 * (half.tan() * aspect).atan();
+        // The batter and the ball this far apart, seen from the batter's side.
+        let apart = (wide * 0.6).min(0.8);
+        let round = self.way.signum() * (self.way.abs() - apart).max(0.0);
+        let from = BEHIND - self.about;
+        let start = Vec2::new(from.x, from.z);
+        let swung = (-start.x).atan2(-start.y);
+        let turn = swung + (round - swung) * u;
+        let back = start.length() + (AFTER_BACK - start.length()) * u;
+        let up = from.y + (AFTER_UP - from.y) * u;
+        let eye = self.about + Vec3::new(-turn.sin() * back, up, -turn.cos() * back);
+        let angles = |v: Vec3| Vec2::new(v.x.atan2(v.z), v.y.atan2(v.x.hypot(v.z)));
+        let there = Vec2::new((round + self.way) / 2.0, -AFTER_DOWN);
+        let faced = angles(BEHIND_LOOKS - BEHIND);
+        let mut look = faced + (there - faced) * u;
+        let closer = if still { 0.0 } else { closer(ball) * u };
+        let mut to = angles(ball - eye);
+        to.x = look.x + (to.x - look.x + PI).rem_euclid(2.0 * PI) - PI;
+        look += (to - look) * closer;
+        // A ball hit high stays under the top of the picture.
+        let fov = BEHIND_FOV + (AFTER_FAR_FOV - BEHIND_FOV) * closer;
+        look.y = look
+            .y
+            .max((to.y - 0.36 * fov.to_radians()) * u + look.y * (1.0 - u));
+        let dir = Quat::from_rotation_y(look.x) * Quat::from_rotation_x(-look.y) * Vec3::Z;
+        lens(eye, eye + dir, aspect, fov)
+    }
+}
+
+/// From behind the batter in play: still while the ball comes, so that it is
+/// always judged from the same place, then drawing back to show where it was
+/// hit. With `still`, for a viewer who asks for less motion, it cuts there
+/// instead.
+pub fn from_behind(hit: Option<(&Played, f32)>, ball: Vec3, still: bool, aspect: f32) -> View {
+    let ahead = (BEHIND_LOOKS - BEHIND).normalize();
+    let faced = lens(BEHIND, BEHIND + ahead, aspect, BEHIND_FOV);
+    let Some((played, since)) = hit else {
+        return faced;
+    };
+    let shot = Shot::of(played);
+    if still {
+        return if since < AFTER_CUT {
+            faced
+        } else {
+            shot.view(1.0, ball, true, aspect)
+        };
+    }
+    shot.view(smooth(since / shot.takes()), ball, false, aspect)
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
 
 /// The batter from behind, close, the way they face the bowler: a phone
 /// swung at the screen goes the same way.
@@ -272,42 +382,109 @@ mod tests {
         let mut eyes = Eyes::new();
         for x in [1.0, -0.1] {
             let ball = eye + Vec3::new(x, -0.5, -10.0);
-            for _ in 0..30 {
+            for _ in 0..60 {
                 let previous = eyes.look;
                 eyes.follow(eye, ball, Focus::Shot, 1.0 / 60.0);
-                assert!(previous.angle_between(eyes.look) <= TURN_SPEED / 60.0 + 1e-5);
+                // No faster than a head turns, and never a jump.
+                let turned = previous.angle_between(eyes.look);
+                assert!(turned < 9.0 / 60.0, "{turned}");
             }
-            let view = eyes.view(&stance, Vec3::ZERO, 16.0 / 9.0);
+            let view = eyes.view(&stance, Vec3::ZERO, 0.0, 16.0 / 9.0);
             let [u, v] = view.project(ball, [1280, 720]).unwrap();
             assert!(eyes.look.x > 0.0 && (0.0..1280.0).contains(&u) && (0.0..720.0).contains(&v));
         }
     }
 
+    /// Balls hit all round the ground by either hand, each with how it went.
+    fn hits() -> Vec<Played> {
+        use game::innings::Innings;
+        use game::shot::{self, Key, Manner, Shot};
+        use game::stance::Hand;
+        let mut hits = Vec::new();
+        for seed in 0..80 {
+            let hand = [Hand::Right, Hand::Left][seed as usize % 2];
+            let mut innings = Innings::new(Default::default(), hand, seed);
+            let d = innings.bowl();
+            let stance = Stance::new(hand);
+            let shot = shot::ideal(&d.flight, &stance).map(|(ideal, _)| Shot {
+                how: Manner::FULL,
+                key: [Key::Any, Key::Left, Key::Right][seed as usize % 3],
+                soft: seed % 7 == 0,
+                pressed: ideal + 0.05 * (seed % 4) as f32 - 0.05,
+            });
+            let played = innings.play(&d, stance, shot);
+            hits.extend(played.bat.is_some().then_some(played));
+        }
+        assert!(hits.len() > 40, "{}", hits.len());
+        hits
+    }
+
+    const SCREENS: [[u32; 2]; 3] = [[1440, 900], [390, 844], [844, 390]];
+
+    fn sees(view: &View, p: Vec3, size: [u32; 2]) -> bool {
+        view.project(p, size).is_some_and(|[u, v]| {
+            (0.0..size[0] as f32).contains(&u) && (0.0..size[1] as f32).contains(&v)
+        })
+    }
+
     #[test]
-    fn from_behind_the_batter_and_the_bowler_are_seen_then_the_ball_hit() {
-        for aspect in [16.0 / 9.0, 1.0] {
-            let mut eyes = Eyes::new();
-            let size = [(720.0 * aspect) as u32, 720];
-            let sees = |eyes: &Eyes, p: Vec3| {
-                let view = eyes.view_from_behind(aspect);
-                view.project(p, size).is_some_and(|[u, v]| {
-                    (0.0..size[0] as f32).contains(&u) && (0.0..720.0).contains(&v)
-                })
-            };
-            eyes.follow_from_behind(Vec3::new(0.0, 0.5, 1.0), Focus::Delivery, 1.0 / 60.0);
+    fn from_behind_the_ball_is_always_faced_from_the_same_place() {
+        for [w, h] in SCREENS {
+            let aspect = w as f32 / h as f32;
+            let faced = from_behind(None, Vec3::ZERO, false, aspect);
             for p in [
                 Vec3::new(0.3, 0.0, 0.8),
                 Vec3::new(0.3, 2.4, 1.0),
                 Vec3::new(0.5, 0.0, 19.0),
                 Vec3::new(0.5, 2.5, 19.0),
             ] {
-                assert!(sees(&eyes, p), "{aspect} {p}");
+                assert!(sees(&faced, p, [w, h]), "{aspect} {p}");
             }
-            for ball in [Vec3::new(-40.0, 9.0, 20.0), Vec3::new(30.0, 1.0, -8.0)] {
-                for _ in 0..60 {
-                    eyes.follow_from_behind(ball, Focus::Shot, 1.0 / 60.0);
+            for p in hits() {
+                let ball = p.path.at(p.bat.unwrap());
+                let met = from_behind(Some((&p, 0.0)), ball, false, aspect);
+                assert!(met.eye.abs_diff_eq(faced.eye, 1e-5));
+                assert!(met.view.abs_diff_eq(faced.view, 1e-5));
+                assert!(met.proj.abs_diff_eq(faced.proj, 1e-5));
+            }
+        }
+    }
+
+    #[test]
+    fn a_shot_is_seen_with_the_batter_who_hit_it() {
+        for size in SCREENS {
+            let aspect = size[0] as f32 / size[1] as f32;
+            for p in hits() {
+                let bat = p.bat.unwrap();
+                let batter = p.stance.feet() + Vec3::Y * 1.2;
+                let takes = Shot::of(&p).takes();
+                for still in [false, true] {
+                    let mut was: Option<View> = None;
+                    let end = (p.dead - bat + 0.5).min(8.0);
+                    for i in 0..(end * 60.0) as i32 {
+                        let s = i as f32 / 60.0;
+                        let ball = p.path.at(bat + s);
+                        let view = from_behind(Some((&p, s)), ball, still, aspect);
+                        let way = |v: &View| -v.view.row(2).truncate();
+                        let why = format!("{size:?} still={still} {:?} at {s:.2}", p.outcome);
+                        if s > takes {
+                            assert!(sees(&view, ball, size), "{why}: no ball at {ball}");
+                        }
+                        // Both, until the ball is too far off to see so wide.
+                        if s < takes || still || closer(ball) < 0.05 {
+                            assert!(sees(&view, batter, size), "{why}: no batter");
+                        }
+                        if let Some(was) = was
+                            && !still
+                        {
+                            let turned = way(&was).angle_between(way(&view));
+                            assert!(turned < 4.0 / 60.0, "{why}: turns {turned}");
+                            let moved = was.eye.distance(view.eye);
+                            assert!(moved < 0.45, "{why}: moves {moved}");
+                        }
+                        was = Some(view);
+                    }
                 }
-                assert!(sees(&eyes, ball), "{aspect} {ball}");
             }
         }
     }
@@ -372,7 +549,13 @@ mod tests {
                 // In the picture, on a wide screen and an upright phone.
                 let cut = cuts.iter().find(|c| c.to > at).expect("a cut");
                 for size in [[1280, 720], [390, 664]] {
-                    let view = replay(cut.angle, &played, at, size[0] as f32 / size[1] as f32);
+                    let view = replay(
+                        cut.angle,
+                        &played,
+                        played.path.at(at),
+                        false,
+                        size[0] as f32 / size[1] as f32,
+                    );
                     let [x, y] = view.project(played.path.at(at), size).expect("ahead");
                     assert!(
                         (0.0..size[0] as f32).contains(&x) && (0.0..size[1] as f32).contains(&y),

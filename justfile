@@ -67,6 +67,14 @@ mac-test: ios-web
 scenes out="target/scenes":
     cargo run --release -p client --example scenes -- {{out}}
 
+# Pictures of the web build at fixed moments of each shot, on a computer and a
+# phone, by both hands, with a contact sheet for each. Needs Google Chrome,
+# which it runs hidden. `only` picks some: just moments target/moments pull
+moments out="target/moments" only=".":
+    cd crates/client && trunk build --release --dist ../../target/moments-page
+    cd scripts/demo && npm install --silent
+    node scripts/demo/moments.mjs target/moments-page {{out}} '{{only}}'
+
 # Build against ../lightrender instead of the pinned rev (not committed).
 link:
     mkdir -p .cargo

@@ -79,12 +79,35 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     } else {
         m.played.and_then(|p| people::held(p, m.t))
     };
-    let mut leather = ball(held.unwrap_or_else(|| path.at(m.t)));
+    let at = held.unwrap_or_else(|| path.at(m.t));
+    let mut leather = ball(at);
     let mut veils = Vec::new();
+    // Off the bat it leaves a longer streak, and is drawn bigger the further
+    // it goes, to be seen all the way.
+    let hit = off_the_bat(m);
+    let size = hit.map_or(1.0, |_| {
+        let most = if held.is_some() {
+            IN_HAND_SIZE
+        } else {
+            FAR_SIZE
+        };
+        (1.0 + at.length() / GROWS).min(most)
+    });
+    leather.model *= Mat4::from_scale(Vec3::splat(size));
+    // Brighter too, to stand out from the crowd and the shade at the rope.
+    leather.color = leather.color.map(|c| c * (1.0 + 0.8 * (size - 1.0)));
     if held.is_none() {
         // Cosmetic seam rotation, independent of the simulated flight.
         leather.model *= Mat4::from_rotation_x(m.t * 48.0);
-        veils = trail(|t| path.at(t), m.t, path.vel(m.t));
+        let streak = match hit {
+            Some((_, since)) => Streak {
+                long: since.min(HIT_STREAK),
+                wide: 1.4 * size,
+                color: [1.0, 0.42, 0.3, 0.6],
+            },
+            None => Streak::BOWLED,
+        };
+        veils = trail(|t| path.at(t), m.t, path.vel(m.t), streak);
     }
     instances.push(leather);
     let (pose, body) = swung(m, m.first_person);
@@ -114,9 +137,37 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     }
 }
 
-/// Brief motion blur in the colour of the leather. Two crossed ribbons
-/// keep it visible from either side, following bounces and deflections.
-fn trail(at: impl Fn(f32) -> Vec3, t: f32, velocity: Vec3) -> Vec<Veil> {
+/// How many times its size a hit ball is drawn far away, and in a fielder's
+/// hands.
+const FAR_SIZE: f32 = 3.5;
+const IN_HAND_SIZE: f32 = 1.4;
+/// It grows by its own size every this many metres.
+const GROWS: f32 = 11.0;
+/// How long a streak a hit ball leaves, in seconds of its flight.
+const HIT_STREAK: f32 = 0.16;
+
+/// The blur behind a moving ball.
+#[derive(Copy, Clone, Debug)]
+struct Streak {
+    /// In seconds of its flight.
+    long: f32,
+    /// Against the ball's own width.
+    wide: f32,
+    color: [f32; 4],
+}
+
+impl Streak {
+    /// Brief motion blur in the colour of the leather.
+    const BOWLED: Streak = Streak {
+        long: 0.026,
+        wide: 1.0,
+        color: [0.78, 0.105, 0.052, 0.32],
+    };
+}
+
+/// Two crossed ribbons keep `streak` visible from either side, following
+/// bounces and deflections.
+fn trail(at: impl Fn(f32) -> Vec3, t: f32, velocity: Vec3, streak: Streak) -> Vec<Veil> {
     const PIECES: usize = 5;
     let strength = ((velocity.length() - 10.0) / 15.0).clamp(0., 1.);
     if t <= 0. || strength == 0. {
@@ -129,11 +180,13 @@ fn trail(at: impl Fn(f32) -> Vec3, t: f32, velocity: Vec3) -> Vec<Veil> {
     for i in 0..PIECES {
         let u = i as f32 / PIECES as f32;
         let v = (i + 1) as f32 / PIECES as f32;
-        let end = at(t - v * t.min(0.026));
-        let color = [0.78, 0.105, 0.052, 0.32 * strength * (1. - u)];
+        let end = at(t - v * t.min(streak.long));
+        let [r, g, b, a] = streak.color;
+        let color = [r, g, b, a * strength * (1. - u)];
+        let radius = game::ball::RADIUS * streak.wide;
         for axis in [right, dir.cross(right)] {
-            let a = axis * game::ball::RADIUS * (1. - 0.55 * u);
-            let b = axis * game::ball::RADIUS * (1. - 0.55 * v);
+            let a = axis * radius * (1. - 0.55 * u);
+            let b = axis * radius * (1. - 0.55 * v);
             blur.push(Veil {
                 corners: [start - a, start + a, end - b],
                 color,
@@ -154,6 +207,21 @@ const TO_THE_HAND: f32 = 0.45;
 /// Stay on the point of contact for a beat before following the shot.
 const AT_THE_BAT: f32 = 0.05;
 
+/// Where the ball is at `m`, once bowled.
+fn seen(m: &Moment) -> Vec3 {
+    let path = m.played.map_or(&m.delivery.flight, |p| &p.path);
+    m.played
+        .and_then(|p| people::held(p, m.t))
+        .unwrap_or_else(|| path.at(m.t))
+}
+
+/// The ball at `m` if it has been hit, and how many seconds ago.
+fn off_the_bat<'a>(m: &Moment<'a>) -> Option<(&'a Played, f32)> {
+    let played = m.played?;
+    let since = m.t - played.bat?;
+    (since >= 0.0).then_some((played, since))
+}
+
 /// What the batter watches, from the run-up through the shot.
 pub fn watching(m: &Moment) -> (Vec3, Focus) {
     let kind = m.delivery.bowler;
@@ -171,8 +239,7 @@ pub fn watching(m: &Moment) -> (Vec3, Focus) {
         if m.t < bat + AT_THE_BAT {
             return (m.delivery.flight.at(bat), Focus::Delivery);
         }
-        let ball = people::held(p, m.t).unwrap_or_else(|| p.path.at(m.t));
-        return (ball, Focus::Shot);
+        return (seen(m), Focus::Shot);
     }
     let path = m.played.map_or(&m.delivery.flight, |p| &p.path);
     let ball = path.at(m.t);
@@ -304,17 +371,28 @@ pub fn build(
                 first_person: fp,
                 sides: session.sides,
             };
+            let hit = off_the_bat(&m);
             if session.person == Person::Third {
-                let (at, focus) = watching(&m);
-                session.eyes.follow_from_behind(at, focus, dt);
                 return (
-                    session.eyes.view_from_behind(aspect),
+                    camera::from_behind(hit, seen(&m), session.still, aspect),
                     scene(ground, &m, seconds),
                 );
             }
-            track(&mut session.eyes, &m, dt);
+            match hit {
+                // For less motion the head stays down, then is up at once.
+                Some((_, since)) if session.still => {
+                    if since >= camera::AFTER_CUT {
+                        track(&mut session.eyes, &m, 1.0);
+                    }
+                }
+                _ => track(&mut session.eyes, &m, dt),
+            }
+            let closer = match hit {
+                Some(_) if !session.still => camera::closer(seen(&m)),
+                _ => 0.0,
+            };
             (
-                session.eyes.view(&stance, head_moved(&m), aspect),
+                session.eyes.view(&stance, head_moved(&m), closer, aspect),
                 scene(ground, &m, seconds),
             )
         }
@@ -346,7 +424,10 @@ pub fn build(
                 if cut.angle == Angle::Chase { 0.45 } else { 0.6 },
             );
             s.env = Some(env);
-            (camera::replay(cut.angle, p, t, aspect), s)
+            (
+                camera::replay(cut.angle, p, seen(&m), session.still, aspect),
+                s,
+            )
         }
     }
 }
@@ -374,11 +455,11 @@ mod tests {
     fn motion_blur_stays_on_the_flight_and_fades_towards_release() {
         let velocity = Vec3::NEG_Z * 30.;
         let at = |t: f32| velocity * t;
-        assert!(trail(at, 0., velocity).is_empty());
-        assert!(trail(at, 1., Vec3::ZERO).is_empty());
+        assert!(trail(at, 0., velocity, Streak::BOWLED).is_empty());
+        assert!(trail(at, 1., Vec3::ZERO, Streak::BOWLED).is_empty());
 
         let t = 0.01;
-        let blur = trail(at, t, velocity);
+        let blur = trail(at, t, velocity, Streak::BOWLED);
         assert!(!blur.is_empty());
         let mut alpha = 1.;
         for piece in blur {
@@ -437,11 +518,12 @@ mod tests {
                 track(&mut eyes, &m, dt);
                 if m.t < bat + AT_THE_BAT {
                     assert_ne!(watching(&m).1, Focus::Shot);
-                } else if m.t > bat + 0.35 {
+                } else if m.t > bat + 0.45 {
                     // Check the rendered view, including its limits on turning.
-                    let view = eyes.view(&stance, head_moved(&m), 16.0 / 9.0);
+                    let view = eyes.view(&stance, head_moved(&m), 0.0, 16.0 / 9.0);
                     let [x, y] = view.project(p.path.at(m.t), [1280, 720]).unwrap();
-                    assert!((x - 640.0).hypot(y - 360.0) < 24.0, "{hand:?} {stroke:?}");
+                    let off = (x - 640.0).hypot(y - 360.0);
+                    assert!(off < 240.0, "{hand:?} {stroke:?} {off}");
                 }
                 m.t += dt;
             }

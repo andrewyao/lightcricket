@@ -238,6 +238,8 @@ pub struct Session {
     pub person: Person,
     /// Whether the player has a touch screen rather than a mouse.
     pub touch: bool,
+    /// Whether the player asks their device for less motion.
+    pub still: bool,
     /// Whether the player bats with a finger or the mouse, not the keys.
     pub by_hand: bool,
     /// What holds the bat up, until a shot is played from there.
@@ -291,6 +293,7 @@ impl Session {
             eyes: Eyes::new(),
             person: Person::default(),
             touch: false,
+            still: false,
             backlift: Backlift::Timed,
             by_hand: true,
             word: 0.0,
