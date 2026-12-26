@@ -5,16 +5,14 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use glam::Vec2;
 use lightaudio::web::Mixer;
 use lightaudio::{Tone, Wave, tone};
-use lightrender::{Gpu, Instance, View};
+use lightrender::{Gpu, Instance};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
 
 use client::board;
-use client::caption::{Area, Patch, Place};
 use client::frame;
 use client::nation::Nation;
 use client::native;
@@ -164,8 +162,6 @@ struct App {
     keyed: bool,
     mixer: Mixer,
     shown: Vec<(String, String)>,
-    /// Where the caption is, on a phone.
-    caption: Place,
     /// When each frame of the last second was drawn, for the corner readout.
     frames: VecDeque<f64>,
     /// When the readout last changed.
@@ -717,7 +713,6 @@ async fn run() -> Result<(), String> {
         keyed: false,
         mixer: Mixer::new("lightcricket"),
         shown: Vec::new(),
-        caption: Place::default(),
         frames: VecDeque::new(),
         perf_at: f64::NEG_INFINITY,
         bests,
@@ -1218,9 +1213,6 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
     *tick.borrow_mut() = Some(Closure::new(move || {
         {
             let mut app = app.borrow_mut();
-            if fit(&canvas) {
-                app.gpu.resize(canvas.width(), canvas.height());
-            }
             let t = app.clock.now();
             let dt = ((t - app.last) as f32).clamp(0.0, 0.1);
             app.last = t;
@@ -1236,6 +1228,14 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
                 app.buzz(s);
                 play(&app.mixer, s);
             }
+            // A phone's replay is drawn under a strip that says what it shows.
+            let replay = matches!(app.session.phase, Phase::Replay { .. });
+            if let Some(body) = document().body() {
+                let _ = body.class_list().toggle_with_force("replay", replay);
+            }
+            if fit(&canvas) {
+                app.gpu.resize(canvas.width(), canvas.height());
+            }
             let aspect = app.gpu.aspect();
             let App {
                 session,
@@ -1249,7 +1249,7 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             gpu.draw(&view, &scene.draw());
             perf(&mut app, wall());
             keep(&mut app);
-            hud(&mut app, t, &view, &scene.watched);
+            hud(&mut app, t);
         }
         if let Some(f) = again.borrow().as_ref() {
             let _ = window().request_animation_frame(f.as_ref().unchecked_ref());
@@ -1539,37 +1539,7 @@ fn sync_list(id: &str, side: Nation, taken: Option<Nation>) {
     }
 }
 
-/// Puts a phone's caption in the bottom corner with nothing `watched` under
-/// it, or away while `turning` or while neither is clear.
-fn seat(place: &mut Place, turning: bool, now: f64, view: &View, watched: &[Patch]) {
-    let (Some(e), Some(body)) = (element("caption"), document().body()) else {
-        return;
-    };
-    let r = e.get_bounding_client_rect();
-    if r.width() == 0.0 {
-        return;
-    }
-    let size = Vec2::new(body.client_width() as f32, body.client_height() as f32);
-    let at = |x: f64, y: f64| Vec2::new(x as f32, y as f32);
-    let here = Area {
-        from: at(r.left(), r.top()),
-        to: at(r.right(), r.bottom()),
-    };
-    // Measured in the corner it was last put in.
-    let there = here.across(size.x);
-    let [left, right] = if place.right {
-        [there, here]
-    } else {
-        [here, there]
-    };
-    let covered = [left, right].map(|a| a.covers(watched, view, size));
-    let shown = place.settle(covered, now) && !turning;
-    for (class, on) in [("caption-right", place.right), ("caption-away", !shown)] {
-        let _ = body.class_list().toggle_with_force(class, on);
-    }
-}
-
-fn hud(app: &mut App, now: f64, view: &View, watched: &[Patch]) {
+fn hud(app: &mut App, now: f64) {
     let bat = app.bat();
     let s = &app.session;
     let phase = s.phase.clone();
@@ -1605,14 +1575,23 @@ fn hud(app: &mut App, now: f64, view: &View, watched: &[Patch]) {
     let practice = left.is_some();
     let calibrating = matches!(phase, Phase::Calibrate { .. });
     let words = (!menu && !practice && !calibrating).then(|| board::Words::of(s, now));
-    let small = words.clone().filter(|_| board::readable(s, now));
-    let score = words.map_or_else(String::new, |w| w.spoken());
+    let score = words.as_ref().map_or_else(String::new, |w| w.spoken());
+    let small = words.filter(|_| s.waiting(now) && !paused);
     let played = replay || s.played.is_some();
     let struck = s.played.as_ref().and_then(|p| p.bat);
-    let struck = struck.map(|at| s.ball_time(now) - at).filter(|t| *t >= 0.0);
-    // On a phone nothing is said until the view has turned to the ball.
-    let turning = !replay && struck.is_some_and(|since| since < 0.6);
-    let struck = struck.is_some();
+    let struck = struck.is_some_and(|at| s.ball_time(now) >= at);
+    // A phone names the shot with its result, and over a replay.
+    let shot = s.shot_words().filter(|_| !banner.is_empty());
+    let (shot, how) = shot.map_or_else(Default::default, |(name, how)| {
+        let name = name[..1].to_uppercase() + &name[1..].to_lowercase();
+        (name, how.trim_start_matches("middled ").to_owned())
+    });
+    let outcome = banner.split('!').next().unwrap_or_default();
+    let replayed = match (replay, shot.is_empty()) {
+        (false, _) => String::new(),
+        (true, true) => outcome.to_owned(),
+        (true, false) => format!("{outcome} · {shot}"),
+    };
     let left_handed = i.hand == Hand::Left;
     let lag = s.lag;
     // Practice says it in the middle, not under a score there isn't yet.
@@ -1649,6 +1628,7 @@ fn hud(app: &mut App, now: f64, view: &View, watched: &[Patch]) {
     if let Some(body) = document().body() {
         for (class, on) in [
             ("dragging", matches!(batting, Batting::Pull | Batting::Push)),
+            ("bowled", bowled),
             ("played", played),
             ("struck", struck),
             ("left-handed", left_handed),
@@ -1691,20 +1671,17 @@ fn hud(app: &mut App, now: f64, view: &View, watched: &[Patch]) {
     show("paused", paused);
     pairing(app, menu, paused);
     put(app, "score", score);
-    show(
-        "small-score",
-        small.is_some() && !paused && !over && !between,
-    );
+    put(app, "banner", banner);
+    put(app, "shot", shot);
+    put(app, "how", how);
+    put(app, "replay-shot", replayed);
+    show("small-score", small.is_some());
     if let Some(w) = small {
         put(app, "small-runs", w.score);
         put(app, "small-overs", w.overs);
         put(app, "small-need", w.need);
     }
-    put(app, "banner", banner);
     put(app, "caption", caption);
-    if app.session.touch {
-        seat(&mut app.caption, turning, now, view, watched);
-    }
     if let Some(left) = left {
         put(app, "practice-left", format!("{left:.0}"));
         put(app, "practice-did", did);

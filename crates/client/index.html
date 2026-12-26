@@ -32,7 +32,12 @@
       #caption { font-size: 18px; font-weight: 700; padding: 8px 18px; text-align: center; }
       body:has(#skip-calibrate:not(.hidden)) #hud { bottom: 60px; }
       /* Long words wrap short of the slider. */
-      #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); width: calc(2 * min(22vw, 260px) - 40px); text-align: center; line-height: 1.1; }
+      #call { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); width: calc(2 * min(22vw, 260px) - 40px); text-align: center; text-shadow: 0 3px 14px rgba(0,0,0,0.6); }
+      #banner { font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); line-height: 1.1; }
+      /* The shot by name, on a phone. How well it was hit goes on the same
+         line if it fits, and otherwise wraps out of sight. */
+      #named { display: none; flex-wrap: wrap; justify-content: center; height: 22px; margin-top: 2px; overflow: hidden; font-size: 16px; font-weight: 700; line-height: 22px; white-space: pre; text-shadow: 0 0 3px rgba(0,0,0,0.9), 0 1px 8px rgba(0,0,0,0.9); }
+      #how::before, #replay-shot::before { content: " · "; }
       /* Frames a second and triangles a frame, as in every light app. */
       #perf { position: fixed; right: 10px; bottom: 8px; z-index: 5; font-size: 11px; opacity: 0.5; color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
       /* Two bars, drawn rather than a glyph, which phones turn into an emoji. */
@@ -73,7 +78,7 @@
       body.touch #pad:not(.hidden), body.touch #nudges:not(.hidden) { display: flex; }
       body.touch #keys { display: none !important; }
       /* Let field taps and drags through the non-interactive overlays. */
-      #hud, #banner, #meter, #keys, #replay-tag { pointer-events: none; }
+      #hud, #call, #meter, #keys, #replay-tag { pointer-events: none; }
       body.dragging #nudges { bottom: calc(24px + var(--bottom)); }
       /* How to pull, or push, shown on the pitch until it is learned. */
       #drag { position: fixed; left: 50%; top: 56%; width: 92px; height: min(26vh, 190px); margin-left: -46px; pointer-events: none; opacity: 0.45; animation: drag 1.5s ease-in-out infinite; }
@@ -105,15 +110,25 @@
       body.touch #pad .zone { border: 0; background: none; padding: 0 calc(10px + var(--right)) 0 calc(10px + var(--left)); }
       body.touch #pad .zone:active { background: radial-gradient(circle at var(--at, 50%) 50%, rgba(242, 193, 78, 0.6), rgba(242, 193, 78, 0.12) 45%); }
       body.touch #pad .zone span { pointer-events: none; line-height: 28px; transform: translateY(calc(8px + var(--bottom) - var(--foot))); }
-      /* The caption takes a bottom corner clear of the batter. */
+      /* What was bowled goes level with the pause button, over the bowler,
+         until the ball is played. */
       body.touch #hud { left: calc(14px + var(--left)); right: calc(14px + var(--right)); bottom: calc(var(--foot) + 32px); align-items: flex-start; }
-      body.touch.caption-right #hud { align-items: flex-end; }
       body.touch #caption { max-width: 118px; box-sizing: border-box; padding: 4px 10px; font-size: 13px; line-height: 1.3; border-radius: 9px; text-align: left; }
-      body.touch.caption-away #caption { visibility: hidden; }
+      body.touch.bowled #hud { top: calc(28px + var(--top)); bottom: auto; align-items: center; }
+      body.touch.bowled #caption { max-width: none; white-space: nowrap; }
+      body.touch.played #caption { display: none; }
       body.touch #perf { right: calc(14px + var(--right)); bottom: calc(var(--foot) + 32px); z-index: auto; }
-      body.touch.caption-right #perf { left: calc(14px + var(--left)); right: auto; }
-      body.touch #replay-tag { left: calc(14px + var(--left)); top: calc(14px + var(--top)); right: auto; bottom: auto; font-size: 14px; line-height: 28px; }
-      body.touch #banner { top: 21%; width: calc(100vw - 104px); }
+      /* A replay has a strip over the picture, not words on it. */
+      body.touch { --strip: calc(76px + var(--top)); }
+      body.touch.replay #stage { top: var(--strip); height: calc(100% - var(--strip)); }
+      body.touch #replay-tag:not(.hidden) { display: grid; place-content: center; top: var(--top); left: 0; right: 0; bottom: auto; height: calc(var(--strip) - var(--top)); padding: 0 76px; color: var(--ink); font-size: 16px; font-weight: 700; line-height: 1.3; letter-spacing: 0; text-align: center; text-wrap: balance; }
+      body.touch #replay-tag::before { content: none; }
+      body.touch.replay #call { display: none; }
+      body.touch #call { top: max(21%, calc(76px + var(--top))); width: calc(100vw - 104px); }
+      body.touch #named { display: flex; }
+      /* Held sideways, a phone shows the board behind the bowler too small to
+         read. It has the score in the corner between balls, and only there. */
+      #small-score { display: none; }
       /* A right-hander's bat waits out to the right and finishes to the left:
          the slider keeps to the edge that is clear of the finish. */
       body.touch #meter { --side: calc(16px + var(--right)); left: auto; right: var(--side); height: min(34vh, 280px, calc(59.5vh - 178px - var(--top))); top: auto; bottom: calc(40.5vh + 100px); transform: none; transition: opacity 0.25s 0.35s; }
@@ -129,15 +144,12 @@
       body.touch.played #nudges button { pointer-events: none; }
       body.touch.played #pad { background: none; }
       body.touch.struck #meter { opacity: 0; }
-      /* Held sideways, a phone shows the board behind the bowler too small to
-         read. It has the score in the corner between balls, and only there. */
-      #small-score { display: none; }
       @media (orientation: landscape) and (max-height: 500px) {
         body.touch #small-score:not(.hidden) { display: block; position: fixed; left: calc(14px + var(--left)); top: calc(10px + var(--top)); padding: 6px 12px; pointer-events: none; font-size: 13px; font-weight: 700; line-height: 1.3; }
         #small-score b { font-size: 20px; margin-right: 8px; }
         body.touch #caption { max-width: 150px; }
-        body.touch #banner { top: 17%; font-size: 36px; }
-        body.touch #replay-tag { left: auto; right: calc(14px + var(--right)); top: auto; bottom: var(--foot); }
+        body.touch #banner { font-size: 36px; }
+        body.touch { --strip: calc(34px + var(--top)); }
         /* Shorter on the smallest screens, to end above the steps. */
         body.touch #meter { height: min(34vh, calc(70vh - 134px - var(--top))); top: calc(76px + var(--top)); bottom: auto; }
         body.touch:not(.dragging) #nudges { bottom: calc(30vh + 8px); }
@@ -223,7 +235,6 @@
       <div id="loading-bar" role="progressbar" aria-label="Loading"></div>
     </div>
     <div id="score" class="hidden"></div>
-    <div id="small-score" class="panel hidden" aria-hidden="true"><b id="small-runs"></b><span id="small-overs"></span><div id="small-need"></div></div>
     <div id="hud">
       <div id="caption" class="panel hidden"></div>
       <div id="keys" class="panel hidden">
@@ -234,8 +245,12 @@
       </div>
     </div>
     <button id="pause" class="hidden" aria-label="Pause" title="Pause (Esc)"><span></span><span></span></button>
-    <div id="banner" class="hidden"></div>
-    <div id="replay-tag" class="hidden">REPLAY</div>
+    <div id="small-score" class="panel hidden" aria-hidden="true"><b id="small-runs"></b><span id="small-overs"></span><div id="small-need"></div></div>
+    <div id="call">
+      <div id="banner" class="hidden"></div>
+      <div id="named"><span id="shot"></span><span id="how"></span></div>
+    </div>
+    <div id="replay-tag" class="hidden"><span class="desktop-only">REPLAY</span><span class="touch-only">Replay<span id="replay-shot"></span></span></div>
     <div id="practice" class="panel hidden">
       <div id="practice-left"></div>
       <div>

@@ -857,6 +857,12 @@ impl Session {
         log.get(usize::from(start)..).unwrap_or_default()
     }
 
+    /// Between balls, before the bowler runs in.
+    pub fn waiting(&self, now: f64) -> bool {
+        let (_, run) = run_up(self.delivery.bowler);
+        self.phase == Phase::Ball && self.ball_time(now) < -run
+    }
+
     /// The headline for the ball, once it is dead.
     pub fn banner(&self, now: f64) -> Option<String> {
         let p = self.played.as_ref()?;
@@ -904,23 +910,9 @@ impl Session {
         if let Some(p) = &self.played
             && let Some(s) = p.stroked
             && (replay || t >= s.timing.swing.min(p.dead))
+            && let Some((name, contact)) = self.shot_words()
         {
-            let contact = match s.hit.map(|h| h.contact) {
-                Some(Contact::Middled { quality }) => format!("middled {:.0}%", quality * 100.0),
-                Some(Contact::Edged { outside: true }) => "outside edge".to_owned(),
-                Some(Contact::Edged { outside: false }) => "inside edge".to_owned(),
-                None => "beaten".to_owned(),
-            };
-            let soft = if s.soft { "soft " } else { "" };
-            let hand = self.stance.hand;
-            let name = match (self.shot.map(|s| s.key), s.stroke) {
-                (Some(k), Stroke::OnDrive) if k.nudges(hand) => {
-                    return Some(format!("Nudge, {contact}"));
-                }
-                (Some(k), Stroke::SquareCut) if k.goes_over(hand) => "Cut over the top",
-                _ => s.stroke.name(),
-            };
-            return Some(format!("{soft}{name}, {contact}"));
+            return Some(format!("{name}, {contact}"));
         }
         if let Some(next) = self.coaching() {
             let words = match next {
@@ -941,6 +933,25 @@ impl Session {
             "" => d.style.name.to_owned(),
             turn => format!("{turn} · {}", d.style.name),
         })
+    }
+
+    /// The name of the shot played, and how the bat met the ball.
+    pub fn shot_words(&self) -> Option<(String, String)> {
+        let s = self.played.as_ref()?.stroked?;
+        let contact = match s.hit.map(|h| h.contact) {
+            Some(Contact::Middled { quality }) => format!("middled {:.0}%", quality * 100.0),
+            Some(Contact::Edged { outside: true }) => "outside edge".to_owned(),
+            Some(Contact::Edged { outside: false }) => "inside edge".to_owned(),
+            None => "beaten".to_owned(),
+        };
+        let soft = if s.soft { "soft " } else { "" };
+        let hand = self.stance.hand;
+        let name = match (self.shot.map(|s| s.key), s.stroke) {
+            (Some(k), Stroke::OnDrive) if k.nudges(hand) => return Some(("Nudge".into(), contact)),
+            (Some(k), Stroke::SquareCut) if k.goes_over(hand) => "Cut over the top",
+            _ => s.stroke.name(),
+        };
+        Some((format!("{soft}{name}"), contact))
     }
 
     /// Whose turn it is to bat, in a two-player match.

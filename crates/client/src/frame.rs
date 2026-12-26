@@ -10,7 +10,6 @@ use game::shot::{self, Shot, Stroke};
 use game::stance::Stance;
 
 use crate::camera::{self, Angle, Eyes, Focus};
-use crate::caption::{self, Patch};
 use crate::kit::{BatPose, ball, bat, wicket};
 use crate::nation::Sides;
 use crate::people;
@@ -25,8 +24,6 @@ pub struct Scene {
     pub veils: Vec<Veil>,
     pub figures: Vec<Figure>,
     pub models: Vec<Placed>,
-    /// What the player watches: the batter, the bat, the stumps and the ball.
-    pub watched: Vec<Patch>,
     pub env: Option<lightrender::Environment>,
     pub seconds: f32,
 }
@@ -75,9 +72,7 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
             let x = m.played.map_or(0.0, |p| p.path.at(s).x);
             (m.t - s, x)
         });
-    let stumps = wicket(0.0, broken);
-    let mut watched: Vec<Patch> = stumps.iter().flat_map(|s| length(s, 0.06)).collect();
-    instances.extend(stumps);
+    instances.extend(wicket(0.0, broken));
     let path = m.played.map_or(&m.delivery.flight, |p| &p.path);
     let held = if m.t < 0.0 {
         Some(people::ball_in_hand(m.delivery.bowler, m.t))
@@ -114,19 +109,9 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         };
         veils = trail(|t| path.at(t), m.t, path.vel(m.t), streak);
     }
-    watched.push(Patch {
-        at,
-        radius: game::ball::RADIUS * 1.5 * size,
-    });
-    watched.extend(veils.iter().flat_map(|v| v.corners).map(|at| Patch {
-        at,
-        radius: game::ball::RADIUS * size,
-    }));
     instances.push(leather);
     let (pose, body) = swung(m, m.first_person);
-    let willow = bat(&pose);
-    watched.extend(willow.iter().flat_map(|w| length(w, 0.08)));
-    instances.extend(willow);
+    instances.extend(bat(&pose));
 
     let field = m.delivery.field;
     let mut figures = people::others(&field, m.delivery.bowler, m.played, m.sides, m.t);
@@ -141,26 +126,15 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     let gloves = people::grip(&striker, &pose, m.stance.hand);
     people::cuffs(&mut instances, &striker, &gloves);
     models.extend(gloves);
-    // Through their own eyes, their arms are everywhere.
-    if !m.first_person {
-        watched.extend(caption::body(&striker));
-    }
     figures.push(striker);
     Scene {
         instances,
         veils,
         figures,
         models,
-        watched,
         env: None,
         seconds,
     }
-}
-
-/// Patches along `i`, which stands on its own Y.
-fn length(i: &Instance, radius: f32) -> impl Iterator<Item = Patch> {
-    let end = |y: f32| i.model.transform_point3(Vec3::Y * y);
-    caption::row(end(-0.5), end(0.5), radius)
 }
 
 /// How many times its size a hit ball is drawn far away, and in a fielder's
@@ -495,36 +469,6 @@ mod tests {
                 assert!((at(t).z..=0.).contains(&p.z));
                 assert!(p.truncate().length() <= game::ball::RADIUS);
             }
-        }
-    }
-
-    #[test]
-    fn the_batter_is_watched_unless_seen_through_their_eyes() {
-        art::installed();
-        let d = Delivery::bowl(
-            &mut Rng::new(1),
-            Difficulty::Easy,
-            Bowler::Pace,
-            Hand::Right,
-        );
-        let stance = Stance::new(Hand::Right);
-        for first_person in [true, false] {
-            let m = Moment {
-                delivery: &d,
-                played: None,
-                stance,
-                shot: None,
-                backlift: Backlift::Timed,
-                told: None,
-                t: 0.2,
-                first_person,
-                sides: Session::new(1).sides,
-            };
-            let watched = scene(&[], &m, 0.0).watched;
-            let on = |p: Vec3| watched.iter().any(|w| w.at.distance(p) < w.radius);
-            assert!(on(d.flight.at(0.2)), "the ball");
-            assert!(on(Vec3::Y * 0.4), "the middle stump");
-            assert_eq!(on(stance.feet() + Vec3::Y * 0.95), !first_person);
         }
     }
 
