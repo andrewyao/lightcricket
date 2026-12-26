@@ -33,6 +33,8 @@ relay-dev:
 # The web client, built into the iPhone app's bundle.
 ios-web:
     cd crates/client && trunk build --release --no-sri true --public-url / --dist ../../ios/web
+    # The apps don't offer the camera.
+    rm -rf ios/web/vision ios/web/watch*.mjs
 
 # The iPhone app, for the simulator.
 ios: ios-web

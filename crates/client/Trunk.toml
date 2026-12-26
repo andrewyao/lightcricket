@@ -1,0 +1,4 @@
+# The camera's player finder, too large for the repo: fetched once.
+[[hooks]]
+stage = "pre_build"
+command = "../../scripts/fetch-vision.sh"

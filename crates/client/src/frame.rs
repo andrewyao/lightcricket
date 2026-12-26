@@ -325,7 +325,7 @@ pub fn build(
         )
     };
     match session.phase.clone() {
-        Phase::Menu | Phase::Break | Phase::Over => {
+        Phase::Menu | Phase::Poses | Phase::Break | Phase::Over => {
             let delivery = &session.delivery;
             let m = Moment {
                 delivery,
