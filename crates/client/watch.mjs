@@ -1,12 +1,14 @@
+import { draw } from "./watch-draw.mjs";
+
 // Watches the player through this device's camera: a webcam on the game's own
 // computer, or the phone standing by it.
 
 const WANTED = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60, min: 15 }, facingMode: "user" };
 
-// Opens the camera and tells `seen({ t, seen, took })` where the player is, t
+// Opens the camera, shows on `canvas` what is found in it, and tells `seen({ t, seen, took })` where the player is, t
 // in milliseconds on the page's clock, and `lost(why)` if it stops. Rejects if
 // there is no camera to use.
-export async function watch({ video, seen, lost }) {
+export async function watch({ video, canvas, seen, lost }) {
   const stream = await navigator.mediaDevices.getUserMedia({ video: WANTED, audio: false });
   const worker = new Worker(new URL("./watch-worker.mjs", import.meta.url), { type: "module" });
   let stopped = false;
@@ -36,8 +38,13 @@ export async function watch({ video, seen, lost }) {
     let busy = false;
     worker.onmessage = ({ data }) => {
       busy = false;
-      if (data.failed) fail(data.failed);
-      else seen(data);
+      if (data.failed) {
+        fail(data.failed);
+        return;
+      }
+      if (canvas) draw(canvas, data.picture, data.marks);
+      data.picture.close();
+      seen(data);
     };
     worker.onerror = (e) => fail(e.message);
     const next = async (now, about) => {

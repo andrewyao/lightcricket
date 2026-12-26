@@ -13,7 +13,7 @@ use wasm_bindgen::prelude::*;
 use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
 
 use client::board;
-use client::eye::{Poses, Stepping, Went};
+use client::eye::{Poses, Seen, Stepping, Went};
 use client::frame;
 use client::nation::Nation;
 use client::native;
@@ -28,7 +28,7 @@ use client::session::{
 use game::difficulty::Difficulty;
 use game::innings::Format;
 use game::shot::{Key, Shot, Stroke};
-use game::stance::Hand;
+use game::stance::{ACROSS_MOST, FORWARD_RANGE, Hand};
 
 use crate::link::{self, Link, Said};
 use crate::watch::{self, Webcam};
@@ -162,6 +162,11 @@ struct Eye {
     since: Option<f64>,
     /// Whether play stopped because they had gone.
     stopped: bool,
+    /// When each look of the last second came, and what the last made out.
+    looks: VecDeque<f64>,
+    last: Seen,
+    /// Where the player's steps last put the batter.
+    stood: (f32, f32),
 }
 
 /// How long the player is out of the picture before play stops, and back in
@@ -178,7 +183,29 @@ impl Eye {
             seen: f64::NEG_INFINITY,
             since: None,
             stopped: false,
+            looks: VecDeque::new(),
+            last: Seen::default(),
+            stood: (0.0, 0.0),
         }
+    }
+
+    /// What the camera makes of the player, for them to check.
+    fn reads(&self) -> String {
+        let speed = format!("{} looks a second", self.looks.len());
+        let [l, r] = self.last.shoulders;
+        let (Some(l), Some(r)) = (l, r) else {
+            return format!("Can't see your shoulders · {speed}");
+        };
+        let hands = match self.last.wrists.iter().flatten().count() {
+            2 => "both hands",
+            1 => "one hand",
+            _ => "no hands",
+        };
+        let place = match self.stepping.and_then(|s| s.off()) {
+            Some(off) => off.words(),
+            None => format!("about {:.1} m away", (l.z + r.z) / 2.0),
+        };
+        format!("{place} · {hands} · {speed}")
     }
 
     /// Whether the player is in the picture at page time `now`.
@@ -654,6 +681,8 @@ impl App {
         }
         let mut stand = None;
         for seen in eye.webcam.take() {
+            eye.looks.push_back(page);
+            eye.last = seen;
             if seen.shoulders.iter().all(Option::is_some) {
                 eye.seen = page;
                 eye.since.get_or_insert(page);
@@ -671,6 +700,10 @@ impl App {
                 }
             }
         }
+        while eye.looks.front().is_some_and(|t| page - t > 1.0) {
+            eye.looks.pop_front();
+        }
+        eye.stood = stand.unwrap_or(eye.stood);
         let there = eye.there(page);
         if !there {
             eye.since = None;
@@ -1871,6 +1904,7 @@ fn hud(app: &mut App, now: f64) {
 /// card, why play stopped.
 fn watching(app: &mut App, menu: bool, posing: bool, paused: bool) {
     let Some(eye) = &app.eye else {
+        show("sight", false);
         show("eye", false);
         show("poses", false);
         show("repose", false);
@@ -1888,6 +1922,20 @@ fn watching(app: &mut App, menu: bool, posing: bool, paused: bool) {
     let advice = eye.poses.advice().unwrap_or("Hold it there");
     let held = eye.poses.progress();
     let stopped = eye.stopped;
+    let reads = eye.reads();
+    let (measured, (across, forward)) = (eye.stepping.is_some(), eye.stood);
+    show("sight", open);
+    show("floor", measured);
+    if let Some(dot) = element("floor-dot") {
+        let (back, on) = FORWARD_RANGE;
+        let down = if forward < 0.0 {
+            -(forward / back)
+        } else {
+            forward / on
+        };
+        let place = format!("--x: {:.2}; --y: {:.2}", -across / ACROSS_MOST, -down);
+        let _ = dot.set_attribute("style", &place);
+    }
     show("eye", menu);
     show("poses", posing && !paused);
     show("repose", paused && !posing);
@@ -1906,6 +1954,7 @@ fn watching(app: &mut App, menu: bool, posing: bool, paused: bool) {
             .class_list()
             .toggle_with_force("posing", posing && !paused);
     }
+    put(app, "sight-reads", reads);
     put(app, "pose-count", format!("{n} of {of}"));
     put(app, "pose-asks", pose.asks().to_owned());
     put(app, "pose-advice", advice.to_owned());

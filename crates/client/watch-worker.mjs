@@ -37,14 +37,18 @@ self.onmessage = async ({ data }) => {
   const { picture, t } = data;
   const began = performance.now();
   let seen = null;
+  let marks = null;
   try {
     const { landmarks, worldLandmarks } = finder.detectForVideo(picture, t);
-    if (landmarks[0]) seen = place(landmarks[0], worldLandmarks[0], picture.width, picture.height);
+    if (landmarks[0]) {
+      seen = place(landmarks[0], worldLandmarks[0], picture.width, picture.height);
+      marks = landmarks[0].map(({ x, y, visibility }) => ({ x, y, visibility }));
+    }
   } catch (e) {
+    picture.close();
     self.postMessage({ failed: String(e) });
     return;
-  } finally {
-    picture.close();
   }
-  self.postMessage({ t, seen, took: performance.now() - began });
+  // The picture goes back with what was found in it, to be shown together.
+  self.postMessage({ t, seen, marks, picture, took: performance.now() - began }, [picture]);
 };

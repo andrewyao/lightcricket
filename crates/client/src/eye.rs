@@ -308,6 +308,28 @@ const DEAD: f32 = 0.15;
 /// How long the batter takes to follow, in seconds: longer is steadier.
 const FOLLOW: f64 = 0.08;
 
+/// How a step reads, for the player to check: metres to their right of the
+/// middle, and toward the camera.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Off {
+    pub right: f32,
+    pub forward: f32,
+}
+
+impl Off {
+    pub fn words(self) -> String {
+        let one = |by: f32, more: &str, less: &str| {
+            let cm = (by * 100.0).round();
+            format!("{:.0} cm {}", cm.abs(), if cm < 0.0 { less } else { more })
+        };
+        format!(
+            "{} · {}",
+            one(self.right, "right", "left"),
+            one(self.forward, "forward", "back")
+        )
+    }
+}
+
 /// The player at the crease, moving the batter as they step.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Stepping {
@@ -318,6 +340,15 @@ pub struct Stepping {
 impl Stepping {
     pub fn new(fit: Fit) -> Stepping {
         Stepping { fit, last: None }
+    }
+
+    /// Where the player was last seen, from their middle.
+    pub fn off(&self) -> Option<Off> {
+        let off = self.last?.1 - self.fit.middle;
+        Some(Off {
+            right: off.x,
+            forward: -off.y,
+        })
     }
 
     /// Where the batter stands for it, as `Stance` has it: across, + to the
@@ -452,6 +483,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_step_reads_as_the_player_made_it() {
+        let mut who = Player::new(1.0);
+        let mut s = Stepping::new(who.fits(0.4));
+        who.noise = false;
+        for _ in 0..40 {
+            s.look(&who.seen(0.1 - 0.3, 2.0 - 0.2, Arms::Down));
+        }
+        assert_eq!(s.off().unwrap().words(), "30 cm left · 20 cm forward");
     }
 
     #[test]

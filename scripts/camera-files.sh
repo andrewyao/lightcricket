@@ -7,4 +7,4 @@ set -euo pipefail
 [[ -n "${LIGHTCRICKET_CAMERA:-}" ]] || exit 0
 HERE="$(cd "$(dirname "$0")" && pwd)"
 "$HERE/fetch-vision.sh"
-cp -R "$HERE"/../crates/client/{watch.mjs,watch-worker.mjs,watch-place.mjs,vision} "$TRUNK_STAGING_DIR"
+cp -R "$HERE"/../crates/client/{watch.mjs,watch-worker.mjs,watch-place.mjs,watch-draw.mjs,vision} "$TRUNK_STAGING_DIR"
