@@ -86,8 +86,8 @@ impl Backlift {
     }
 }
 
-/// How the bat points as it meets the ball.
-fn through(stroke: Stroke) -> Vec3 {
+/// `through` in first person.
+fn through_within(stroke: Stroke) -> Vec3 {
     match stroke {
         Stroke::StraightDrive => Vec3::new(-0.08, -0.86, 0.51),
         Stroke::OffDrive => Vec3::new(-0.17, -0.86, 0.49),
@@ -193,13 +193,12 @@ impl Body {
     }
 }
 
-/// Side-on at the crease, bent well forward from the waist over legs
-/// nearly straight.
+/// Side-on at the crease, bent forward from the waist over soft knees.
 pub const STANCE: Body = Body::new(
     [0.0, 0.0, -0.007],
     [-0.218, 0.0, -0.031],
     [0.037, 0.0, -0.018],
-    [-0.051, 0.539, 0.831, 0.062],
+    [-0.051, 0.539, 0.66, 0.11],
 );
 /// As the ball is bowled: a small step back and across, weight on the
 /// balls of the feet.
@@ -207,7 +206,7 @@ const TRIGGER: Body = Body::new(
     [-0.04, 0.0, 0.0],
     [-0.27, 0.0, -0.05],
     [-0.04, 0.0, -0.02],
-    [0.04, 0.63, 0.68, 0.09],
+    [0.04, 0.63, 0.56, 0.13],
 );
 /// The stance in first person, whose eyes are at `Stance::eyes`: the
 /// chest opened to the bowler, to keep the sleeves out of sight.
@@ -224,6 +223,9 @@ struct Waits {
     face: Vec3,
     stance: Body,
     trigger: Body,
+    /// The body, and the way the bat points, as it meets the ball.
+    contact: fn(Stroke) -> Body,
+    through: fn(Stroke) -> Vec3,
 }
 
 /// Seen from outside.
@@ -232,6 +234,8 @@ const OUTSIDE: Waits = Waits {
     face: RAISED_FACE,
     stance: STANCE,
     trigger: TRIGGER,
+    contact: at_contact,
+    through,
 };
 /// Seen by the batter, with the bat held forward.
 const WITHIN: Waits = Waits {
@@ -243,6 +247,8 @@ const WITHIN: Waits = Waits {
         crouch: 0.21,
         ..TRIGGER
     },
+    contact: at_contact_within,
+    through: through_within,
 };
 
 impl Waits {
@@ -265,8 +271,65 @@ impl Waits {
     }
 }
 
-/// The body as the bat meets the ball.
+/// The body as the bat meets the ball, seen from outside. A drive stays
+/// side-on, the front shoulder leading and the feet to leg of the ball, so
+/// that the hands swing free of the body.
 fn at_contact(stroke: Stroke) -> Body {
+    // A long stride beside the ball's line, the head over the front knee.
+    let drive = |across: f32, reach: f32, hips: f32, twist: f32| {
+        Body::new(
+            [across, 0.0, reach],
+            [-0.17, 0.0, 0.1],
+            [across * 0.7 + 0.03, 0.0, reach * 0.84],
+            [hips, twist, 0.5, 0.36],
+        )
+    };
+    match stroke {
+        Stroke::StraightDrive => drive(0.15, 0.66, 0.65, 0.12),
+        Stroke::OffDrive => drive(0.07, 0.64, 0.6, 0.12),
+        Stroke::CoverDrive => drive(-0.07, 0.56, 0.5, 0.12),
+        Stroke::OnDrive => drive(0.27, 0.6, 0.8, 0.15),
+        Stroke::SquareDrive => drive(-0.24, 0.38, 0.4, 0.3),
+        // Back and across, inside the line, then turning on the back foot
+        // with the arms out in front.
+        Stroke::Pull => Body::new(
+            [0.02, 0.0, -0.02],
+            [-0.52, 0.0, -0.2],
+            [-0.28, 0.0, -0.22],
+            [0.95, 1.35, 0.28, 0.16],
+        ),
+        Stroke::Hook => Body::new(
+            [0.0, 0.0, -0.06],
+            [-0.52, 0.0, -0.22],
+            [-0.28, 0.0, -0.22],
+            [0.95, 1.35, 0.05, 0.1],
+        ),
+        // Down on the back knee, the arms reaching out for the ball.
+        Stroke::Sweep => Body::new(
+            [-0.24, 0.0, 0.5],
+            [-0.24, 0.0, -0.24],
+            [0.02, -0.15, 0.2],
+            [0.75, 1.0, 0.68, 0.6],
+        ),
+        Stroke::SquareCut => at_contact_within(stroke),
+    }
+}
+
+/// How the bat points as it meets the ball, seen from outside: a drive's
+/// hands are nearly over the ball, not trailing behind it.
+fn through(stroke: Stroke) -> Vec3 {
+    match stroke {
+        Stroke::StraightDrive => Vec3::new(-0.10, -0.96, 0.2),
+        Stroke::OffDrive => Vec3::new(-0.17, -0.95, 0.2),
+        Stroke::CoverDrive => Vec3::new(-0.28, -0.93, 0.2),
+        Stroke::OnDrive => Vec3::new(0.02, -0.96, 0.2),
+        Stroke::Sweep => Vec3::new(-0.28, -0.42, 0.86),
+        _ => through_within(stroke),
+    }
+}
+
+/// `at_contact` in first person, where the body also moves the eyes.
+fn at_contact_within(stroke: Stroke) -> Body {
     // A stride down the pitch, `across` toward the ball's line, the head
     // over the bent front knee.
     let drive = |across: f32, reach: f32, hips: f32, twist: f32| {
@@ -315,8 +378,7 @@ fn at_contact(stroke: Stroke) -> Body {
 }
 
 /// And as the swing finishes: the chest opened toward where it went.
-fn at_finish(stroke: Stroke) -> Body {
-    let c = at_contact(stroke);
+fn at_finish(stroke: Stroke, c: Body) -> Body {
     let (hips, twist, lean) = match stroke {
         Stroke::Pull | Stroke::Hook => (1.3, 1.5, c.lean),
         Stroke::Sweep => (0.9, 1.5, c.lean),
@@ -505,18 +567,22 @@ fn played(
             // Reach out to a wide ball with both arms and blade, keeping
             // the grip closer to the body than the point of contact.
             let line = point.x - sweet(stroke).x;
-            let through = (through(stroke) + Vec3::X * line * 1.3).normalize();
+            let through = ((waits.through)(stroke) + Vec3::X * line * 1.3).normalize();
             let contact = Key {
                 grip: point - through * meets(point, through),
                 along: through,
             };
-            let mut hit = at_contact(stroke);
+            let mut hit = (waits.contact)(stroke);
             // Stay taller on a rising ball. Keep the legs loaded for
             // a low drive and the back knee down through a sweep.
             if hit.crouch > 0.3 && stroke != Stroke::Sweep {
                 hit.crouch -= 0.10 * smooth((point.y - 0.16) / 0.65);
             }
-            let done = if shot.soft { hit } else { at_finish(stroke) };
+            let done = if shot.soft {
+                hit
+            } else {
+                at_finish(stroke, (waits.contact)(stroke))
+            };
             let (extension, high) = follow(stroke);
             let extension = moved(extension, hit.shift);
             let (extension, high) = if shot.soft {

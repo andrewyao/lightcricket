@@ -1384,6 +1384,51 @@ mod tests {
     }
 
     #[test]
+    fn the_ball_is_seen_from_behind_as_the_bat_meets_it() {
+        art::installed();
+        let eye = crate::camera::behind(1.6).eye;
+        for hand in [Hand::Right, Hand::Left] {
+            let stance = Stance::new(hand);
+            for stroke in shot::Stroke::ALL {
+                // A sweep is played low in front of the body.
+                if stroke == shot::Stroke::Sweep {
+                    continue;
+                }
+                let met = stance.place(swing::sweet(stroke));
+                let shot = Shot {
+                    how: game::shot::Manner::FULL,
+                    key: Key::Right,
+                    soft: false,
+                    pressed: 0.1,
+                };
+                let (pose, body) = swing::play(
+                    &stance,
+                    Some((shot, stroke)),
+                    Some((met, 0.6)),
+                    swing::Backlift::Timed,
+                    0.6,
+                );
+                let f = batter(&stance, &pose, &body);
+                let at = |j| -> Vec3 { figure::joint(&f, j).unwrap().translation.into() };
+                for (a, b, thick) in [
+                    (Joint::Hips, Joint::Chest, 0.2),
+                    (Joint::Chest, Joint::Head, 0.15),
+                    (Joint::LeftKnee, Joint::LeftFoot, 0.15),
+                    (Joint::RightKnee, Joint::RightFoot, 0.15),
+                ] {
+                    let near = (0..=100)
+                        .map(|k| off_segment(eye.lerp(met, k as f32 / 100.0), at(a), at(b)))
+                        .fold(f32::INFINITY, f32::min);
+                    assert!(
+                        near > thick,
+                        "{hand:?} {stroke:?}: {a:?} to {b:?} is {near:.2} from the line to the ball"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn each_stroke_moves_the_feet_as_a_batter_would() {
         art::installed();
         for hand in [Hand::Right, Hand::Left] {
@@ -1590,6 +1635,13 @@ mod tests {
                     }
                     last = Some(now);
                     if t >= 0.6 {
+                        let (pose, body) = swing::play_within(
+                            &stance,
+                            Some((shot, stroke)),
+                            Some((met, 0.6)),
+                            swing::Backlift::Timed,
+                            t,
+                        );
                         let first = batter_within(&stance, &pose, &body);
                         let at = |j| Vec3::from(figure::joint(&first, j).unwrap().translation);
                         let [left, right] = glove_wrists(&grip(&first, &pose, hand));
