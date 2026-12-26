@@ -1569,11 +1569,13 @@ fn hud(app: &mut App, now: f64) {
     };
     let practice = left.is_some();
     let calibrating = matches!(phase, Phase::Calibrate { .. });
-    let score = if menu || practice || calibrating {
-        String::new()
-    } else {
-        board::Words::of(s, now).spoken()
-    };
+    let words = (!menu && !practice && !calibrating).then(|| board::Words::of(s, now));
+    let small = words.clone().filter(|_| board::readable(s, now));
+    let score = words.map_or_else(String::new, |w| w.spoken());
+    let played = replay || s.played.is_some();
+    let struck = s.played.as_ref().and_then(|p| p.bat);
+    let struck = struck.is_some_and(|at| s.ball_time(now) >= at);
+    let left_handed = i.hand == Hand::Left;
     let lag = s.lag;
     // Practice says it in the middle, not under a score there isn't yet.
     let (did, caption) = if practice {
@@ -1607,9 +1609,14 @@ fn hud(app: &mut App, now: f64) {
     meter(s.hint(now));
     draw_bat(bat, s.stroke());
     if let Some(body) = document().body() {
-        let _ = body
-            .class_list()
-            .toggle_with_force("dragging", matches!(batting, Batting::Pull | Batting::Push));
+        for (class, on) in [
+            ("dragging", matches!(batting, Batting::Pull | Batting::Push)),
+            ("played", played),
+            ("struck", struck),
+            ("left-handed", left_handed),
+        ] {
+            let _ = body.class_list().toggle_with_force(class, on);
+        }
     }
     let asks = app.recording.as_ref().and_then(|r| r.asks(wall()));
     show("menu", menu && asks.is_none());
@@ -1646,6 +1653,15 @@ fn hud(app: &mut App, now: f64) {
     show("paused", paused);
     pairing(app, menu, paused);
     put(app, "score", score);
+    show(
+        "small-score",
+        small.is_some() && !paused && !over && !between,
+    );
+    if let Some(w) = small {
+        put(app, "small-runs", w.score);
+        put(app, "small-overs", w.overs);
+        put(app, "small-need", w.need);
+    }
     put(app, "banner", banner);
     put(app, "caption", caption);
     if let Some(left) = left {

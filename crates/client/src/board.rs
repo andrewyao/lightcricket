@@ -171,6 +171,11 @@ fn lines(w: &Words) -> Vec<Line> {
     out
 }
 
+/// Whether the words can be read at `now`: while no ball is live.
+pub fn readable(s: &Session, now: f64) -> bool {
+    ink(s, now) > 0
+}
+
 /// How dark the words are at `now`: pale while the ball is live, for the
 /// batter to see it against whatever part of the screen it crosses.
 fn ink(s: &Session, now: f64) -> u8 {
@@ -444,6 +449,11 @@ mod tests {
         let dead = s.played.as_ref().expect("it has gone by").dead;
         assert_eq!(at(&s, dead - 0.01), 0);
         assert_eq!(at(&s, dead + 0.35), letters::FULL);
+        // The small score on a phone held sideways goes by the same rule, so
+        // that it never lies over a ball in flight.
+        let shown = |t: f32| readable(&s, s.release + f64::from(t));
+        assert!(!shown(-0.15) && !shown(0.5) && !shown(dead - 0.01));
+        assert!(shown(-1.0) && shown(dead + 0.35));
     }
 
     /// The words keep clear of the pause button, and of an iPhone's notch.
