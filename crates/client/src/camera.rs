@@ -337,7 +337,8 @@ impl Shot {
 /// hit. With `still`, for a viewer who asks for less motion, it cuts there
 /// instead.
 pub fn from_behind(hit: Option<(&Played, f32)>, ball: Vec3, still: bool, aspect: f32) -> View {
-    let faced = faced(aspect);
+    let ahead = (BEHIND_LOOKS - BEHIND).normalize();
+    let faced = lens(BEHIND, BEHIND + ahead, aspect, BEHIND_FOV);
     let Some((played, since)) = hit else {
         return faced;
     };
@@ -350,23 +351,6 @@ pub fn from_behind(hit: Option<(&Played, f32)>, ball: Vec3, still: bool, aspect:
         };
     }
     shot.view(smooth(since / shot.takes()), ball, false, aspect)
-}
-
-/// Where a ball is faced from.
-fn faced(aspect: f32) -> View {
-    let ahead = (BEHIND_LOOKS - BEHIND).normalize();
-    lens(BEHIND, BEHIND + ahead, aspect, BEHIND_FOV)
-}
-
-/// Whether `from_behind` has the batter left of the middle of the picture: as
-/// they face a ball, or once it has drawn back from the one they `hit`.
-pub fn batter_on_the_left(stance: &Stance, hit: Option<&Played>, aspect: f32) -> bool {
-    let view = match hit {
-        Some(p) => Shot::of(p).view(1.0, p.stance.feet(), true, aspect),
-        None => faced(aspect),
-    };
-    let feet = hit.map_or(stance, |p| &p.stance).feet();
-    view.project(feet, [2, 2]).is_some_and(|[x, _]| x < 1.0)
 }
 
 fn smooth(x: f32) -> f32 {

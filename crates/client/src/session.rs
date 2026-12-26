@@ -884,14 +884,6 @@ impl Session {
 
     /// The one line along the bottom: who is bowling, then what came down,
     /// then what the bat did with it.
-    /// The ball played, once the caption says how it was.
-    pub fn told(&self, now: f64) -> Option<&Played> {
-        let played = self.played.as_ref()?;
-        let swing = played.stroked?.timing.swing.min(played.dead);
-        let replay = matches!(self.phase, Phase::Replay { .. });
-        (replay || self.ball_time(now) >= swing).then_some(played)
-    }
-
     pub fn caption(&self, now: f64) -> Option<String> {
         if let Phase::Calibrate { taps, .. } = &self.phase {
             return Some(format!(
@@ -909,7 +901,10 @@ impl Session {
             return None;
         }
         let t = self.ball_time(now);
-        if let Some(s) = self.told(now).and_then(|p| p.stroked) {
+        if let Some(p) = &self.played
+            && let Some(s) = p.stroked
+            && (replay || t >= s.timing.swing.min(p.dead))
+        {
             let contact = match s.hit.map(|h| h.contact) {
                 Some(Contact::Middled { quality }) => format!("middled {:.0}%", quality * 100.0),
                 Some(Contact::Edged { outside: true }) => "outside edge".to_owned(),
