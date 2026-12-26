@@ -1185,6 +1185,15 @@ fn listen(app: &Rc<RefCell<App>>) {
     hidden.forget();
 }
 
+/// Whether the player asks their device for less motion.
+fn still() -> bool {
+    window()
+        .match_media("(prefers-reduced-motion: reduce)")
+        .ok()
+        .flatten()
+        .is_some_and(|m| m.matches())
+}
+
 /// The canvas's backing store sized to its box at the screen's density.
 fn fit(canvas: &HtmlCanvasElement) -> bool {
     let dpr = window().device_pixel_ratio().min(2.0);
@@ -1216,6 +1225,7 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             app.session.touch = document()
                 .body()
                 .is_some_and(|b| b.class_list().contains("touch"));
+            app.session.still = still();
             let sounds = app.session.tick(t);
             for s in sounds {
                 app.buzz(s);

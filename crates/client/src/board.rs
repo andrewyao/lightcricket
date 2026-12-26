@@ -239,7 +239,7 @@ pub fn letters(s: &Session, now: f64, covered: bool) -> Vec<Instance> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::camera::{self, Eyes, Focus};
+    use crate::camera::{self, Eyes};
     use crate::nation::{Nation, Sides};
     use crate::people;
     use crate::session::Input;
@@ -451,8 +451,6 @@ mod tests {
     fn nothing_covers_the_words_on_a_tv_a_desk_or_a_phone() {
         let mut s = game(Players::One, 4);
         s.sides.batting = Nation::Zimbabwe;
-        let mut behind = Eyes::new();
-        behind.follow_from_behind(Vec3::Z, Focus::Bowler, 0.1);
         let z = MID + AWAY - SIZE.z / 2.0;
         for (size, notch) in [
             ([1920, 1080], 0.0),
@@ -469,9 +467,12 @@ mod tests {
             let views = [
                 (
                     Person::First,
-                    Eyes::new().view(&s.stance, Vec3::ZERO, aspect),
+                    Eyes::new().view(&s.stance, Vec3::ZERO, 0.0, aspect),
                 ),
-                (Person::Third, behind.view_from_behind(aspect)),
+                (
+                    Person::Third,
+                    camera::from_behind(None, Vec3::ZERO, false, aspect),
+                ),
             ];
             for (person, view) in views {
                 let mut lines = lines(&Words::of(&s, 0.1));
