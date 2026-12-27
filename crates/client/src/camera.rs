@@ -34,11 +34,70 @@ pub struct Eyes {
     /// How fast the head is turning after a shot, round and up, in radians a
     /// second.
     turning: Vec2,
+    pub reach: Reach,
 }
 
-/// The batter's field of view, degrees.
-const EYES_FOV: f32 = 58.0;
-/// And once a ball they hit is far away.
+/// How far round the batter looks, and how widely they see.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Reach {
+    /// They look at least this far ahead, of 1, to keep the pitch in sight
+    /// until the ball comes off the bat.
+    ahead: f32,
+    /// The field of view, degrees.
+    fov: f32,
+}
+
+/// Until they need more.
+const REACH: Reach = Reach {
+    ahead: 0.6,
+    fov: 58.0,
+};
+/// The widest they see before they look further round instead, degrees, and
+/// the widest of all.
+const WIDE: f32 = 72.0;
+const WIDEST: f32 = 90.0;
+/// How far out from the middle of the picture, of 1, what is hit may be.
+const EDGE: f32 = 0.85;
+
+impl Default for Reach {
+    fn default() -> Reach {
+        REACH
+    }
+}
+
+impl Reach {
+    /// The least that has all of `things` in the picture for a batter looking
+    /// at `ball`, each from the eye: more only on a screen too narrow.
+    pub fn to(ball: Vec3, things: &[Vec3], aspect: f32) -> Reach {
+        let mut ahead = REACH.ahead;
+        loop {
+            let dir = facing(ball.normalize_or(Vec3::Z), ahead).normalize();
+            let right = dir.cross(Vec3::Y).normalize_or(Vec3::NEG_X);
+            let up = right.cross(dir);
+            let out = things.iter().map(|p| {
+                let aside = (p.dot(right) / aspect).abs().max(p.dot(up).abs());
+                aside / p.dot(dir).max(1e-3)
+            });
+            let fov = 2.0 * (out.fold(0.0, f32::max) / EDGE).atan().to_degrees();
+            if fov <= WIDE || ahead == 0.0 {
+                let fov = fov.clamp(REACH.fov, WIDEST);
+                return Reach { ahead, fov };
+            }
+            ahead = (ahead - 0.1).max(0.0);
+        }
+    }
+
+    /// `u` of the way to this, 0 to 1.
+    pub fn eased(self, u: f32) -> Reach {
+        let u = smooth(u);
+        Reach {
+            ahead: REACH.ahead + (self.ahead - REACH.ahead) * u,
+            fov: REACH.fov + (self.fov - REACH.fov) * u,
+        }
+    }
+}
+
+/// The batter's field of view once a ball they hit is far away, degrees.
 const EYES_FAR_FOV: f32 = 30.0;
 /// The furthest the batter looks down, radians below level: enough to
 /// see the bat meet the ball low in the picture.
@@ -46,8 +105,11 @@ const LOOK_DOWN: f32 = 0.96;
 /// Far enough over the shoulder to see an edge behind us on a wide screen.
 const LOOK_ASIDE: f32 = 140.0_f32.to_radians();
 /// How quickly the head turns after a shot: a critically damped spring, so
-/// that it sets off and stops gently.
-const TURN_RATE: f32 = 9.0;
+/// that it sets off and stops gently. Any slower, and a ball hit hard is out
+/// of the picture before the head is up.
+const TURN_RATE: f32 = 22.0;
+/// The fastest it turns, radians per second.
+const TURN_SPEED: f32 = 10.0;
 
 impl Eyes {
     pub fn new() -> Eyes {
@@ -55,6 +117,7 @@ impl Eyes {
             look: Vec3::Z,
             last: (Focus::Bowler, Vec3::Z),
             turning: Vec2::ZERO,
+            reach: REACH,
         }
     }
 
@@ -83,12 +146,7 @@ impl Eyes {
         if self.last.0 == Focus::Shot {
             return self.look;
         }
-        // Keep the pitch in sight until the ball comes off the bat.
-        let mut dir = self.look;
-        dir.z = dir.z.max(0.6);
-        let level = Vec3::new(dir.x, 0.0, dir.z).length();
-        dir.y = dir.y.max(-level * LOOK_DOWN.tan());
-        dir
+        facing(self.look, self.reach.ahead)
     }
 
     /// Through the batter's eyes, `moved` from where they are in the
@@ -96,9 +154,18 @@ impl Eyes {
     /// is how far they have fixed on a ball a long way off.
     pub fn view(&self, stance: &Stance, moved: Vec3, closer: f32, aspect: f32) -> View {
         let eye = stance.eyes() + moved;
-        let fov = EYES_FOV + (EYES_FAR_FOV - EYES_FOV) * closer;
+        let fov = self.reach.fov + (EYES_FAR_FOV - self.reach.fov) * closer;
         lens(eye, eye + self.direction(), aspect, fov)
     }
+}
+
+/// The way a batter faces to `look` at the ball coming.
+fn facing(look: Vec3, ahead: f32) -> Vec3 {
+    let mut dir = look;
+    dir.z = dir.z.max(ahead);
+    let level = Vec3::new(dir.x, 0.0, dir.z).length();
+    dir.y = dir.y.max(-level * LOOK_DOWN.tan());
+    dir
 }
 
 /// Pan and tilt separately so a ball passing close by can't flip the view.
@@ -112,7 +179,9 @@ fn turn_to_shot(from: Vec3, to: Vec3, turning: Vec2, dt: f32) -> (Vec3, Vec2) {
     }
     target.x = target.x.clamp(-LOOK_ASIDE, LOOK_ASIDE);
     target.y = target.y.clamp(-LOOK_DOWN, 1.2);
-    let off = start - target;
+    // Held this far behind, the spring turns at `off * TURN_RATE / 2`.
+    let off = (start - target).clamp_length_max(TURN_SPEED * 2.0 / TURN_RATE);
+    let target = start - off;
     let change = (turning + TURN_RATE * off) * dt;
     let decay = (-TURN_RATE * dt).exp();
     let end = target + (off + change) * decay;
@@ -262,17 +331,19 @@ const AFTER_BACK: f32 = 5.6;
 const AFTER_UP: f32 = 2.6;
 /// Radians below level it looks, with the batter in the picture.
 const AFTER_DOWN: f32 = 0.14;
-/// How long the camera takes to get there: for a straight hit, more for each
-/// radian the ball goes round from straight, and more again for each past
-/// square, so that an edge to the keeper does not spin the picture.
-const AFTER_TAKES: f32 = 0.45;
-const AFTER_SWING: f32 = 0.1;
-const AFTER_ROUND: f32 = 0.45;
+/// How long the camera takes to get there: for a straight hit, which stays in
+/// the picture, and for one `AFTER_ASIDE` radians round from straight or
+/// more, which soon would not. More for each radian past square, so that an
+/// edge to the keeper does not spin the picture.
+const AFTER_TAKES: f32 = 0.4;
+const AFTER_TAKES_ASIDE: f32 = 0.22;
+const AFTER_ASIDE: f32 = 0.4;
+const AFTER_ROUND: f32 = 0.3;
 /// Its field of view once the ball is far away, degrees.
 const AFTER_FAR_FOV: f32 = 24.0;
 /// Where a viewer who asks for less motion is cut to it, in seconds after
 /// contact.
-pub const AFTER_CUT: f32 = 0.35;
+pub const AFTER_CUT: f32 = 0.2;
 /// How far off a ball starts to be looked at more closely, and is watched as
 /// closely as can be, in metres.
 const CLOSER: (f32, f32) = (22.0, 62.0);
@@ -296,7 +367,9 @@ impl Shot {
     /// Seconds from contact until the camera is there.
     fn takes(&self) -> f32 {
         let way = self.way.abs();
-        AFTER_TAKES + AFTER_SWING * way + AFTER_ROUND * (way - FRAC_PI_2).max(0.0)
+        AFTER_TAKES
+            + (AFTER_TAKES_ASIDE - AFTER_TAKES) * (way / AFTER_ASIDE).min(1.0)
+            + AFTER_ROUND * (way - FRAC_PI_2).max(0.0)
     }
 
     /// `u` of the way, 0 to 1, from the view the ball was faced in. Unless it
@@ -387,7 +460,7 @@ mod tests {
                 eyes.follow(eye, ball, Focus::Shot, 1.0 / 60.0);
                 // No faster than a head turns, and never a jump.
                 let turned = previous.angle_between(eyes.look);
-                assert!(turned < 9.0 / 60.0, "{turned}");
+                assert!(turned < 1.05 * TURN_SPEED / 60.0, "{turned}");
             }
             let view = eyes.view(&stance, Vec3::ZERO, 0.0, 16.0 / 9.0);
             let [u, v] = view.project(ball, [1280, 720]).unwrap();
@@ -451,6 +524,26 @@ mod tests {
     }
 
     #[test]
+    fn a_hit_ball_is_soon_in_the_picture_from_behind() {
+        let hits = hits();
+        for size in SCREENS {
+            let aspect = size[0] as f32 / size[1] as f32;
+            let lost = |since: f32| {
+                let lost = hits.iter().filter(|p| {
+                    let ball = p.path.at(p.bat.unwrap() + since);
+                    let view = from_behind(Some((p, since)), ball, false, aspect);
+                    !sees(&view, ball, size)
+                });
+                lost.count()
+            };
+            // A few of the widest are a moment later.
+            assert!(lost(0.2) * 10 <= hits.len(), "{size:?} {}", lost(0.2));
+            assert!(lost(0.3) * 20 <= hits.len(), "{size:?} {}", lost(0.3));
+            assert_eq!(lost(0.6), 0, "{size:?}");
+        }
+    }
+
+    #[test]
     fn a_shot_is_seen_with_the_batter_who_hit_it() {
         for size in SCREENS {
             let aspect = size[0] as f32 / size[1] as f32;
@@ -459,6 +552,7 @@ mod tests {
                 let batter = p.stance.feet() + Vec3::Y * 1.2;
                 let takes = Shot::of(&p).takes();
                 for still in [false, true] {
+                    let there = if still { AFTER_CUT } else { takes };
                     let mut was: Option<View> = None;
                     let end = (p.dead - bat + 0.5).min(8.0);
                     for i in 0..(end * 60.0) as i32 {
@@ -467,20 +561,20 @@ mod tests {
                         let view = from_behind(Some((&p, s)), ball, still, aspect);
                         let way = |v: &View| -v.view.row(2).truncate();
                         let why = format!("{size:?} still={still} {:?} at {s:.2}", p.outcome);
-                        if s > takes {
+                        if s > there {
                             assert!(sees(&view, ball, size), "{why}: no ball at {ball}");
                         }
                         // Both, until the ball is too far off to see so wide.
-                        if s < takes || still || closer(ball) < 0.05 {
+                        if s < there || still || closer(ball) < 0.05 {
                             assert!(sees(&view, batter, size), "{why}: no batter");
                         }
                         if let Some(was) = was
                             && !still
                         {
                             let turned = way(&was).angle_between(way(&view));
-                            assert!(turned < 4.0 / 60.0, "{why}: turns {turned}");
+                            assert!(turned < TURN_SPEED / 60.0, "{why}: turns {turned}");
                             let moved = was.eye.distance(view.eye);
-                            assert!(moved < 0.45, "{why}: moves {moved}");
+                            assert!(moved < 0.9, "{why}: moves {moved}");
                         }
                         was = Some(view);
                     }
