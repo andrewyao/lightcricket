@@ -21,6 +21,10 @@ web:
 serve:
     cd crates/client && trunk serve --release --address 127.0.0.1 --port 8080
 
+# The same, with the Camera way to bat, which is off everywhere else.
+serve-camera:
+    cd crates/client && LIGHTCRICKET_CAMERA=1 trunk serve --release --address 127.0.0.1 --port 8080
+
 # The pairing relay for batting with a phone, deployed to Cloudflare.
 relay:
     cd relay && npx --yes wrangler@4 deploy

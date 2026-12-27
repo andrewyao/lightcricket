@@ -5,3 +5,5 @@ dist/
 .cargo/config.toml
 # The demo recorder's Playwright.
 scripts/demo/node_modules/
+# What finds the player in the camera, from scripts/fetch-vision.sh.
+crates/client/vision/

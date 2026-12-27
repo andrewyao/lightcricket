@@ -13,6 +13,7 @@ use wasm_bindgen::prelude::*;
 use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
 
 use client::board;
+use client::eye::{Poses, Seen, Stepping, Went};
 use client::frame;
 use client::nation::Nation;
 use client::native;
@@ -27,9 +28,10 @@ use client::session::{
 use game::difficulty::Difficulty;
 use game::innings::Format;
 use game::shot::{Key, Shot, Stroke};
-use game::stance::Hand;
+use game::stance::{ACROSS_MOST, FORWARD_RANGE, Hand};
 
 use crate::link::{self, Link, Said};
+use crate::watch::{self, Webcam};
 
 /// The frame callback, which asks for itself again.
 type Frame = Closure<dyn FnMut()>;
@@ -144,6 +146,74 @@ impl Paired {
     }
 }
 
+/// Whether the menu offers the camera: only in a build made with this set
+/// (`just serve-camera`), which also brings the files it needs.
+const CAMERA: bool = option_env!("LIGHTCRICKET_CAMERA").is_some();
+
+/// A camera watching the player, and what it makes of them.
+struct Eye {
+    webcam: Webcam,
+    poses: Poses,
+    /// The player at the crease, once they have copied the poses.
+    stepping: Option<Stepping>,
+    /// When the player was last in the picture, and since when they have
+    /// been, on the page's clock.
+    seen: f64,
+    since: Option<f64>,
+    /// Whether play stopped because they had gone.
+    stopped: bool,
+    /// When each look of the last second came, and what the last made out.
+    looks: VecDeque<f64>,
+    last: Seen,
+    /// Where the player's steps last put the batter.
+    stood: (f32, f32),
+}
+
+/// How long the player is out of the picture before play stops, and back in
+/// it before play goes on, in seconds.
+const GONE: f64 = 1.0;
+const RETURNED: f64 = 1.5;
+
+impl Eye {
+    fn new() -> Eye {
+        Eye {
+            webcam: Webcam::open(),
+            poses: Poses::default(),
+            stepping: None,
+            seen: f64::NEG_INFINITY,
+            since: None,
+            stopped: false,
+            looks: VecDeque::new(),
+            last: Seen::default(),
+            stood: (0.0, 0.0),
+        }
+    }
+
+    /// What the camera makes of the player, for them to check.
+    fn reads(&self) -> String {
+        let speed = format!("{} looks a second", self.looks.len());
+        let [l, r] = self.last.shoulders;
+        let (Some(l), Some(r)) = (l, r) else {
+            return format!("Can't see your shoulders · {speed}");
+        };
+        let hands = match self.last.wrists.iter().flatten().count() {
+            2 => "both hands",
+            1 => "one hand",
+            _ => "no hands",
+        };
+        let place = match self.stepping.and_then(|s| s.off()) {
+            Some(off) => off.words(),
+            None => format!("about {:.1} m away", (l.z + r.z) / 2.0),
+        };
+        format!("{place} · {hands} · {speed}")
+    }
+
+    /// Whether the player is in the picture at page time `now`.
+    fn there(&self, now: f64) -> bool {
+        self.webcam.state() == watch::State::Open && now - self.seen < GONE
+    }
+}
+
 struct App {
     gpu: Gpu,
     session: Session,
@@ -173,6 +243,8 @@ struct App {
     awake: bool,
     /// The phone, when it is the bat.
     paired: Option<Paired>,
+    /// The camera, when it moves the batter.
+    eye: Option<Eye>,
     /// The player's swings, being recorded.
     recording: Option<Recording>,
 }
@@ -243,7 +315,12 @@ impl App {
     fn input_at(&mut self, i: Input, t: f64) {
         let unpaired = self.session.batting == Batting::Phone
             && !self.paired.as_ref().is_some_and(Paired::ready);
-        if unpaired && self.session.phase == Phase::Menu && i == Input::Go {
+        let unwatched = self.session.batting == Batting::Camera
+            && !self
+                .eye
+                .as_ref()
+                .is_some_and(|e| e.webcam.state() == watch::State::Open);
+        if (unpaired || unwatched) && self.session.phase == Phase::Menu && i == Input::Go {
             return;
         }
         if self.recording.is_some() {
@@ -261,7 +338,11 @@ impl App {
     fn pausable(&self) -> bool {
         matches!(
             self.session.phase,
-            Phase::Ball | Phase::Calibrate { .. } | Phase::Practice { .. } | Phase::Replay { .. }
+            Phase::Ball
+                | Phase::Poses
+                | Phase::Calibrate { .. }
+                | Phase::Practice { .. }
+                | Phase::Replay { .. }
         )
     }
 
@@ -585,6 +666,79 @@ impl App {
         }
     }
 
+    /// Watches the player, when a camera moves the batter.
+    fn watch(&mut self) {
+        if !CAMERA || self.session.batting != Batting::Camera || native::present() {
+            self.eye = None;
+            return;
+        }
+        let page = wall();
+        let eye = self.eye.get_or_insert_with(Eye::new);
+        let posing = self.session.phase == Phase::Poses;
+        // Begun afresh each time they are asked for.
+        if posing && eye.stepping.take().is_some() {
+            eye.poses = Poses::default();
+        }
+        let mut stand = None;
+        for seen in eye.webcam.take() {
+            eye.looks.push_back(page);
+            eye.last = seen;
+            if seen.shoulders.iter().all(Option::is_some) {
+                eye.seen = page;
+                eye.since.get_or_insert(page);
+            }
+            if let Some(stepping) = &mut eye.stepping {
+                stand = stepping.look(&seen).or(stand);
+            } else if posing && !self.clock.paused() {
+                match eye.poses.look(&seen) {
+                    Went::On => {}
+                    Went::Next => play_tick(&self.mixer, 660.0),
+                    Went::Done(fit) => {
+                        play_tick(&self.mixer, 990.0);
+                        eye.stepping = Some(Stepping::new(fit));
+                    }
+                }
+            }
+        }
+        while eye.looks.front().is_some_and(|t| page - t > 1.0) {
+            eye.looks.pop_front();
+        }
+        eye.stood = stand.unwrap_or(eye.stood);
+        let there = eye.there(page);
+        if !there {
+            eye.since = None;
+        }
+        let back = eye.since.is_some_and(|since| page - since >= RETURNED);
+        let shut = eye.webcam.state() != watch::State::Open;
+        let done = posing && eye.stepping.is_some();
+        // While they copy the poses they are told to step into the picture.
+        let gone = if posing { shut } else { !there };
+        if gone && self.pausable() && !self.clock.paused() {
+            self.pause();
+            if let Some(eye) = &mut self.eye {
+                eye.stopped = true;
+            }
+        } else if let Some(eye) = &mut self.eye
+            && eye.stopped
+            && (back || !self.clock.paused())
+        {
+            eye.stopped = false;
+            self.clock.resume();
+        }
+        if done {
+            self.input(Input::Posed);
+        }
+        if let Some((across, forward)) = stand {
+            self.input(Input::Stand(across, forward));
+        }
+    }
+
+    /// Has the player copy the poses again.
+    fn repose(&mut self) {
+        self.clock.resume();
+        self.input(Input::Repose);
+    }
+
     /// Begins to record the player's swings, on the menu.
     fn record(&mut self) {
         let straight = self
@@ -719,6 +873,7 @@ async fn run() -> Result<(), String> {
         saved,
         awake: false,
         paired: None,
+        eye: None,
         recording: None,
     }));
     listen(&app);
@@ -780,6 +935,11 @@ fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase) -> Option<Input> {
 
 /// The menu's table of how to hit at `level`.
 fn controls(level: Difficulty, batting: Batting) -> String {
+    // A camera only moves the batter: the stroke is played as ever.
+    let batting = match batting {
+        Batting::Camera => Batting::Click,
+        other => other,
+    };
     let rows: &[[&str; 4]] = match (level, batting) {
         (Difficulty::Easy, Batting::Pull) => &[
             ["Keyboard", "<kbd>Space</kbd>", "", ""],
@@ -828,7 +988,7 @@ fn controls(level: Difficulty, batting: Batting) -> String {
             ["Mouse", "Either button", "", ""],
             ["Mobile", "Hit, left to right", "", ""],
         ],
-        (_, Batting::Click) => &[
+        (_, Batting::Click | Batting::Camera) => &[
             ["", "Hit towards left", "Straight", "Hit towards right"],
             [
                 "Keyboard",
@@ -867,13 +1027,13 @@ fn controls(level: Difficulty, batting: Batting) -> String {
 fn keys_hint(level: Difficulty, batting: Batting) -> &'static str {
     match (level, batting) {
         (_, Batting::Phone) => "Flick the phone on the green · <kbd>Space</kbd> to hit",
-        (Difficulty::Easy, Batting::Click) => "<kbd>Space</kbd> or click to hit",
+        (Difficulty::Easy, Batting::Click | Batting::Camera) => "<kbd>Space</kbd> or click to hit",
         (Difficulty::Easy, Batting::Pull) => "<kbd>Space</kbd>, or pull down and let go",
         (Difficulty::Easy, Batting::Push) => "<kbd>Space</kbd>, or flick the mouse up",
         (_, Batting::Push) => {
             "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or flick the mouse"
         }
-        (_, Batting::Click) => {
+        (_, Batting::Click | Batting::Camera) => {
             "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or click left · right"
         }
         (_, Batting::Pull) => {
@@ -886,6 +1046,7 @@ fn keys_hint(level: Difficulty, batting: Batting) -> &'static str {
 fn tip(level: Difficulty, batting: Batting) -> &'static str {
     match (level, batting) {
         (_, Batting::Click) => "",
+        (_, Batting::Camera) => "Step to move the batter.",
         (Difficulty::Easy, Batting::Pull) => "Pull down, let go on the green.",
         (_, Batting::Pull) => "Pull down, let go on the green. Pull left to hit right.",
         (_, Batting::Push) => "Flick up on the green. Flick left to hit left.",
@@ -916,7 +1077,10 @@ fn listen(app: &Rc<RefCell<App>>) {
             // Time a shot at finger-down, before WebKit synthesizes a mouse
             // press on release. The same event handles a real mouse, and
             // stands in for the phone when it bats.
-            if matches!(app.session.batting, Batting::Click | Batting::Phone) {
+            if matches!(
+                app.session.batting,
+                Batting::Click | Batting::Phone | Batting::Camera
+            ) {
                 let width = document().body().map_or(0, |b| b.client_width());
                 let on_left = e.client_x() * 2 < width;
                 let Some(key) = field_key(e.button(), on_left, app.session.difficulty) else {
@@ -1117,6 +1281,7 @@ fn listen(app: &Rc<RefCell<App>>) {
             "resume" => return a.borrow_mut().clock.resume(),
             "quit" => return a.borrow_mut().quit(),
             "record" => return a.borrow_mut().record(),
+            "repose" => return a.borrow_mut().repose(),
             "record-stop" => return a.borrow_mut().input(Input::Back),
             _ => {}
         }
@@ -1147,9 +1312,16 @@ fn listen(app: &Rc<RefCell<App>>) {
                 "pull" => Batting::Pull,
                 "push" => Batting::Push,
                 "phone" => Batting::Phone,
+                "camera" if CAMERA => Batting::Camera,
                 _ => Batting::Click,
             };
-            a.borrow_mut().input(Input::Batting(b));
+            let mut app = a.borrow_mut();
+            let shut = |e: &Eye| matches!(e.webcam.state(), watch::State::Shut(_));
+            // Picked again, it is worth another try.
+            if app.eye.as_ref().is_some_and(shut) {
+                app.eye = None;
+            }
+            app.input(Input::Batting(b));
             return;
         }
         let i = match (
@@ -1221,6 +1393,7 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             app.last = t;
             app.settle();
             app.phone();
+            app.watch();
             app.hold();
             app.session.touch = document()
                 .body()
@@ -1253,6 +1426,11 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
     if let Some(f) = tick.borrow().as_ref() {
         let _ = window().request_animation_frame(f.as_ref().unchecked_ref());
     }
+}
+
+/// A pose taken: a short note at `pitch`, heard from across the room.
+fn play_tick(mixer: &Mixer, pitch: f32) {
+    mixer.play(&[tone(Wave::Sine, pitch, pitch, 0.0, 0.18, 0.5)], 1.0);
 }
 
 fn play(mixer: &Mixer, sound: Sound) {
@@ -1569,7 +1747,8 @@ fn hud(app: &mut App, now: f64) {
     };
     let practice = left.is_some();
     let calibrating = matches!(phase, Phase::Calibrate { .. });
-    let score = if menu || practice || calibrating {
+    let posing = phase == Phase::Poses;
+    let score = if menu || practice || calibrating || posing {
         String::new()
     } else {
         board::Words::of(s, now).spoken()
@@ -1613,6 +1792,7 @@ fn hud(app: &mut App, now: f64) {
     }
     let asks = app.recording.as_ref().and_then(|r| r.asks(wall()));
     show("menu", menu && asks.is_none());
+    show("batting", CAMERA);
     show("recording", asks.is_some());
     if let Some((words, n, of)) = asks {
         put(app, "record-asks", words.to_owned());
@@ -1623,7 +1803,7 @@ fn hud(app: &mut App, now: f64) {
     show("replay-tag", replay);
     show(
         "keys",
-        !menu && !over && !between && !practice && !calibrating && !bowled,
+        !menu && !over && !between && !practice && !calibrating && !posing && !bowled,
     );
     show("skip-calibrate", calibrating && !paused);
     show("calibrated", lag.is_some());
@@ -1631,7 +1811,8 @@ fn hud(app: &mut App, now: f64) {
         put(app, "lag", format!("Your timing: {:+.0} ms", lag * 1000.0));
     }
     show("practice", practice && !paused);
-    show("pad", pausable && !paused && batting == Batting::Click);
+    let clicks = matches!(batting, Batting::Click | Batting::Camera);
+    show("pad", pausable && !paused && !posing && clicks);
     show("nudges", matches!(phase, Phase::Ball) && !paused);
     show(
         "drag",
@@ -1645,6 +1826,7 @@ fn hud(app: &mut App, now: f64) {
     show("pause", pausable && !paused);
     show("paused", paused);
     pairing(app, menu, paused);
+    watching(app, menu, phase == Phase::Poses, paused);
     put(app, "score", score);
     put(app, "banner", banner);
     put(app, "caption", caption);
@@ -1678,6 +1860,7 @@ fn hud(app: &mut App, now: f64) {
     mark("data-batting", "pull", batting == Batting::Pull);
     mark("data-batting", "push", batting == Batting::Push);
     mark("data-batting", "phone", batting == Batting::Phone);
+    mark("data-batting", "camera", batting == Batting::Camera);
     mark("data-players", "1", players == Players::One);
     mark("data-players", "2", players == Players::Two);
     if let Some(e) = element("menu") {
@@ -1715,6 +1898,73 @@ fn hud(app: &mut App, now: f64) {
     {
         box_.set_checked(format.running);
     }
+}
+
+/// How the camera stands, on the menu; the pose to copy; and on the paused
+/// card, why play stopped.
+fn watching(app: &mut App, menu: bool, posing: bool, paused: bool) {
+    let Some(eye) = &app.eye else {
+        show("sight", false);
+        show("eye", false);
+        show("poses", false);
+        show("repose", false);
+        show("eye-lost", false);
+        return;
+    };
+    let (status, open) = match eye.webcam.state() {
+        watch::State::Opening => ("Opening the webcam…".to_owned(), false),
+        watch::State::Open if eye.there(wall()) => ("The webcam can see you".to_owned(), true),
+        watch::State::Open => ("The webcam is on: step into the picture".to_owned(), true),
+        watch::State::Shut(why) => (why, false),
+    };
+    let pose = eye.poses.pose();
+    let (n, of) = eye.poses.count();
+    let advice = eye.poses.advice().unwrap_or("Hold it there");
+    let held = eye.poses.progress();
+    let stopped = eye.stopped;
+    let reads = eye.reads();
+    let (measured, (across, forward)) = (eye.stepping.is_some(), eye.stood);
+    show("sight", open);
+    show("floor", measured);
+    if let Some(dot) = element("floor-dot") {
+        let (back, on) = FORWARD_RANGE;
+        let down = if forward < 0.0 {
+            -(forward / back)
+        } else {
+            forward / on
+        };
+        let place = format!("--x: {:.2}; --y: {:.2}", -across / ACROSS_MOST, -down);
+        let _ = dot.set_attribute("style", &place);
+    }
+    show("eye", menu);
+    show("poses", posing && !paused);
+    show("repose", paused && !posing);
+    show("eye-lost", paused && stopped);
+    if let Some(play) = element("play") {
+        let _ = play.toggle_attribute_with_force("disabled", !open);
+    }
+    if let Some(card) = element("poses") {
+        let _ = card.set_attribute("data-pose", pose.name());
+    }
+    if let Some(bar) = element("pose-held") {
+        let _ = bar.set_attribute("style", &format!("--held: {held:.2}"));
+    }
+    if let Some(body) = document().body() {
+        let _ = body
+            .class_list()
+            .toggle_with_force("posing", posing && !paused);
+    }
+    put(app, "sight-reads", reads);
+    put(app, "pose-count", format!("{n} of {of}"));
+    put(app, "pose-asks", pose.asks().to_owned());
+    put(app, "pose-advice", advice.to_owned());
+    let lost = if open {
+        "You left the picture. Step back in and play goes on.".to_owned()
+    } else {
+        format!("{status}. Quit to the menu to choose it again.")
+    };
+    put(app, "eye-lost", lost);
+    put(app, "eye-status", status);
 }
 
 /// Why play stopped, when the phone has gone.
