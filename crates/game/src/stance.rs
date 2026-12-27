@@ -69,9 +69,17 @@ impl Stance {
 
     /// Steps `x` across (+ to the screen left) and `z` down the pitch.
     pub fn nudge(&mut self, x: i32, z: i32) {
-        self.across = (self.across + x as f32 * ACROSS_STEP).clamp(-ACROSS_MOST, ACROSS_MOST);
+        self.stand(
+            self.across + x as f32 * ACROSS_STEP,
+            self.forward + z as f32 * FORWARD_STEP,
+        );
+    }
+
+    /// Stands `across` and `forward`, or as near as the crease allows.
+    pub fn stand(&mut self, across: f32, forward: f32) {
         let (lo, hi) = FORWARD_RANGE;
-        self.forward = (self.forward + z as f32 * FORWARD_STEP).clamp(lo, hi);
+        self.across = across.clamp(-ACROSS_MOST, ACROSS_MOST);
+        self.forward = forward.clamp(lo, hi);
     }
 
     /// `p`, a right-hander's point relative to an unmoved stance, in the
