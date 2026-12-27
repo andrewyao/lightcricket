@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Light Cricket decides a stroke</title>
+<style>
+:root {
+  --night: #131b36; --steel: #4b6d98; --grass: #1d7a35; --turf: #0e4622; --pitch: #cba86f; --earth: #3a2a12;
+  --chalk: #ffffff; --gold: #ffd52e; --ball: #c5161d; --sky: #8fc4f5; --paper: #edf3f1; --ink: #15213f; --rule: #a9c0cf;
+  --slab: Rockwell, "Rockwell Nova", "Roboto Slab", "Bookman Old Style", Georgia, serif;
+  font: 17px/1.5 "Avenir Next", Avenir, "Segoe UI", "Noto Sans", Helvetica, sans-serif; color: var(--chalk); background: var(--turf);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.in { max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+h1, h2 { font-family: var(--slab); font-weight: 700; line-height: 1.1; margin: 0; text-wrap: balance; }
+h1 { font-size: clamp(1.9rem, 4vw, 2.7rem); }
+h2 { font-size: clamp(1.6rem, 3.2vw, 2.2rem); }
+h3 { font-size: 1.05rem; font-weight: 700; margin: 0; }
+p { max-width: 70ch; margin: .7em 0; }
+a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.paper :focus-visible { outline-color: var(--ball); }
+canvas { display: block; width: 100%; }
+small, .note { font-size: .88rem; line-height: 1.42; }
+output { font-variant-numeric: tabular-nums; }
+
+header { background: var(--night); padding: 18px 0 12px; }
+header .in { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 36px; align-items: center; }
+header p { margin: 0; max-width: 88ch; font-size: .98rem; line-height: 1.42; }
+#pitch { height: 268px; background: var(--night); cursor: ew-resize; touch-action: pan-y; }
+.press { background: var(--pitch); color: var(--earth); padding: 2px 0 8px; }
+.press .in { max-width: none; padding: 0; }
+.press input { display: block; width: 100%; margin: 0; height: 30px; }
+.press .row { padding: 0 24px; justify-content: space-between; font-size: .95rem; }
+input[type=range] { accent-color: var(--ball); min-height: 28px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+
+.play { background: var(--grass); background: linear-gradient(90deg, #166a2d 50%, #1a7032 50%) 0 0 / 240px; padding: 14px 0 24px; }
+.play .in { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 250px; gap: 16px 32px; align-items: start; }
+button, select { font: inherit; color: var(--ink); background: var(--paper); border: 0; border-radius: 3px; min-height: 42px; padding: 7px 14px; }
+button { font-weight: 600; cursor: pointer; } button.main { background: var(--gold); } button:disabled { opacity: .55; cursor: default; }
+select { width: 100%; padding: 7px 8px; } button:active { transform: translateY(1px); }
+.paper button, .paper select { background: var(--ink); color: var(--chalk); } .paper button.main { background: var(--ball); }
+.picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin-top: 12px; }
+.picks label, .field label { display: block; font-size: .9rem; }
+.card { background: var(--paper); color: var(--ink); padding: 14px 16px 12px; border-top: 6px solid var(--ball); }
+.verdict { display: grid; grid-template-columns: 74px 1fr; gap: 14px; align-items: center; min-height: 92px; }
+#mark { font: 700 3rem/1 var(--slab); height: 74px; display: grid; place-items: center; border: 2px solid var(--ink); }
+#mark.out { color: var(--ball); border-color: var(--ball); }
+#said { margin: 0; line-height: 1.35; font-size: .97rem; }
+dl.sums { margin: 10px 0 0; display: grid; grid-template-columns: 1fr auto; font-size: .92rem; }
+dl.sums dt, dl.sums dd { margin: 0; padding: 4px 0; border-top: 1px solid var(--rule); } dl.sums dd { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; padding-left: 10px; }
+.views { display: grid; gap: 8px; } #bat { height: 126px; } #field { height: 186px; }
+.views .note { margin: 0; }
+#book { font: 700 1.25rem/1 var(--slab); display: flex; gap: 5px; list-style: none; margin: 0; padding: 0; } #book li { width: 34px; height: 34px; display: grid; place-items: center; background: var(--paper); color: var(--ink); } #book li.w { color: var(--ball); } #book li:empty { background: rgba(255,255,255,.22); }
+
+section { padding: 48px 0; }
+.paper { background: var(--paper); color: var(--ink); }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px 48px; align-items: start; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; } th, td { text-align: left; padding: 7px 12px 7px 0; border-bottom: 1px solid var(--rule); vertical-align: middle; } thead th { font-size: .9rem; } td.n + td, th.n + th:not(.n) { padding-left: 40px; } td.n, th.n { text-align: right; }
+tr.won { background: var(--gold); box-shadow: -10px 0 var(--gold); } tr.no { color: #55637c; }
+#odds { height: 150px; margin-top: 8px; } .key { display: inline-block; width: 13px; height: 13px; margin: 0 6px 0 0; vertical-align: -1px; }
+
+.places { display: grid; grid-template-columns: 1fr 1fr 1.6fr; gap: 0; margin: 22px 0 0; }
+.place { padding: 12px 18px 18px; border-left: 3px solid var(--chalk); display: grid; gap: 7px; align-content: start; }
+.part { text-align: left; background: rgba(255,255,255,.13); color: var(--chalk); font-weight: 500; line-height: 1.25; } .part[aria-pressed=true] { outline: 2px solid var(--chalk); } .part.live { background: var(--gold); color: var(--ink); font-weight: 700; }
+#clock { height: 96px; margin: 16px 0; }
+.tell { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 44px; min-height: 250px; }
+pre, code { font: .84rem/1.5 ui-monospace, Menlo, Consolas, monospace; } pre { margin: 0; padding: 14px; background: var(--night); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.field { min-width: 220px; flex: 1; } .field input { width: 100%; }
+#rows td:nth-child(2) { width: 52%; } #rows canvas { height: 62px; } #rows th { width: 24%; font-weight: 600; line-height: 1.25; } #rows small { font-weight: 400; display: block; }
+#curve { height: 260px; margin-top: 14px; }
+#lesson { font-size: 1.1rem; min-height: 4.6em; }
+ul.plain { padding-left: 1.1em; max-width: 78ch; } ul.plain li { margin: .5em 0; }
+@media (max-width: 980px) { .play .in { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .views { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; } }
+@media (max-width: 720px) {
+  .in { padding: 0 16px; } header .in, .play .in, .two, .tell, .places, .views { grid-template-columns: minmax(0, 1fr); }
+  .play .in > .set { display: contents; } .set > *, .play .card, .views { order: 3; } .set > .row { order: 1; margin: 0 !important; } .play .card { order: 2; }
+  .play .in { gap: 12px; } header p { font-size: .92rem; } #strokes th, #strokes td { font-size: .88rem; padding-right: 8px; line-height: 1.25; } td.n + td, th.n + th:not(.n) { padding-left: 8px; } #strokes td.n { white-space: nowrap; }
+  #pitch { height: 210px; } .place { border-left: 0; border-top: 3px solid var(--chalk); } .press .row { padding: 0 16px; } section { padding: 36px 0; }
+  #rows tr { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--rule); padding: 8px 0; } #rows th, #rows td { border: 0; padding: 2px 0; width: auto !important; } #rows th, #rows td:nth-child(2) { grid-column: 1 / -1; } #rows td.n { text-align: left; } #trials thead { display: none; } #rows td.n::before { content: attr(data-l) " "; font-weight: 400; }
+}
+</style>
+</head>
+<body>
+<header><div class="in">
+  <h1>Face a ball</h1>
+  <p>In cricket a bowler sends down a hard ball, usually bouncing it once, at three wooden stumps. You stand in front of them with a bat. Miss a straight one and you are out. In Light Cricket you decide when to press and which way to swing. This page runs the game's own rules, ported from Rust, to show what they make of your press.</p>
+</div></header>
+<canvas id="pitch" role="img" aria-label="The pitch from the side. The bowler is on the left, the batter and stumps on the right, with the ball's path between them. The slider below sets where the ball is when you press."></canvas>
+<div class="press"><div class="in">
+  <input type="range" id="press" aria-label="Where the ball is when you press" step="0.05">
+  <div class="row"><span>Drag to choose where the ball is when you press. <b><output id="when"></output></b></span><span>The green is the time this level forgives. This ball: <output id="pace"></output></span></div>
+</div></div>
+
+<div class="play"><div class="in">
+  <div class="set">
+    <div class="row"><button class="main" id="bowl">Bowl a new ball</button><button id="again">Play this press</button></div>
+    <div class="row" style="margin-top:12px"><ol id="book" aria-label="The last six balls you faced"></ol><span id="total">No balls yet</span></div>
+    <div class="picks">
+      <div><label for="style">Bowler</label><select id="style"></select></div>
+      <div><label for="speed">Flight shown at</label><select id="speed"><option value="0.25">Quarter speed</option><option value="0.5">Half speed</option><option value="1">Full speed</option></select></div>
+      <div><label for="length">Where it bounces</label><select id="length"><option value="Yorker">Yorker, at your feet</option><option value="Full">Full, near you</option><option value="Good" selected>Good length</option><option value="Short">Short, waist high</option><option value="Bouncer">Bouncer, at the head</option></select></div>
+      <div><label for="line">Its line</label><select id="line"><option value="WideOff">Wide of the stumps</option><option value="Off" selected>Off stump</option><option value="Middle">Middle stump</option><option value="Leg">At your legs</option></select></div>
+      <div><label for="way">Swing toward</label><select id="way"><option value="any">Best for the ball</option><option value="0">Straight, past the bowler</option><option value="0.5">Off side, in front of you</option><option value="0.95">Off side, square</option><option value="-0.35">Leg side, upright bat</option><option value="-0.9">Leg side, flat bat</option></select></div>
+      <div><label for="level">Level</label><select id="level"><option value="0">Easy</option><option value="1" selected>Medium</option><option value="2">Hard</option></select></div>
+    </div>
+    <p class="note">The off side is the side the batter faces, and off stump is the stump on that side. The leg side is behind their back. A good length is the awkward one, too short to reach and too full to wait for.</p>
+  </div>
+  <div class="card">
+    <div class="verdict"><div id="mark"></div><p id="said" aria-live="polite"></p></div>
+    <dl class="sums">
+      <dt>Your press against <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L554" data-anchor="pub fn fit(flight: &amp;Flight">the right moment</a></dt><dd id="v0"></dd>
+      <dt><a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L546" data-anchor="pub fn late_window(flight">Forgiven</a>, early to late</dt><dd id="v1"></dd>
+      <dt>Ball passed <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L934" data-anchor="fn off_the_middle(p: Vec2">the bat's line</a> by</dt><dd id="v2"></dd>
+      <dt><a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L891" data-anchor="let room = spec.room * if soft">Room</a> on that line</dt><dd id="v3"></dd>
+      <dt><a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L761" data-anchor="let misread = normal(rng)">Misread by chance</a></dt><dd id="v4"></dd>
+      <dt>Chance it <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L768" data-anchor="let beaten = tolerance.beaten">beats the bat anyway</a></dt><dd id="v5"></dd>
+    </dl>
+  </div>
+  <div class="views">
+    <div><canvas id="bat" role="img" aria-label="The bat and the ball as they meet, seen by the batter"></canvas><p class="note">At the bat, as you see it.</p></div>
+    <div><canvas id="field" role="img" aria-label="The ground from above: the ball's path and the fielders"></canvas><p class="note">The ground from above.</p></div>
+  </div>
+</div></div>
+
+<section class="paper"><div class="in">
+  <h2>The press picks the stroke</h2>
+  <div class="two">
+    <div>
+      <p>You never choose a cover drive or a hook. The game has <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L254" data-anchor="pub const ALL: [Stroke; 9]">nine strokes</a>. Each has a place where the bat meets the ball, a line the bat sweeps there, and its own right moment to press.</p>
+      <p>From the strokes that go your way, it keeps those the ball passes close enough to. Then it plays <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L579" data-anchor="pub fn choose(flight">the one whose moment your press is nearest</a>. Move the slider on the pitch and the choice below changes.</p>
+      <p>Your timing is settled before chance has its turn. Inside the green the bat <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L908" data-anchor="// Anywhere in the window the bat finds">meets the ball as well as it can</a>, and only the time past it counts. Late is forgiven less than early, because a bat needs <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L521" data-anchor="pub const QUICKEST: f32">0.05 seconds</a> to come down and the ball does not wait.</p>
+    </div>
+    <div>
+      <h3>What 40 batters get from each moment, on this ball</h3>
+      <canvas id="odds" role="img" aria-label="For each moment to press: the share of balls middled, edged and missed"></canvas>
+      <p class="note"><span class="key" style="background:var(--gold)"></span>Middled &nbsp; <span class="key" style="background:var(--steel)"></span>Edged, a glancing touch &nbsp; <span class="key" style="background:var(--ball)"></span>Missed. The line is your press.</p>
+    </div>
+  </div>
+  <table><thead><tr><th scope="col">Stroke</th><th scope="col" class="n">Its moment from your press</th><th scope="col" class="n">Ball is off its line by</th><th scope="col">Verdict</th></tr></thead><tbody id="strokes"></tbody></table>
+</div></section>
+
+<section><div class="in">
+  <h2>One ball through the whole system</h2>
+  <p>The same web build runs in a browser and inside the iPhone and Mac apps. In a browser, a phone can be the bat. Step one ball through, or select a part to see its job. Every value comes from the port on this page, except the pings, which are examples.</p>
+  <div class="row"><button id="prev">Previous</button><button class="main" id="next">Next step</button><label for="flow">You bat with</label><select id="flow" style="width:auto"><option value="phone">a phone as the bat, in a browser</option><option value="tap">a tap, in the iPhone app</option></select></div>
+  <div class="places" id="places"></div>
+  <canvas id="clock" role="img" aria-label="When each step happens, in milliseconds"></canvas>
+  <div class="tell" aria-live="polite"><div><h3 id="stepTitle"></h3><p id="stepText"></p><a id="stepLink" href="#"></a></div><pre id="stepData"></pre></div>
+</div></section>
+
+<section class="paper"><div class="in">
+  <h2>Break the phone's timing</h2>
+  <p>A phone's swing reaches the game late. The game has to see enough of it to know its direction, and then there is the network. Two decisions deal with that. The swing is <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/phone.rs#L3" data-anchor="//! top of the phone went, timed from when it began to move.">timed from when it began</a>. And the timing slider the player watches <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L882" data-anchor="Batting::Phone => PHONE_SWING + self.word,">runs ahead of the ball</a>, by 90 ms plus the delay the game has measured, so the player swings early without knowing it.</p>
+  <p>You might expect the first decision to be what saves the stroke. Take each away. Here 150 players each start a flick exactly as the slider reaches its line, so every miss belongs to the system or to chance.</p>
+  <div class="row">
+    <div class="field"><label for="usual">Usual delay, one way: <output id="usualOut"></output></label><input type="range" id="usual" min="0" max="300" step="10" value="100"></div>
+    <div class="field"><label for="uneven">Extra delay that comes and goes, on average: <output id="unevenOut"></output></label><input type="range" id="uneven" min="0" max="60" step="5" value="0"></div>
+    <div><label for="trialLevel">Level</label> <select id="trialLevel" style="width:auto"><option value="0">Easy</option><option value="1" selected>Medium</option><option value="2">Hard</option></select></div>
+  </div>
+  <table id="trials"><thead><tr><th scope="col">Design</th><th scope="col">When each swing was judged to be, in ms from the right moment</th><th scope="col" class="n">Missed</th><th scope="col" class="n">Spread</th></tr></thead><tbody id="rows"></tbody></table>
+  <p class="note">A dot is a swing that hit and a red cross is a miss. Spread is the width of the middle 80%. The game's own dots sit a little late because a flick starts slowly, and it <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/phone.rs#L36" data-anchor="const STIR: f32">counts from 1.5 radians a second</a>.</p>
+  <p id="lesson" aria-live="polite"></p>
+  <div class="row"><button class="main" id="sweep">Measure every delay up to 300 ms</button><span id="sweepSaid" aria-live="polite"></span></div>
+  <canvas id="curve" role="img" aria-label="Share of swings missed as the usual delay grows, for each design"></canvas>
+</div></section>
+
+<section><div class="in">
+  <h2>What this page leaves out</h2>
+  <ul class="plain">
+    <li>The batter here is right-handed and stays put. In the game you can <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/stance.rs#L71" data-anchor="pub fn nudge(&amp;mut self">step across or down the pitch</a>, and bat left-handed.</li>
+    <li>Choosing the length and line is my addition. In the game <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/delivery.rs#L239" data-anchor="let (length, line) = if rng.chance(difficulty.loose())">the bowler's habits decide</a>. "Best for the ball" is what the one button on Easy does.</li>
+    <li>The field is the one set for the first ball. In the game it <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/fielding.rs#L103" data-anchor="/// How far a fielder is drawn toward strokes">moves toward where you score</a>.</li>
+    <li>Soft strokes, and the last overs' extra yorkers, are in the port but have no control here.</li>
+    <li>The delays in the experiment are made up: a fixed part, plus an extra drawn from an exponential distribution. It assumes the game has measured the fixed part correctly. It leaves out the pairing of readings into messages and the <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/web.rs#L88" data-anchor="const MOST_LATE: f64">0.35 second limit</a> on how old a reading may be. It also leaves out the <a href="https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L541" data-anchor="fn settle(&amp;mut self, key: Key">second report of each swing</a>, which can change where a hit goes but cannot turn it into a miss.</li>
+    <li>The stadium, the players' bodies and the sound live in the client crate. None of them decides a ball.</li>
+  </ul>
+  <p><a href="BLOG.md">Read the post about it</a>, or see the <a href="https://github.com/andrewyao/lightcricket">source on GitHub</a>.</p>
+</div></section>
+
+<script type="application/json" id="anchors">{"https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L554":"pub fn fit(flight: &Flight","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L546":"pub fn late_window(flight","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L934":"fn off_the_middle(p: Vec2","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L891":"let room = spec.room * if soft","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L761":"let misread = normal(rng)","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L768":"let beaten = tolerance.beaten","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L254":"pub const ALL: [Stroke; 9]","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L579":"pub fn choose(flight","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L908":"// Anywhere in the window the bat finds","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/shot.rs#L521":"pub const QUICKEST: f32","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/phone.rs#L3":"//! top of the phone went, timed from when it began to move.","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L882":"Batting::Phone => PHONE_SWING + self.word,","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/phone.rs#L36":"const STIR: f32","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/stance.rs#L71":"pub fn nudge(&mut self","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/delivery.rs#L239":"let (length, line) = if rng.chance(difficulty.loose())","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/fielding.rs#L103":"/// How far a fielder is drawn toward strokes","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/web.rs#L88":"const MOST_LATE: f64","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L541":"fn settle(&mut self, key: Key","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/bat.html#L182":"window.addEventListener(\"deviceorientation\", read);","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/bat.html#L42":"swings (crates/client/src/phone.rs); this page only reports.","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/relay/src/index.js#L39":"export class Room {","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/link.rs#L288":"// A reading lost is not worth waiting for","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/link.rs#L70":"pub struct Link {","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/phone.rs#L236":"pub fn read(&mut self, r: Reading","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L205":"pub struct Session {","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/lib.rs#L1":"//! The game's rules and physics","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/frame.rs#L242":"pub fn build(","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/ios/LightCricket/BundleScheme.swift#L4":"/// Serves the bundled `web` folder","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/ios/LightCricket/Bridge.swift#L6":"final class Bridge","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/web.rs#L1200":"fn animate(app: Rc<RefCell<App>>","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/link.rs#L100":"/// 16 random bytes, in hex","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/phone.rs#L417":"pub fn pong(&mut self, sent","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L917":"marker: at(self.ball_time(now) + self.ahead() + self.sooner()),","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/bat.html#L142":"batch.push([e.timeStamp / 1000","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/link.rs#L291":"how.set_max_retransmits(0);","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/phone.rs#L288":"// Back to where it began to stir","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L525":"pressed: t + self.ahead() - self.credit(),","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/play.rs#L61":"pub fn play(","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L539":"/// Plays the phone's swing again as it turned out","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/web.rs#L605":"/// Tells the phone it felt the ball","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/ios/LightCricket/BundleScheme.swift#L8":"static let home = URL(","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/web.rs#L980":"key: Key::guided(across * 2.0 - 1.0","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L510":"(Phase::Ball, Input::Shot { key, soft })","https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/ios/LightCricket/Bridge.swift#L26":"bat.impactOccurred(intensity"}</script>
+<script id="port">
+// A port of crates/game/src/{ball,delivery,shot,umpire,fielding,play}.rs, and of the phone's part of
+// crates/client/src/{phone,session}.rs, for a right-handed batter who stays put.
+// Math.fround keeps the rounding of Rust's f32.
+const Port = (() => {
+  const f = Math.fround, clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x)), { sin, cos, atan2, PI } = Math;
+  const V = (x, y, z) => ({ x: f(x), y: f(y), z: f(z) });
+  const len = (v) => f(Math.sqrt(f(f(f(v.x * v.x) + f(v.y * v.y)) + f(v.z * v.z))));
+  const flat = (x, z) => Math.sqrt(x * x + z * z);
+
+  // PCG32, as in lightmath, so a seed here is the same ball as in the game.
+  class Rng {
+    constructor(seed) { this.inc = BigInt.asUintN(64, (0xda3e39cb94b95bdbn << 1n) | 1n); this.state = 0n; this.u32(); this.state = BigInt.asUintN(64, this.state + BigInt(seed)); this.u32(); }
+    u32() {
+      const old = this.state; this.state = BigInt.asUintN(64, old * 6364136223846793005n + this.inc);
+      const x = Number(BigInt.asUintN(32, ((old >> 18n) ^ old) >> 27n)), r = Number(old >> 59n);
+      return ((x >>> r) | (x << (-r & 31))) >>> 0;
+    }
+    unit() { return (this.u32() >>> 8) / 16777216; }
+    range(lo, hi) { return f(f(lo) + f(f(f(hi) - f(lo)) * this.unit())); }
+    chance(p) { return this.unit() < f(p); }
+    normal() { const a = Math.max(this.unit(), 1e-7), b = this.unit(); return f(f(Math.sqrt(f(-2 * f(Math.log(a))))) * f(cos(f(f(2 * PI) * b)))); }
+    pick(items, weights) {
+      let at = f(this.unit() * weights.reduce((a, w) => f(a + f(w)), 0));
+      for (let i = 0; i < items.length; i++) { if (at < f(weights[i])) return items[i]; at = f(at - f(weights[i])); }
+      return items.at(-1);
+    }
+  }
+
+  // ground.rs and ball.rs
+  const PITCH = 20.12, MID = PITCH / 2, HALF_WIDTH = f(1.525), ROPE = 65, STUMPS = 0.711, WICKET = 0.1143;
+  const RADIUS = f(0.036), DT = f(1 / 240), GRAVITY = f(9.81), DRAG = f(0.0069), ROLL_BELOW = f(0.7), STOPPED = f(0.08);
+  const ON_PITCH = { restitution: f(0.52), grip: f(0.88), roll: f(1.6) }, ON_GRASS = { restitution: f(0.38), grip: f(0.82), roll: f(1.5) };
+  const fromCentre = (p) => flat(p.x, p.z - MID);
+  const give = (x, z) => (Math.abs(x) <= HALF_WIDTH && z >= -1.5 && z <= PITCH + 1.5 ? ON_PITCH : ON_GRASS);
+  const ballAt = (pos, vel, more) => ({ pos: { ...pos }, vel: { ...vel }, drift: 0, turn: 0, bounces: 0, rolling: false, ...more });
+
+  function step(b) {
+    const p = b.pos, v = b.vel;
+    if (b.rolling) {
+      const speed = len(v), slow = f(f(give(p.x, p.z).roll * DT) + f(f(f(DRAG * speed) * speed) * DT)), k = f(Math.max(f(speed - slow), 0) / Math.max(speed, 1e-6));
+      v.x = f(v.x * k); v.y = f(v.y * k); v.z = f(v.z * k); p.x = f(p.x + f(v.x * DT)); p.y = f(p.y + f(v.y * DT)); p.z = f(p.z + f(v.z * DT));
+      return null;
+    }
+    const k = f(DRAG * len(v));
+    let ax = f(-f(v.x * k)); const ay = f(-GRAVITY - f(v.y * k)), az = f(-f(v.z * k));
+    if (b.bounces === 0) ax = f(ax + b.drift);
+    v.x = f(v.x + f(ax * DT)); v.y = f(v.y + f(ay * DT)); v.z = f(v.z + f(az * DT));
+    p.x = f(p.x + f(v.x * DT)); p.y = f(p.y + f(v.y * DT)); p.z = f(p.z + f(v.z * DT));
+    if (p.y >= RADIUS || v.y >= 0) return null;
+    const over = f(f(RADIUS - p.y) / -v.y);
+    p.x = f(p.x - f(v.x * over)); p.y = f(p.y - f(v.y * over)); p.z = f(p.z - f(v.z * over));
+    const g = give(p.x, p.z), up = f(-v.y * g.restitution);
+    v.x = f(v.x * g.grip); v.z = f(v.z * g.grip);
+    if (b.bounces === 0) v.x = f(v.x + b.turn);
+    b.bounces++;
+    const at = { ...p };
+    if (up < ROLL_BELOW) { v.y = 0; b.rolling = true; } else { v.y = up; p.x = f(p.x + f(v.x * over)); p.y = f(p.y + f(v.y * over)); p.z = f(p.z + f(v.z * over)); }
+    p.y = Math.max(p.y, RADIUS);
+    return at;
+  }
+
+  class Flight {
+    constructor(start, samples, bounces) { this.start = start; this.samples = samples; this.bounces = bounces; }
+    static fly(ball, start, most, stop) {
+      const samples = [{ ...ball.pos }], bounces = [], steps = Math.ceil(f(f(most) / DT));
+      start = f(start);
+      for (let i = 1; i <= steps; i++) {
+        const t = f(start + f(i * DT)), at = step(ball);
+        if (at) bounces.push([t, at]);
+        samples.push({ ...ball.pos });
+        if ((ball.rolling && len(ball.vel) < STOPPED) || stop(ball)) break;
+      }
+      return new Flight(start, samples, bounces);
+    }
+    time(i) { return f(this.start + f(i * DT)); }
+    get end() { return this.time(this.samples.length - 1); }
+    at(t) {
+      const n = this.samples.length - 1, x = Math.max(f(f(f(t) - this.start) / DT), 0), i = Math.min(Math.floor(x), n), a = this.samples[i], b = this.samples[Math.min(i + 1, n)], s = f(x - i), r = f(1 - s);
+      return { x: f(f(a.x * r) + f(b.x * s)), y: f(f(a.y * r) + f(b.y * s)), z: f(f(a.z * r) + f(b.z * s)) };
+    }
+    vel(t) { const h = f(DT / 2), a = this.at(f(f(t) + h)), b = this.at(f(f(t) - h)); return V(f(a.x - b.x) / DT, f(a.y - b.y) / DT, f(a.z - b.z) / DT); }
+    crossing(z, after) {
+      z = f(z);
+      for (let i = Math.max(1, Math.ceil(f(f(f(after) - this.start) / DT))); i < this.samples.length; i++) {
+        const a = this.samples[i - 1].z, b = this.samples[i].z;
+        if (a > z && b <= z) return f(this.time(i - 1) + f(f(DT * f(a - z)) / f(a - b)));
+      }
+      return null;
+    }
+    firstBounce(after) { return this.bounces.find(([t]) => t > after) ?? null; }
+    then(t, rest) {
+      const keep = Math.min(Math.floor(f(f(t - this.start) / DT)) + 1, this.samples.length), start = this.time(keep - 1), shift = f(start - rest.start);
+      return new Flight(this.start, [...this.samples.slice(0, keep), ...rest.samples.slice(1)], [...this.bounces.filter(([b]) => b <= start), ...rest.bounces.map(([b, p]) => [f(b + shift), p])]);
+    }
+  }
+
+  // difficulty.rs
+  const LEVELS = [
+    { name: "Easy", window: 0.3, reach: 0.3, sigma: 0.03, misread: 0.014, sweet: 0.1, beaten: 0.02, perfect: 0.014, manner: 0, pace: 0.8, loose: 0.35, movement: 0.4, skill: { pace: 0.85, hands: 0.75 } },
+    { name: "Medium", window: 0.2, reach: 0.2, sigma: 0.06, misread: 0.022, sweet: 0.07, beaten: 0.05, perfect: 0.008, manner: 0.5, pace: 0.9, loose: 0.2, movement: 0.8, skill: { pace: 0.93, hands: 0.88 } },
+    { name: "Hard", window: 0.12, reach: 0.12, sigma: 0.1, misread: 0.024, sweet: 0.05, beaten: 0.07, perfect: 0.004, manner: 1, pace: 1, loose: 0.1, movement: 1.2, skill: { pace: 1, hands: 1 } },
+  ];
+
+  // delivery.rs
+  const LENGTHS = ["Yorker", "Full", "Good", "Short", "Bouncer"], LINES = ["WideOff", "Off", "Middle", "Leg"];
+  const PITCHES = { pace: { Yorker: [0.7, 1.5], Full: [2, 3.5], Good: [4, 6.5], Short: [7, 9], Bouncer: [9.5, 11.5] }, spin: { Yorker: [0.7, 1.5], Full: [1.8, 3], Good: [3, 5], Short: [5.5, 7], Bouncer: [5.5, 7] } };
+  const ACROSS = { WideOff: [-0.6, -0.4], Off: [-0.25, -0.1], Middle: [-0.05, 0.05], Leg: [0.08, 0.2] };
+  const RELEASE = { pace: V(-0.25, 2.2, 18.8), spin: V(-0.3, 1.95, 19.1) }, KEEPER_Z = -12;
+  const ATTACK = [
+    { name: "Opening quick", kind: "pace", kmh: [136, 148], swing: 1, away: 0.8, seam: 0.3, turn: 0, turnAway: 0, lengths: [0.1, 0.2, 0.45, 0.15, 0.1], lines: [0.2, 0.5, 0.2, 0.1], slower: 0.05 },
+    { name: "Swing bowler", kind: "pace", kmh: [122, 134], swing: 1.8, away: 0.55, seam: 0.15, turn: 0, turnAway: 0, lengths: [0.12, 0.38, 0.35, 0.12, 0.03], lines: [0.15, 0.45, 0.25, 0.15], slower: 0.1 },
+    { name: "Seamer", kind: "pace", kmh: [128, 138], swing: 0.4, away: 0.5, seam: 0.6, turn: 0, turnAway: 0, lengths: [0.08, 0.15, 0.55, 0.17, 0.05], lines: [0.15, 0.55, 0.2, 0.1], slower: 0.1 },
+    { name: "Off-spinner", kind: "spin", kmh: [80, 90], swing: 0.3, away: 0.5, seam: 0, turn: 0.8, turnAway: 0.1, lengths: [0.03, 0.35, 0.5, 0.12, 0], lines: [0.1, 0.45, 0.3, 0.15], slower: 0 },
+    { name: "Leg-spinner", kind: "spin", kmh: [74, 86], swing: 0.3, away: 0.5, seam: 0, turn: 1.1, turnAway: 0.75, lengths: [0.05, 0.3, 0.4, 0.25, 0], lines: [0.15, 0.35, 0.3, 0.2], slower: 0 },
+  ];
+  const LOOSE = [["Full", "Off"], ["Short", "WideOff"], ["Full", "Leg"]], LOOSE_ODDS = [0.45, 0.3, 0.25];
+
+  const launch = (speed, yaw, pitch) => { const cp = f(cos(pitch)); return V(f(f(sin(yaw)) * cp) * speed, -f(sin(pitch)) * speed, f(-f(cos(yaw)) * cp) * speed); };
+  function landing(from, speed, yaw, pitch, drift) {
+    const b = ballAt(from, launch(speed, yaw, pitch), { drift });
+    for (let i = 0; i < 2000; i++) { const at = step(b); if (at) return at; }
+    return b.pos;
+  }
+  function aim(from, bx, bz, speed, drift, turn) {
+    const dx = f(bx - from.x), dz = f(bz - from.z), H = f(1e-3);
+    let yaw = f(atan2(dx, -dz)), pitch = f(atan2(from.y, f(flat(dx, dz))));
+    for (let i = 0; i < 16; i++) {
+      const at = landing(from, speed, yaw, pitch, drift), ex = f(bx - at.x), ez = f(bz - at.z);
+      if (flat(ex, ez) < 5e-4) break;
+      const y = landing(from, speed, f(yaw + H), pitch, drift), p = landing(from, speed, yaw, f(pitch + H), drift);
+      const yx = f(f(y.x - at.x) / H), yz = f(f(y.z - at.z) / H), px = f(f(p.x - at.x) / H), pz = f(f(p.z - at.z) / H), det = f(f(yx * pz) - f(px * yz));
+      if (Math.abs(det) < 1e-9) break;
+      yaw = f(yaw + clamp(f(f(f(ex * pz) - f(px * ez)) / det), f(-0.05), f(0.05)));
+      pitch = f(pitch + clamp(f(f(f(yx * ez) - f(ex * yz)) / det), f(-0.05), f(0.05)));
+    }
+    return ballAt(from, launch(speed, yaw, pitch), { drift, turn });
+  }
+  // `want` names the length and line. The game always draws them.
+  function bowl(rng, level, style, death = false, want = null) {
+    const L = LEVELS[level], s = ATTACK[style];
+    let length, line;
+    if (want) ({ length, line } = want);
+    else if (rng.chance(L.loose)) [length, line] = rng.pick(LOOSE, LOOSE_ODDS);
+    else { length = rng.pick(LENGTHS, s.lengths.map((w, i) => (death && i === 0 ? f(f(w) + f(0.3)) : w))); line = rng.pick(LINES, s.lines); }
+    const share = s.kind === "pace" ? f(L.pace) : f(1 - f(f(1 - f(L.pace)) * f(0.4)));
+    const change = rng.chance(f(f(s.slower) + (death ? f(0.15) : 0))) ? f(0.8) : 1;
+    const kmh = f(f(rng.range(...s.kmh) * share) * change), either = (away) => (rng.chance(away) ? -1 : 1);
+    let swing = f(f(rng.range(0.4, 1.6) * f(s.swing)) * f(L.movement)); swing *= either(s.away);
+    let turn;
+    if (s.kind === "pace") turn = f(f(f(rng.normal() * f(0.4)) * f(s.seam)) * f(L.movement));
+    else { turn = f(f(rng.range(0.6, 1.1) * f(s.turn)) * f(L.movement)); turn *= either(s.turnAway); }
+    const bx = rng.range(...ACROSS[line]), bz = rng.range(...PITCHES[s.kind][length]);
+    const ball = aim(RELEASE[s.kind], bx, bz, f(kmh / f(3.6)), swing, turn), first = { pos: { ...ball.pos }, vel: { ...ball.vel }, drift: swing, turn };
+    return { style, kind: s.kind, length, line, kmh, ball: first, flight: Flight.fly(ball, 0, 3, (b) => b.pos.z < KEEPER_Z) };
+  }
+
+  // shot.rs
+  const drive = (x, z, yaw, lead, bat_speed = 31) => ({ contact_z: z, bat: [[x, 0.05], [x, 0.45], [x, 0.85]], yaw, loft: 0.12, bat_speed, lead, room: 1, lengths: [0.55, 1, 0.78, 0.6] });
+  const STROKES = {
+    StraightDrive: drive(-0.04, 2, 0, 0.138, 32), OffDrive: drive(-0.15, 1.95, -0.3, 0.14), OnDrive: drive(0.09, 1.9, 0.45, 0.14), CoverDrive: drive(-0.32, 1.85, -0.75, 0.135),
+    SquareDrive: { contact_z: 1.6, bat: [[-0.8, 0.15], [-0.5, 0.45], [-0.24, 0.75]], yaw: -1.3, loft: 0.084, bat_speed: 30, lead: 0.125, room: 1.3, lengths: [0.6, 1, 0.95, 0.75] },
+    Sweep: { contact_z: 1.85, bat: [[-0.15, 0.1], [0.3, 0.22], [0.75, 0.42]], yaw: 1.75, loft: 0.096, bat_speed: 25, lead: 0.125, room: 1.4, lengths: [0.6, 0.9, 0.85, 0.7] },
+    Pull: { contact_z: 1.5, bat: [[-0.5, 1.15], [0.3, 1.05], [0.85, 0.6]], yaw: 1.5, loft: 0.22, bat_speed: 32, lead: 0.125, room: 1.5, lengths: [0.5, 0.6, 0.85, 1] },
+    SquareCut: { contact_z: 1.2, bat: [[-1.2, 0.5], [-0.8, 0.78], [-0.21, 1.05]], yaw: -1.65, loft: 0.06, bat_speed: 29, lead: 0.115, room: 1.5, lengths: [0.5, 0.65, 0.85, 1] },
+    Hook: { contact_z: 1.3, bat: [[-0.55, 1.6], [0.1, 1.5], [0.7, 1.3]], yaw: 2.2, loft: 0.4, bat_speed: 31, lead: 0.115, room: 1.5, lengths: [0.5, 0.55, 0.75, 1] },
+  };
+  const ALL = Object.keys(STROKES), pulls = (s) => s === "Sweep" || s === "Pull" || s === "Hook";
+  const FULL = { power: 1, face: 0, flat: null };
+  const GUIDED_MOST = 80, STRAIGHT = 0.5, NEAR = 0.6, FLAT = 0.6, SQUARE = 0.95, OVER_LOFT = 0.4, SWEEPABLE = 100 / 3.6, PITCHED_AT = [1, 2.6, 5, 8.5];
+  const SOFT_POWER = 0.35, SOFT_LOFT = 0.2, SOFT_ROOM = 1.5, SOFT_MISREAD = 0.6, FIRM = 0.9, SQUARE_FACE = 0.12, WILD = 3, TURNED = 1.5, WRONG_HEIGHT = 3;
+  const UPRIGHT_AT = 0.1, LEVEL_AT = 1.1, NEAR_ENOUGH = 0.5, WHOLLY_WRONG = 0.9;
+  const QUICKEST = 0.05, DEEPER = 0.5, CUT_WIDTH = 0.18, LINE_SECONDS = 0.1, FACE = 0.09, EDGE = 0.045, BEATEN = 0.09, TOO_EARLY_OR_LATE = 0.16, EDGED_TIMING = 0.3;
+  const TIMING_TURN = 5, TIMING_LIFT = 2.5, AIM_TURN = 3, AIM_MOST = 0.45, AIM_SPREAD = 0.14, SOUR = 0.86, SLOT_LIFT = 0.5, GOES_OVER = 0.45, EARLY_LIFT = 0.7, EARLY_MOST = 0.2;
+  const BALL_SHARE = 0.11, BAT_SHARE = 1.11, EDGE_SPEED = 0.78, GLANCE_SPREAD = 0.14, EDGE_LIFT = 0.06, BEATEN_BASE = 0.4, BEATEN_MOVED = 3, BEATEN_LENGTH = 2, QUICK_RELEASE = 140 / 3.6, QUICK_ON = 33;
+  const SIX_LOFTS = [0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8], SIX_CLEARS = 4;
+
+  // A key is "left", "right", "straight" or "any", or a swing { left: degrees, long }.
+  const radians = (k) => f(k.left * PI / 180), rust = (x) => Math.sign(x) * Math.round(Math.abs(x));
+  const guided = (across) => { const left = rust(f(-clamp(across, -1, 1) * GUIDED_MOST)); return { left, long: radians({ left }) > FLAT }; };
+  function swing(key) {
+    if (typeof key === "string") return null;
+    const leg = radians(key);
+    return leg > FLAT ? (key.long ? "pull" : "nudge") : key.long ? (leg < -SQUARE ? "over" : "lofted") : "drive";
+  }
+  const lofts = (key) => ["over", "lofted"].includes(swing(key));
+  function strokes(key) {
+    const w = swing(key);
+    return ALL.filter((s) => {
+      const yaw = STROKES[s].yaw;
+      if (key === "left") return yaw >= 0; if (key === "right") return yaw <= 0; if (key === "straight") return Math.abs(yaw) <= STRAIGHT; if (key === "any") return true;
+      if (w === "pull") return pulls(s) || s === "OnDrive"; if (w === "nudge") return (pulls(s) && s !== "Hook") || s === "OnDrive";
+      return !pulls(s) && f(Math.abs(f(f(yaw) - radians(key)))) <= f(NEAR);
+    });
+  }
+  const spares = (key, s) => ({ pull: s !== "Pull" && s !== "Hook", nudge: s !== "Sweep" && s !== "OnDrive", over: s !== "SquareCut" })[swing(key)] ?? false;
+  function suitsLength(spec, z) {
+    const k = PITCHED_AT.filter((p) => p <= z).length;
+    return k === 0 ? spec.lengths[0] : k === 4 ? spec.lengths[3] : spec.lengths[k - 1] + (spec.lengths[k] - spec.lengths[k - 1]) * (z - PITCHED_AT[k - 1]) / (PITCHED_AT[k] - PITCHED_AT[k - 1]);
+  }
+  const releaseSpeed = ({ samples: [a, b] }) => Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2) / DT;
+  const suits = (s, flight) => s !== "Sweep" || releaseSpeed(flight) < SWEEPABLE;
+
+  // How far a point lies from the line the bat's middle sweeps, past the face, and whether on its outside.
+  function offTheMiddle(px, py, bat) {
+    let best = null;
+    for (let i = 0; i < 2; i++) {
+      const [ax, ay] = bat[i], [bx, by] = bat[i + 1], ux = bx - ax, uy = by - ay, t = clamp(((px - ax) * ux + (py - ay) * uy) / (ux * ux + uy * uy), 0, 1), dx = px - (ax + ux * t), dy = py - (ay + uy * t);
+      const miss = Math.max(Math.hypot(dx, dy) - FACE, 0), outside = Math.abs(uy) > Math.abs(ux) ? dx < 0 : dy > 0;
+      if (!best || miss < best.miss) best = { miss, outside };
+    }
+    return best;
+  }
+  function reachable(flight, s) {
+    const z = STROKES[s].contact_z, cross = flight.crossing(z, 0);
+    return cross === null ? null : [cross, flight.crossing(z - DEEPER, 0) ?? cross];
+  }
+  function fit(flight, s) {
+    const spec = STROKES[s], cross = flight.crossing(spec.contact_z, 0);
+    if (cross === null) return null;
+    const p = flight.at(cross);
+    if (s === "SquareCut" && p.x > -CUT_WIDTH) return null;
+    return { s, at: f(cross - f(spec.lead)), miss: offTheMiddle(p.x, p.y, spec.bat).miss };
+  }
+  const fits = (d, key) => { d.fits ??= Object.fromEntries(ALL.map((s) => [s, suits(s, d.flight) ? fit(d.flight, s) : null])); return strokes(key).map((s) => d.fits[s]).filter(Boolean); };
+  const least = (a, by) => a.reduce((m, x) => (m === null || by(x) < by(m) ? x : m), null);
+  // The moment to press, and the stroke that ball asks for.
+  const ideal = (d, key = "any") => least(fits(d, key), (x) => x.miss);
+  function choose(d, shot, T) {
+    const room = (s) => STROKES[s].room * (shot.soft ? SOFT_ROOM : 1), all = fits(d, shot.key), near = all.filter((x) => x.miss <= T.reach * room(x.s)), meant = near.filter((x) => !spares(shot.key, x.s));
+    return (least(meant.length ? meant : near, (x) => Math.abs(shot.pressed - x.at) + x.miss * LINE_SECONDS) ?? least(all, (x) => x.miss))?.s ?? "StraightDrive";
+  }
+  function lateWindow(d, s, window) { const r = reachable(d.flight, s); return Math.min(window, STROKES[s].lead - QUICKEST + (r ? r[1] - r[0] : 0)); }
+  function meetsAt(d, shot, T) {
+    const r = reachable(d.flight, choose(d, shot, T)), down = shot.pressed + QUICKEST;
+    return r && down <= r[1] ? Math.max(down, r[0]) : null;
+  }
+
+  function contact(m) {
+    const timely = 1 - (m.error / TOO_EARLY_OR_LATE) ** 2;
+    if (timely <= 0 || m.off > BEATEN) return null;
+    if (m.off > EDGE || timely < EDGED_TIMING) return { edged: true, outside: m.outside };
+    return { edged: false, quality: timely * (1 - 0.6 * m.off / EDGE) };
+  }
+  function attempt(d, shot, s, T, misread) {
+    const { flight } = d, base = STROKES[s], swung = typeof shot.key !== "string";
+    const spec = { ...base, yaw: (swung ? radians(shot.key) : base.yaw) + shot.how.face, loft: base.loft + (lofts(shot.key) ? OVER_LOFT : 0) };
+    const down = shot.pressed + base.lead, r = reachable(flight, s);
+    if (!r) return { timing: { error: Infinity, miss: Infinity }, at: down, point: V(0, 0, 0), m: { spec, pitched: 3, incoming: V(0, 0, -1), early: 0, sweet: 1 }, best: null };
+    const [cross, deepest] = r, meets = clamp(f(f(shot.pressed) + f(QUICKEST)), cross, deepest), i = Math.floor(f(f(meets - flight.start) / DT)), at = flight.time(i), point = flight.samples[i];
+    const { miss, outside } = offTheMiddle(point.x, point.y, spec.bat), room = spec.room * (shot.soft ? SOFT_ROOM : 1), window = T.window * room, error = down - cross, short = Math.max(miss - T.reach * room, 0), bounce = flight.firstBounce(0);
+    const late = lateWindow(d, s, window);
+    const m = {
+      spec, soft: shot.soft, power: shot.soft ? SOFT_POWER : Math.min(shot.how.power, 1), aimed: swung, off: short + Math.abs(misread), early: error, sweet: Math.exp(-((error / T.sweet) ** 2)), pitched: bounce ? bounce[1].z : 3,
+      outside: short > 0 ? outside : misread < 0, incoming: flight.vel(at), error: error > 0 ? Math.max(error - late, 0) : Math.min(error + window, 0),
+    };
+    const past = shot.pressed + QUICKEST > deepest + DT;
+    return { timing: { error, miss, window, late, reach: T.reach * room }, at, point, m, past, cross, deepest, best: past ? null : contact(m) };
+  }
+  const toWorld = (yaw, loft, speed) => V(sin(yaw) * cos(loft) * speed, sin(loft) * speed, cos(yaw) * cos(loft) * speed);
+  function exit(m, c, rng, sigma) {
+    const vIn = len(m.incoming), draw = (sd) => rng.normal() * sd;
+    let speed, yaw, loft;
+    if (c.edged) {
+      const glance = 0.12 + Math.abs(draw(GLANCE_SPREAD));
+      speed = EDGE_SPEED * vIn; yaw = PI + (c.outside ? glance : -glance * 1.5); loft = Math.asin(m.incoming.y / Math.max(vIn, 1e-3)) + 0.04 + draw(EDGE_LIFT);
+    } else {
+      const suit = suitsLength(m.spec, m.pitched), power = m.power * (SOUR + (1 - SOUR) * m.sweet) * suit, slot = m.sweet * clamp((suit - 0.85) / 0.15, 0, 1);
+      const over = Math.abs(draw(1)) < slot * GOES_OVER ? SLOT_LIFT * clamp(0.85 + 0.15 * draw(1), 0.6, 1.2) : 0;
+      const full = (BALL_SHARE * vIn + BAT_SHARE * m.spec.bat_speed * power) * (0.35 + 0.65 * c.quality), turn = m.aimed ? 0 : clamp(m.early * AIM_TURN, -AIM_MOST, AIM_MOST);
+      speed = full * (1 + draw(sigma)); yaw = m.spec.yaw - turn - m.error * TIMING_TURN + draw(AIM_SPREAD);
+      loft = m.spec.loft * (m.soft ? SOFT_LOFT : 1) + over + clamp(-m.early, 0, EARLY_MOST) * EARLY_LIFT - m.error * TIMING_LIFT + draw(sigma * 0.25);
+    }
+    return toWorld(yaw, loft, Math.max(speed, 0.5));
+  }
+  function clears(from, vel) {
+    const fl = Flight.fly(ballAt(from, vel), 0, 8, (b) => fromCentre(b.pos) > ROPE || (b.pos.y < 0.5 && b.vel.y < 0)), end = fl.samples.at(-1);
+    return !fl.bounces.length && fromCentre(end) > ROPE && end.y > SIX_CLEARS;
+  }
+  function six(m, from, rng) {
+    const yaw = m.spec.yaw + rng.normal() * AIM_SPREAD * 0.5, full = BALL_SHARE * len(m.incoming) + BAT_SHARE * m.spec.bat_speed;
+    for (const boost of [1, 1.1, 1.2, 1.35, 1.5]) for (const loft of SIX_LOFTS) { const vel = toWorld(yaw, loft, full * boost); if (clears(from, vel)) return vel; }
+    return toWorld(yaw, 0.7, full * 1.5);
+  }
+  // How far across the ball has moved from the line it was on when it pitched.
+  function moved(fl, at) {
+    const from = fl.samples[0], [t, p] = fl.firstBounce(0) ?? [at, fl.at(at)], half = fl.at(t * 0.5);
+    const swung = Math.abs(p.x - (from.x + (half.x - from.x) * (p.z - from.z) / Math.min(half.z - from.z, -1e-3))), before = fl.vel(t - 0.02), off = fl.at(at);
+    return 0.5 * swung + Math.abs(off.x - (p.x + before.x / Math.min(before.z, -1e-3) * (off.z - p.z)));
+  }
+  function stroke(d, shot, T, rng) {
+    const { power, face, flat: level } = shot.how, how = { power: 1 + (power - 1) * T.manner, face: face * T.manner, flat: T.manner > 0 ? level : null };
+    shot = { ...shot, how };
+    const best = ideal(d), sure_line = best && !shot.soft && how.power >= FIRM && Math.abs(how.face) <= SQUARE_FACE && strokes(shot.key).includes(best.s) && !spares(shot.key, best.s) && Math.abs(f(f(shot.pressed) - best.at)) <= f(T.perfect);
+    const s = sure_line ? best.s : choose(d, shot, T), sure = attempt(d, shot, s, T, 0);
+    const asks = clamp((sure.point.y - UPRIGHT_AT) / (LEVEL_AT - UPRIGHT_AT), 0, 1), unfit = how.flat === null ? 0 : clamp((Math.abs(how.flat - asks) - NEAR_ENOUGH) / (WHOLLY_WRONG - NEAR_ENOUGH), 0, 1) * T.manner;
+    if (sure_line && unfit === 0 && sure.best && !sure.best.edged) return { ...sure, stroke: s, perfect: true, misread: 0, chance: 0, hit: { ...sure.best, at: sure.at, point: sure.point, vel: six(sure.m, sure.point, rng) } };
+    const wild = (shot.soft ? SOFT_MISREAD : Math.max(how.power, 1) ** WILD) * (1 + TURNED * Math.abs(how.face)) * (1 + WRONG_HEIGHT * unfit);
+    const misread = rng.normal() * T.misread * clamp(releaseSpeed(d.flight) / QUICK_RELEASE, 0.5, 1.1) * wild, a = attempt(d, shot, s, T, misread);
+    const wrong = 1 - suitsLength(a.m.spec, a.m.pitched), late = moved(d.flight, a.at) * len(a.m.incoming) / QUICK_ON, chance = T.beaten * (BEATEN_BASE + BEATEN_MOVED * late + BEATEN_LENGTH * wrong) * wild;
+    const beaten = a.best ? rng.chance(chance) : false;
+    return { ...a, stroke: s, perfect: false, misread, chance, beaten, hit: a.best && !beaten ? { ...a.best, at: a.at, point: a.point, vel: exit(a.m, a.best, rng, T.sigma) } : null };
+  }
+
+  // umpire.rs
+  function hitsStumps(fl, after) { const t = fl.crossing(0, after); if (t === null) return null; const p = fl.at(t); return Math.abs(p.x) <= WICKET + RADIUS && p.y <= STUMPS + RADIUS * 0.5 ? t : null; }
+  function hitsPads(fl) {
+    const i = fl.samples.findIndex((p) => p.x >= -RADIUS && p.x <= 0.42 + RADIUS && p.y >= 0 && p.y <= 0.9 + RADIUS && p.z >= 0.55 && p.z <= 1.75);
+    return i < 0 ? null : fl.time(i);
+  }
+  function lbw(fl, struck, offered) {
+    const line = WICKET + RADIUS, b = fl.firstBounce(0), x = fl.at(struck).x;
+    if ((b && b[0] < struck && b[1].x > line) || x > line || (x < -line && offered)) return false;
+    return hitsStumps(fl, struck) !== null;
+  }
+
+  // fielding.rs: the field for the first overs, before it moves to where the runs go.
+  const man = (name, x, z, role = "field") => ({ name, x, z, role });
+  const FIELDS = {
+    pace: [man("keeper", -0.4, -13, "keeper"), man("first slip", -1.9, -13.6), man("second slip", -3.5, -13.8), man("point", -20, 1), man("cover", -20, 14), man("mid-off", -8, 28), man("mid-on", 8, 28), man("midwicket", 21, 15), man("deep square leg", 50, 2), man("fine leg", 16, -45), man("bowler", -1.2, 14.5, "bowler")],
+    spin: [man("keeper", -0.35, -1.1, "keeper"), man("slip", -1.4, -2.4), man("deep cover", -44, 36), man("point", -19, 2), man("cover", -19, 15), man("mid-off", -9, 28), man("mid-on", 9, 28), man("midwicket", 20, 16), man("deep square leg", 50, 0), man("long-on", 16, 62), man("bowler", -1, 16.5, "bowler")],
+  };
+  const MOVES = { keeper: [0.12, 4, 0.9], bowler: [0.45, 6, 1.2], field: [0.3, 7.5, 1.5] };
+  function runTime(far, top) { const up = top * top / 10; return far < up ? Math.sqrt(2 * far / 5) : top / 5 + (far - up) / top; }
+  function field(fl, hit, men, skill, rng) {
+    const need = (m, p, reach) => f(f(MOVES[m.role][0]) + runTime(Math.max(flat(p.x - m.x, p.z - m.z) - reach, 0), MOVES[m.role][1] * skill.pace)), tried = new Set(), dropped = [], landing = fl.firstBounce(hit)?.[0] ?? Infinity;
+    const stopped = (by, p, since, at) => {
+      const total = since + Math.min(0.5 + 0.06 * flat(p.x - men[by].x, p.z - men[by].z), 1.4) + Math.min(flat(p.x, p.z), flat(p.x, p.z - PITCH)) / 28 + 0.2;
+      return { end: "fielded", by, at, p, dropped, runs: total < 3.6 ? 0 : Math.min(1 + Math.floor((total - 3.6) / 3), 3) };
+    };
+    for (let i = Math.ceil(f(f(f(hit) - fl.start) / DT)); i < fl.samples.length; i++) {
+      const t = fl.time(i), p = fl.samples[i], since = f(t - f(hit)), landed = landing <= t;
+      if (fromCentre(p) > ROPE) return { end: landed ? "four" : "six", at: t, p, dropped };
+      if (!landed) {
+        for (let k = 0; k < men.length; k++) {
+          const m = men[k];
+          if (tried.has(k) || p.y > (m.role === "keeper" ? 2.2 : 2.7) || p.y < 0.3 || need(m, p, MOVES[m.role][2]) > since) continue;
+          tried.add(k);
+          const sure = ((flat(p.x - m.x, p.z - m.z) < 0.7 ? 0.96 : 0.78) - (len(fl.vel(t)) > 30 ? 0.2 : 0)) * (m.role === "bowler" ? 0.4 : 1);
+          if (rng.chance(sure * skill.hands)) return { end: "caught", by: k, at: t, p, dropped };
+          dropped.push(k);
+        }
+      } else if (p.y < 1) {
+        const k = least(men.map((m, k) => k).filter((k) => need(men[k], p, 0.8) <= since), (k) => need(men[k], p, 0.8));
+        if (k !== null) return stopped(k, p, since, t);
+      }
+    }
+    const p = fl.samples.at(-1), [k, t] = least(men.map((m, k) => [k, Math.max(hit + need(m, p, 0.8), fl.end)]), (x) => x[1]);
+    return stopped(k, p, t - hit, t);
+  }
+
+  // play.rs: one ball, start to finish.
+  function deflected(fl, t, rng) {
+    const i = Math.min(Math.floor(f(f(t - fl.start) / DT)), fl.samples.length - 1), v = fl.vel(fl.time(i)), vel = V(rng.range(-1.5, 1.5), Math.abs(v.y) * 0.2 + 0.6, -v.z * 0.12);
+    return Flight.fly(ballAt(fl.samples[i], vel, { bounces: 1 }), fl.time(i), 4, () => false);
+  }
+  function play(d, shot, level, rng) {
+    const T = LEVELS[level], { flight } = d, s = shot && stroke(d, shot, T, rng), hit = s?.hit, r = { shot, s, path: flight, bat: null, pads: null, stumps: null, outcome: "0", fate: null };
+    if (hit) {
+      const off = Flight.fly(ballAt(hit.point, hit.vel, { bounces: 1 }), hit.at, 15, (b) => fromCentre(b.pos) > ROPE + 3);
+      r.bat = hit.at; r.off = off; r.stumps = hitsStumps(off, hit.at);
+      if (r.stumps !== null) { r.path = flight.then(hit.at, off.then(r.stumps, deflected(off, r.stumps, rng))); r.outcome = "Bowled"; return r; }
+      const x = (r.fate = field(off, hit.at, FIELDS[d.kind], T.skill, rng));
+      r.outcome = { caught: "Caught" + x.by, four: "4", six: "6", fielded: String(x.runs) }[x.end];
+      const keep = x.end === "four" || x.end === "six" ? off : new Flight(off.start, off.samples.slice(0, Math.floor(f(f(x.at - off.start) / DT)) + 1), off.bounces.filter(([b]) => b <= x.at));
+      r.path = flight.then(hit.at, keep);
+    } else if ((r.pads = hitsPads(flight)) !== null) { r.outcome = lbw(flight, r.pads, !!shot) ? "LBW" : "0"; r.path = flight.then(r.pads, deflected(flight, r.pads, rng)); }
+    else if ((r.stumps = hitsStumps(flight, 0)) !== null) { r.outcome = "Bowled"; r.path = flight.then(r.stumps, deflected(flight, r.stumps, rng)); }
+    return r;
+  }
+
+  // phone.rs
+  const STIR = 1.5, QUICK = 5, GENTLE = 7, HARD = 10, TOO_HARD = 16, POWER = [[GENTLE, 0.8], [10, 1], [TOO_HARD, 1], [22, 1.2]], STEADY = 0.04, ROLLS = 20, MOST_TURNED = 25, LEAST = 0.5, DECIDE = 0.18, EARLY = 0.09, PLAIN = [15, 60], RISE = 0.3, FLAT_TO_LEG = 35, REST = 0.25, KEPT = 0.5, UPRIGHT = 0.5, WIDEST = 105;
+  const qmul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+  const about = (axis, deg) => { const h = deg * PI / 360, q = [0, 0, 0, cos(h)]; q[axis] = sin(h); return q; };
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], size = (a) => Math.sqrt(dot(a, a)), angle = (a, b) => Math.acos(clamp(dot(a, b) / (size(a) * size(b)), -1, 1));
+  const speed = (a, b) => (b.at > a.at ? angle(a.tip, b.tip) / (b.at - a.at) : 0);
+  class Phone {
+    constructor() { this.straight = null; this.been = []; this.making = null; this.tired = false; this.stirred = 0; }
+    aim() { const [x, y] = this.been.at(-1).tip, l = Math.hypot(x, y); if (l < 0.3) return false; this.straight = [x / l, y / l, 0]; return true; }
+    lifting(tip) {
+      const last = this.been.at(-1), s = this.straight; if (!last) return false;
+      const went = sub(tip, last.tip), ahead = dot(went, s), across = went[0] * -s[1] + went[1] * s[0], upright = Math.hypot(ahead, went[2]) > Math.abs(across);
+      const begins = upright && (ahead < 0 ? went[2] > 0 || tip[2] < 0 : went[2] > 0 && dot(tip, s) > 0), before = this.been.at(-2);
+      return begins || (last.lifted && (ahead < 0 || went[2] > 0) && !!before && dot(sub(last.tip, before.tip), went) > 0);
+    }
+    read(at, alpha, beta, gamma) {
+      if (this.been.length && this.been.at(-1).at >= at) return null;
+      const held = qmul(qmul(about(2, alpha), about(0, beta)), about(1, gamma)), tip = qmul(qmul(held, [0, 1, 0, 0]), [-held[0], -held[1], -held[2], held[3]]).slice(0, 3);
+      const now = { at, tip, held, lifted: this.straight ? this.lifting(tip) : false }, last = this.been.at(-1);
+      this.been.push(now); while (this.been[0].at < at - KEPT) this.been.shift();
+      if (!this.straight) return null;
+      const fast = last ? speed(last, now) : 0;
+      if (fast >= STIR) this.stirred = at; else if (this.tired && at - this.stirred >= REST) this.tired = false;
+      const m = this.making;
+      if (m) {
+        const before = this.been.findLast((p) => at - p.at >= STEADY);
+        m.pace = Math.max(m.pace, before ? speed(before, now) : 0); m.peak = Math.max(m.peak, fast); m.lowest = Math.min(m.lowest, tip[2]);
+        if (fast < STIR || at - m.at >= DECIDE) { this.making = null; this.tired = true; return this.struck(m, tip, true); }
+        if (m.told) return null;
+        const s = this.struck(m, tip, false), round = s ? Math.abs(s.key.left) : 0;
+        if (!s || !(at - m.at >= EARLY || round <= PLAIN[0] || round >= PLAIN[1])) return null;
+        m.told = true; return s;
+      }
+      if (this.tired || fast < QUICK || now.lifted) return null;
+      let start = this.been.length - 1, peak = 0;
+      while (start > 0) { const s = speed(this.been[start - 1], this.been[start]); if (s < STIR || this.been[start].lifted) break; peak = Math.max(peak, s); start--; }
+      this.making = { from: this.been[start].tip, at: this.been[start].at, peak, pace: 0, lowest: Math.min(...this.been.slice(start).map((p) => p.tip[2])), told: false };
+      return null;
+    }
+    struck(m, tip, settled) {
+      if (angle(m.from, tip) < LEAST) return null;
+      const chord = sub(tip, m.from), s = this.straight, across = chord[0] * -s[1] + chord[1] * s[0]; let ahead = dot(chord, s);
+      if (Math.abs(across) < UPRIGHT * Math.hypot(ahead, chord[2])) ahead = Math.abs(ahead);
+      const left = Math.hypot(ahead, across) < 0.05 ? 0 : clamp(atan2(across, ahead) * 180 / PI, -WIDEST, WIDEST), level = Math.abs(across) / Math.max(size(chord), 1e-3);
+      const been = this.been.filter((p) => p.at >= m.at); let roll = 0;
+      for (let i = 1; i < been.length; i++) { const [x, y, z, w] = been[i - 1].held, t = qmul([-x, -y, -z, w], been[i].held), a = 2 * atan2(t[1], t[3]) + PI; roll += a - 2 * PI * Math.floor(a / (2 * PI)) - PI; }
+      const turned = -roll * 180 / PI, meant = clamp(Math.abs(turned) - ROLLS, 0, MOST_TURNED);
+      let power = POWER[0][1]; for (let i = 1; i < 4; i++) power += clamp((m.pace - POWER[i - 1][0]) / (POWER[i][0] - POWER[i - 1][0]), 0, 1) * (POWER[i][1] - POWER[i - 1][1]);
+      return { at: m.at, key: { left: rust(left), long: tip[2] - m.lowest >= RISE || (left > FLAT_TO_LEG && m.peak >= HARD) }, soft: m.peak < GENTLE, how: { power, face: level < 0.5 ? Math.sign(turned) * meant * PI / 180 : 0, flat: level }, tooHard: m.pace > TOO_HARD, settled };
+    }
+  }
+
+  // session.rs: when a phone's swing, begun at `t` and heard of at `told`, counts as pressed.
+  const PHONE_SWING = 0.09, MOST_WAIT = 0.2, CREDIT_MOST = 0.07;
+  const ahead = (word) => f(f(PHONE_SWING) + f(clamp(word, 0, MOST_WAIT)));
+  function judged(d, shot, T, t, told, word, lag = 0) {
+    const pressed = f(f(f(t) + ahead(word)) - f(Math.min(lag, CREDIT_MOST))), met = meetsAt(d, { ...shot, pressed }, T);
+    return met === null || met < told ? Math.max(pressed, f(told)) : pressed;
+  }
+
+  // Mine, not the game's: a player whose flick starts exactly as the timing slider reaches its line.
+  // The flick follows examples/flicks.rs, a minimum-jerk path read sixty times a second.
+  const FRAME = 1 / 60, WAYS = { drive: [[0, 120], [0, 40], [0, -40]], pull: [[-60, 60], [15, 30], [90, 0]], cut: [[30, 70], [-30, 30], [-90, -10]] };
+  const wayFor = (s) => (pulls(s) ? "pull" : s === "SquareCut" || s === "SquareDrive" ? "cut" : "drive");
+  function flick(way, secs, begins) {
+    const [a, by, b] = WAYS[way], phone = new Phone(), readings = [], told = [];
+    for (let i = 0; i * FRAME < begins + 0.5; i++) {
+      const at = i * FRAME, u = clamp((at - begins) / secs, 0, 1), k = u * u * u * (10 + u * (6 * u - 15)), bend = (j) => (i ? a[j] + (b[j] - a[j]) * k + (by[j] - (a[j] + b[j]) / 2) * 4 * k * (1 - k) : 0);
+      readings.push([at, bend(0), bend(1), 0]);
+      const s = phone.read(...readings.at(-1)); if (!i) phone.aim(); if (s) told.push({ ...s, sent: at });
+    }
+    return { readings, told, begins };
+  }
+  function facing(i, level) {
+    const rng = new Rng(i + 1), d = bowl(rng, level, i % 5), chance = new Rng(1000 + i), secs = chance.range(0.15, 0.3), begins = 1 + FRAME * chance.unit(), after = rng.state;
+    return { d, after, begins, level, best: ideal(d), first: flick(wayFor(ideal(d).s), secs, begins).told[0], wait: -Math.log(1 - 0.999 * chance.unit()), frame: chance.unit() * FRAME };
+  }
+  // `usual` is the delay the game has measured, `uneven` the average extra; `stamp`: judged from when the flick
+  // began; `head`: the slider runs ahead. The game does both.
+  function swung(b, { usual, uneven, stamp, head }) {
+    const T = LEVELS[b.level], line = b.best.at - (head ? ahead(usual) : 0), began = line + b.first.at - b.begins, heard = line + b.first.sent - b.begins + usual + uneven * b.wait;
+    const told = Math.ceil((heard - b.frame) / FRAME - 1) * FRAME + b.frame, shot = { key: b.first.key, soft: b.first.soft, how: b.first.how, pressed: told };
+    if (stamp && head) shot.pressed = judged(b.d, shot, T, began, told, usual);
+    else if (stamp) { const met = meetsAt(b.d, { ...shot, pressed: began }, T); shot.pressed = met === null || met < told ? Math.max(began, told) : began; }
+    const rng = new Rng(0); rng.state = b.after;
+    return { hit: !!stroke(b.d, shot, T, rng).hit, error: shot.pressed - b.best.at };
+  }
+
+  return { Rng, Flight, bowl, play, ideal, guided, strokes, lateWindow, meetsAt, judged, ahead, Phone, STROKES, LEVELS, ATTACK, LENGTHS, LINES, FIELDS, FULL, DT, RADIUS, PITCH, ROPE, STUMPS, WICKET, FACE, EDGE, BEATEN, QUICKEST, DEEPER, TOO_EARLY_OR_LATE, PHONE_SWING, MOST_WAIT, stroke, flick, facing, swung, pulls, fits, spares };
+})();
+</script>
+<script>
+const $ = (id) => document.getElementById(id), num = (id) => Number($(id).value), still = matchMedia("(prefers-reduced-motion: reduce)");
+const { STROKES, LEVELS, ATTACK, FIELDS, FULL } = Port;
+const C = Object.fromEntries(["night", "steel", "grass", "turf", "pitch", "chalk", "gold", "ball", "sky", "paper", "ink", "rule"].map((k) => [k, getComputedStyle(document.documentElement).getPropertyValue("--" + k).trim()]));
+const FONT = getComputedStyle(document.documentElement).fontFamily, words = (s) => s.replace(/([a-z])([A-Z])/g, (_, a, b) => a + " " + b.toLowerCase()), ms = (s) => Math.round(s * 1000);
+const early = (s) => (Math.abs(ms(s)) < 1 ? "exactly on time" : `${Math.abs(ms(s))} ms ${s < 0 ? "early" : "late"}`), cm = (m) => (m * 100).toFixed(1) + " cm", pct = (x) => Math.round(x * 100) + "%";
+function sized(c, size = 14) {
+  const r = c.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2), W = Math.round(r.width * d), H = Math.round(r.height * d);
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const x = c.getContext("2d"); x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, r.width, r.height); x.font = `${size}px ${FONT}`; x.lineCap = "round"; x.lineJoin = "round";
+  return [x, r.width, r.height];
+}
+const line = (x, pts, color, width) => { x.strokeStyle = color; x.lineWidth = width; x.beginPath(); pts.forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); x.stroke(); };
+const dot = (x, a, b, r, color) => { x.fillStyle = color; x.beginPath(); x.arc(a, b, r, 0, 7); x.fill(); };
+
+// The ball being looked at.
+ATTACK.forEach((s, i) => $("style").add(new Option(`${s.name}, ${s.kind === "pace" ? "fast" : "slow"}`, i)));
+const FAR = 18.6, NEAR = -1.2; $("press").min = -FAR; $("press").max = -NEAR;
+let seed = 11, ball, chance, best, result, run = null, book = [];
+const key = () => ($("way").value === "any" ? "any" : Port.guided(num("way"))), level = () => num("level"), T = () => LEVELS[level()];
+const pressAt = () => ball.flight.crossing(Math.min(-num("press"), ball.flight.samples[1].z), 0) ?? ball.flight.end;
+const rngAt = (state) => { const r = new Port.Rng(0); r.state = state; return r; };
+const shotAt = (t) => ({ key: key(), soft: false, how: FULL, pressed: t });
+function bowl() {
+  const rng = new Port.Rng(seed); ball = Port.bowl(rng, level(), num("style"), false, { length: $("length").value, line: $("line").value });
+  chance = rng.state; $("pace").textContent = Math.round(ball.kmh) + " km/h."; best = Port.ideal(ball); judge();
+}
+function judge(t = pressAt()) { result = Port.play(ball, t === null ? null : shotAt(t), level(), rngAt(chance)); tell(); later(); }
+const setPress = (t) => { $("press").value = -ball.flight.at(t).z; };
+
+function scored(r = result) {
+  const o = r.outcome, by = r.fate && FIELDS[ball.kind][r.fate.by]?.name, who = by ? (by === "bowler" ? "the bowler" : by) : "";
+  if (o === "Bowled") return ["W", r.bat ? "It came off the bat onto the stumps, so you are out." : "It hit the stumps. You are bowled, and out."];
+  if (o === "LBW") return ["W", "It hit your legs, and would have hit the stumps. That is leg before wicket, and you are out."];
+  if (o.startsWith("Caught")) return ["W", `Caught on the full by ${who}. You are out.`];
+  if (o === "6") return ["6", "It cleared the rope without bouncing, for six runs."];
+  if (o === "4") return ["4", "It ran to the rope, for four runs."];
+  if (r.fate) return [o === "0" ? "\u2022" : o, o === "0" ? `Stopped by ${who}. No run.` : `Fielded by ${who} while the batters ran ${o}.`];
+  return ["\u2022", r.pads ? "It hit your pads. No run." : "It went through to the keeper, behind you. No run."];
+}
+function tell() {
+  const s = result.s, [mark, end] = scored(); $("mark").textContent = mark; $("mark").className = mark === "W" ? "out" : "";
+  if (!s) { $("said").textContent = `You did not swing. ${end}`; for (let i = 0; i < 6; i++) $("v" + i).textContent = "none"; $("when").textContent = ""; return; }
+  const e = s.timing.error, h = s.hit, name = words(s.stroke);
+  const how = s.perfect ? "Struck on the moment, which is a certain six." : h ? (h.edged ? `Edged, off the ${h.outside ? "outside" : "inside"} of the bat.` : `Middled, ${pct(h.quality)} clean.`)
+    : s.past ? "Missed. The ball had gone before the bat came down." : s.beaten ? "Missed. Your press was good enough, and the ball beat the bat by chance." : s.m.off > Port.BEATEN ? "Missed. The ball was too far from the bat." : "Missed. The swing was far too early.";
+  $("said").textContent = `${name}, ${early(e)}. ${how} ${end}`;
+  $("v0").textContent = early(e); $("v1").textContent = `${ms(s.timing.window)} to ${ms(s.timing.late)} ms`; $("v2").textContent = cm(s.timing.miss); $("v3").textContent = cm(s.timing.reach); $("v4").textContent = s.perfect ? "none, on the moment" : cm(Math.abs(s.misread)); $("v5").textContent = s.perfect ? "none" : (s.chance * 100).toFixed(1) + "%";
+  $("when").textContent = `${ms(s.shot?.pressed ?? pressAt())} ms after release, ${early(e)}.`; $("press").setAttribute("aria-valuetext", early(e));
+}
+
+// The side view. Left to right is down the pitch, and so it is time.
+const crowd = Array.from({ length: 2000 }, (_, i) => { const r = (n) => { const v = Math.sin(i * 12.9898 + n * 78.233) * 43758.5453; return v - Math.floor(v); }; return [r(1), r(2), ["#3fa36b", "#5b62c9", "#a347a8", "#4a7fc4", "#7c4a5e"][Math.floor(r(3) * 5)]]; });
+const BOARDS = ["#c5262b", "#2f6fd0", "#e2c13b", "#2f9a63", "#2f6fd0", "#b83aa6"];
+let place;
+function drawPitch() {
+  const [x, w, h] = sized($("pitch"), w0() < 700 ? 12 : 14), small = w < 700, pad = 14, ground = h - 46, up = (ground - 14) / 3.1;
+  const X = (z) => pad + (FAR - z) / (FAR - NEAR) * (w - 2 * pad), Y = (y) => ground - y * up; place = X;
+  x.fillStyle = C.night; x.fillRect(0, 0, w, h);
+  const stand = ground - 74; for (const [a, b, c] of crowd) { x.fillStyle = c; x.globalAlpha = .7; x.fillRect(a * w, 4 + b * (stand - 10), 4, 3); } x.globalAlpha = 1;
+  x.fillStyle = C.steel; for (let i = 0; i < 9; i++) x.fillRect(w * (i + .5) / 9, 0, 3, stand); x.fillRect(0, stand / 2, w, 3);
+  for (let i = 0; i < 14; i++) { x.fillStyle = BOARDS[i % 6]; x.fillRect(i * w / 14, stand, w / 14 + 1, 12); }
+  x.fillStyle = C.grass; x.fillRect(0, stand + 12, w, h);
+  x.fillStyle = C.pitch; x.fillRect(0, ground - 16, w, h);
+  // The time this level forgives, as the ball's place at each moment.
+  const { flight } = ball, s = Port.ideal(ball, key()) ?? best, T0 = T(), late = Port.lateWindow(ball, s.s, T0.window), a = X(flight.at(Math.max(0, s.at - T0.window)).z), b = X(flight.at(s.at + late).z);
+  x.fillStyle = "#2f9440"; x.fillRect(a, ground - 16, b - a, 32); x.fillStyle = C.gold; x.fillRect(X(flight.at(s.at).z) - 1.5, ground - 16, 3, 32);
+  x.fillStyle = C.chalk; for (const z of [1.22, 0]) x.fillRect(X(z) - 1, ground - 16, 2, 32);
+  // Stumps, batter, bowler.
+  for (const dx of [-4, 0, 4]) line(x, [[X(0) + dx, Y(0) + dx], [X(0) + dx, Y(Port.STUMPS) + dx]], "#f3e6c8", 3);
+  const now = run ? run.t : null, st = result.s, press = !run ? pressAt() : run.live ? null : run.press, body = (parts) => parts.forEach(([pts, c, wd]) => line(x, pts.map(([p, y]) => [p, Y(y)]), c, wd * up)), bx = X(0.55) + (small ? 10 : 0), u = up * .9;
+  const meet = st?.hit?.point ?? (st ? st.point : null), swung = press !== null && st && (now === null || now >= press), into = swung ? (now === null ? 1 : Math.min(1, (now - press) / STROKES[st.stroke].lead)) : 0;
+  const hx = bx - u * .34, toe = into > 0 && meet ? [bx + u * .42 + (X(meet.z) - bx - u * .42) * into, 1.75 + (meet.y - 1.75) * into] : [bx + u * .42, 1.75];
+  body([[[[bx, .95], [bx - u * .3, .5], [bx - u * .26, .05]], "#0c4a24", .15], [[[bx, .95], [bx + u * .16, .5], [bx + u * .1, .05]], "#0c4a24", .15], [[[bx - u * .26, .48], [bx - u * .26, .05]], C.paper, .13], [[[bx + u * .02, 1], [bx - u * .06, 1.42]], "#f4c915", .3], [[[bx - u * .06, 1.4], [hx, 1.05]], "#8a5a3a", .09]]);
+  dot(x, bx - u * .1, Y(1.68), .14 * up, "#0c4a24"); line(x, [[hx, Y(1.05)], [toe[0], Y(toe[1])]], "#e8cf9a", .09 * up);
+  const wx = X(ball.kind === "pace" ? 18.25 : 18.4) + (small ? 4 : 10), out = now === null || now >= 0;
+  body([[[[wx, .95], [wx + u * .3, .5], [wx + u * .5, .05]], "#2a0c1d", .13], [[[wx, .95], [wx - u * .24, .55], [wx - u * .5, .3]], "#2a0c1d", .13], [[[wx, 1], [wx + u * .1, 1.45]], "#7a1c50", .26], [[[wx + u * .1, 1.45], [wx + u * (out ? .4 : 0), out ? 1.75 : 2.1]], "#8a5a3a", .08]]); dot(x, wx + u * .16, Y(1.7), .12 * up, "#8a5a3a");
+  // The ball's way, with a tick for each tenth of a second.
+  const { path } = result, met = result.bat ?? result.pads ?? result.stumps ?? path.end, upto = now ?? path.end, trail = (from, to, c, wd) => { const pts = []; for (let i = 0; i < path.samples.length; i++) { const t = path.time(i); if (t >= from && t <= to) { const p = path.samples[i]; if (p.z > FAR + 1 || p.y > 3.4 || p.z < NEAR - 1) { if (pts.length) break; continue; } pts.push([X(p.z), Y(p.y)]); } } if (pts.length > 1) line(x, pts, c, wd); };
+  trail(0, Math.min(upto, met), "rgba(255,255,255,.9)", 2.5); if (upto > met) trail(met, upto, C.gold, 3);
+  x.textAlign = "center"; x.fillStyle = "#3a2a12";
+  for (let t = .1; t < Math.min(met, upto); t += .1) { const p = flight.at(t); if (p.z < .3) break; dot(x, X(p.z), Y(p.y), 3, C.chalk); if (!run) { x.fillStyle = "#3a2a12"; if (!small || Math.round(t * 10) % 2 === 0) x.fillText(`${Math.round(t * 1000)} ms`, X(p.z), h - 6); } }
+  if (press !== null) {
+    const p = flight.at(press), px = X(p.z); line(x, [[px, Y(p.y) + 9], [px, ground + 16]], C.ball, 2); dot(x, px, Y(p.y), 8, C.chalk); dot(x, px, Y(p.y), 6.5, C.ball);
+    if (!run) { x.fillStyle = C.chalk; x.textAlign = px > w - 90 ? "right" : px < 90 ? "left" : "center"; x.font = `600 ${small ? 13 : 15}px ${FONT}`; x.fillText("You press here", px, Y(p.y) - 15); }
+  }
+  if (run && now >= 0) { const p = path.at(now); if (p.y < 3.4) dot(x, X(p.z), Y(p.y), 7, C.ball); }
+  else if (!run && result.bat) dot(x, X(result.s.hit.point.z), Y(result.s.hit.point.y), 5, C.gold);
+}
+const w0 = () => $("pitch").getBoundingClientRect().width;
+
+function drawBat() {
+  const [x, w, h] = sized($("bat"), 13), s = result.s, up = (h - 14) / 1.95, X = (m) => w * .5 - m * up, Y = (m) => h - 10 - m * up;
+  x.fillStyle = "#0f5526"; x.fillRect(0, 0, w, h); x.fillStyle = C.pitch; x.fillRect(0, h - 10, w, 10);
+  for (const m of [-.1, 0, .1]) line(x, [[X(m), Y(0)], [X(m), Y(.711)]], "#d8c79c", 3);
+  if (!s) return;
+  const spec = STROKES[s.stroke], pts = spec.bat.map(([a, b]) => [X(a), Y(b)]), room = Port.FACE + (s.timing.reach ?? 0);
+  line(x, pts, "rgba(255,213,46,.28)", room * 2 * up); line(x, pts, "rgba(255,255,255,.4)", Port.FACE * 2 * up); line(x, pts, C.chalk, 3);
+  dot(x, X(s.point.x), Y(s.point.y), 8, C.chalk); dot(x, X(s.point.x), Y(s.point.y), 6.5, C.ball);
+  x.fillStyle = C.chalk; x.textAlign = "left"; x.fillText(words(s.stroke), 8, 18); x.fillText("White: the bat's line", 8, 35); x.fillText("Yellow: the room", 8, 52);
+}
+function drawField() {
+  const [x, w, h] = sized($("field"), 13), R = Math.min(w, h) / 2 - 3, k = R / Port.ROPE, X = (p) => w / 2 - p.x * k, Y = (p) => h / 2 - (p.z - Port.PITCH / 2) * k, by = result.fate?.by;
+  dot(x, w / 2, h / 2, R + 2, C.chalk); dot(x, w / 2, h / 2, R, "#0f5526"); x.fillStyle = C.pitch; x.fillRect(w / 2 - 3, Y({ z: Port.PITCH }), 6, Port.PITCH * k);
+  if (result.off) { const upto = run ? run.t : Infinity, pts = []; result.path.samples.forEach((p, i) => { const t = result.path.time(i); if (t >= result.bat && t <= upto && i % 6 === 0 && Math.hypot(p.x, p.z - Port.PITCH / 2) < Port.ROPE + 1) pts.push([X(p), Y(p)]); }); if (pts.length > 1) line(x, pts, C.gold, 2.5); if (pts.length) dot(x, ...pts.at(-1), 4, C.gold); }
+  FIELDS[ball.kind].forEach((m, i) => { dot(x, X(m), Y(m), i === by ? 5.5 : 3.5, i === by ? "#ff8f8f" : C.sky); });
+  if (by !== undefined) { const m = FIELDS[ball.kind][by], left = X(m) > w / 2; x.font = `600 13px ${FONT}`; x.textAlign = left ? "right" : "left"; x.lineWidth = 3; x.strokeStyle = "#0f5526"; const at = [X(m) + (left ? -9 : 9), Y(m) - 8]; x.strokeText(m.name, ...at); x.fillStyle = C.chalk; x.fillText(m.name, ...at); }
+}
+
+let soon = 0; function later() { if (!run) { drawPitch(); drawBat(); drawField(); } clearTimeout(soon); soon = setTimeout(drawChoice, 60); }
+let odds = null;
+function drawChoice() {
+  const k = key(), t = result.s ? result.shot.pressed : null, all = Port.fits(ball, k), rows = Port.strokes(k).map((s) => { const f = all.find((x) => x.s === s); return { s, f, room: T().reach * STROKES[s].room }; });
+  $("strokes").innerHTML = rows.map(({ s, f, room }) => {
+    const won = result.s?.stroke === s, why = !f ? (s === "Sweep" ? "Only for slow bowling" : "The ball is too close to cut") : f.miss > room ? "Out of reach" : won ? (result.s.perfect ? "Played, on the moment" : "Played: nearest your press") : Port.spares(k, s) ? "Kept in reserve" : "In reach, further off in time";
+    return `<tr class="${won ? "won" : f && f.miss <= room ? "" : "no"}"><th scope="row">${words(s)}</th><td class="n">${f && t !== null ? `${ms(f.at - t) > 0 ? "+" : ""}${ms(f.at - t)} ms` : "none"}</td><td class="n">${f ? cm(f.miss) : "none"}</td><td>${won && f && f.miss > room ? "Played: nothing else was nearer" : why}</td></tr>`;
+  }).join("");
+  const id = [seed, $("style").value, $("length").value, $("line").value, $("way").value, level()].join();
+  if (odds?.id !== id) {
+    const cols = []; for (let i = 0; i < 48; i++) { const at = best.at - .42 + i * .0125, c = { at, mid: 0, edge: 0 }; for (let n = 0; n < 40; n++) { const h = Port.stroke(ball, shotAt(at), T(), new Port.Rng(n)).hit; if (h) c[h.edged ? "edge" : "mid"]++; } cols.push(c); }
+    odds = { id, cols };
+  }
+  const [x, w, h] = sized($("odds")), H = h - 24, W = w / 48;
+  odds.cols.forEach((c, i) => { const m = c.mid / 40 * H, e = c.edge / 40 * H; x.fillStyle = C.ball; x.fillRect(i * W, 0, W + .5, H - m - e); x.fillStyle = C.steel; x.fillRect(i * W, H - m - e, W + .5, e); x.fillStyle = C.gold; x.fillRect(i * W, H - m, W + .5, m); });
+  const X = (s) => (s + .42) / .0125 * W + W / 2; x.fillStyle = C.ink; for (const m of [-.4, -.3, -.2, -.1, 0, .1]) { x.textAlign = m === -.4 ? "left" : "center"; x.fillText(m ? (m > 0 ? "+" : "") + ms(m) : "0 ms", m === -.4 ? 0 : X(m), h - 5); }
+  if (t !== null) line(x, [[X(t - best.at), 0], [X(t - best.at), H]], C.ink, 3);
+}
+
+// Playing it.
+function note() {
+  const [m] = scored(); book.push(m); if (book.length > 6) book.shift(); drawBook();
+}
+function drawBook() { $("book").innerHTML = Array.from({ length: 6 }, (_, i) => `<li class="${book[i] === "W" ? "w" : ""}">${book[i] ?? ""}</li>`).join(""); const n = book.reduce((a, m) => a + (Number(m) || 0), 0), outs = book.filter((m) => m === "W").length; $("total").textContent = book.length ? `${n} runs, out ${outs} ${outs === 1 ? "time" : "times"}` : "No balls yet"; }
+function start(live) {
+  $("mark").textContent = ""; $("mark").className = ""; $("said").textContent = live ? "Press Swing now, or the space bar, as the ball reaches the yellow line." : "Playing it.";
+  run = { t: -0.5, live, press: live ? null : pressAt(), last: performance.now() }; if (live) result = Port.play(ball, null, level(), rngAt(chance));
+  $("bowl").textContent = live ? "Swing now" : "Bowl a new ball"; $("bowl").disabled = !live; $("again").disabled = true; for (const s of document.querySelectorAll(".picks select, #press")) s.disabled = s.id !== "speed"; requestAnimationFrame(frame);
+}
+function finish() { run = null; $("bowl").textContent = "Bowl a new ball"; $("bowl").disabled = $("again").disabled = false; for (const s of document.querySelectorAll(".picks select, #press")) s.disabled = false; if (result.s) setPress(result.shot.pressed); note(); tell(); later(); }
+function frame(now) {
+  if (!run) return;
+  run.t += Math.min((now - run.last) / 1000, .1) * num("speed") * (run.t > (result.bat ?? Infinity) + .15 ? 3 : 1); run.last = now;
+  const end = Math.min(result.path.end, (result.bat ?? result.path.crossing(-1.5, 0) ?? result.path.end) + (result.bat ? 6 : .1));
+  if (run.t >= end) return finish();
+  drawPitch(); drawBat(); drawField(); requestAnimationFrame(frame);
+}
+$("bowl").onclick = () => {
+  if (run?.live) { if (run.t < 0) return; run.live = false; run.press = run.t; result = Port.play(ball, shotAt(run.t), level(), rngAt(chance)); $("bowl").disabled = true; return; }
+  seed++; bowl(); if (still.matches) { note(); return; } start(true);
+};
+$("again").onclick = () => { judge(); if (still.matches) note(); else start(false); };
+$("press").oninput = () => judge();
+for (const id of ["style", "length", "line", "level"]) $(id).onchange = bowl; $("way").onchange = () => judge();
+const drag = (e) => { if (run || !(e.buttons & 1)) return; const r = $("pitch").getBoundingClientRect(); $("press").value = -(FAR - (e.clientX - r.left - 14) / (r.width - 28) * (FAR - NEAR)); judge(); };
+$("pitch").onpointerdown = drag; $("pitch").onpointermove = drag;
+
+// One ball through the system.
+const flown = (() => {
+  const rng = new Port.Rng(5), d = Port.bowl(rng, 1, 0, false, { length: "Full", line: "Off" }), id = Port.ideal(d), f = Port.flick("drive", 0.2, 1.004), [first, last] = f.told, word = 0.012, off = 717.056, start = id.at - Port.ahead(word), T = LEVELS[1], state = rng.state;
+  const told = start + first.sent - first.at + word, shot = { key: first.key, soft: first.soft, how: first.how }; shot.pressed = Port.judged(d, shot, T, start, told, word); const r = Port.play(d, shot, 1, rng);
+  const again = { ...shot, key: last.key, how: last.how }, r2 = Port.play(d, again, 1, rngAt(state)), tap = { key: Port.guided(0.3), soft: false, how: FULL, pressed: id.at + 0.018 }, r3 = Port.play(d, tap, 1, rngAt(state));
+  return { d, id, f, first, last, word, off, start, told, shot, r, again, r2, tap, r3 };
+})();
+const J = (o) => JSON.stringify(o, (k, v) => (typeof v === "number" ? +v.toFixed(3) : v), 1).replace(/\n\s+/g, " ").replace(/\n/g, " "), M = (s) => (s - flown.start) * 1000, clean = ({ key, soft, how, pressed }) => ({ key, soft, how, pressed });
+const sweet = (r) => (r.s.hit ? (r.s.hit.edged ? .15 : r.s.hit.quality) : 0), hitOf = (r) => ({ stroke: r.s.stroke, error: r.s.timing.error, contact: r.s.hit ? (r.s.hit.edged ? "edged" : "middled") : "missed", quality: r.s.hit?.quality, off_the_bat: r.s.hit?.vel });
+const PARTS = {
+  sensors: ["Phone", "Motion sensors", "The browser reports the phone's orientation as three angles, about sixty times a second.", "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/bat.html#L182"],
+  page: ["Phone", "bat.html", "A plain page with no build step. It sends angles and answers pings. It decides nothing about cricket.", "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/bat.html#L42"],
+  relay: ["Between them", "Pairing relay", "A Cloudflare Worker. Each QR code names a room, and whatever one end says reaches the other. It keeps nothing.", "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/relay/src/index.js#L39"],
+  direct: ["Between them", "Direct channel", "A WebRTC channel the two ends open when they share a network. Readings go this way when they can, and by the relay when they can't.", "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/link.rs#L288"],
+  link: ["Browser", "link.rs, the connection", "Opens the room, draws the QR code's address, offers the direct channel and parses what comes in.", "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/link.rs#L70"],
+  phone: ["Browser", "phone.rs, the swing", "Turns angles into a stroke: when it began, which way it went and how hard. It also keeps the phone's clock against the game's.", "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/phone.rs#L236"],
+  session: ["Browser", "session.rs, the game from your side", "The menu, each ball from run-up to replay, and the timing slider. It holds no clock, so every call says what time it is.", "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L205"],
+  game: ["Browser", "game crate, the rules", "Flight, strokes, umpire and fielders. It has no input, output or clock. The top half of this page is this crate.", "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/lib.rs#L1"],
+  frame: ["Browser", "frame.rs, the picture", "Poses the players, places the camera and hands the scene to lightrender, a renderer in its own repo.", "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/frame.rs#L242"],
+  scheme: ["Swift app", "BundleScheme.swift", "Serves the web build from inside the app, so it plays with no network.", "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/ios/LightCricket/BundleScheme.swift#L4"],
+  bridge: ["Swift app", "Bridge.swift", "Hears single lines of text from the page and turns them into taps and rumbles. The Mac app has its own, which only keeps the display awake.", "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/ios/LightCricket/Bridge.swift#L6"],
+  web: ["Web page in the app", "web.rs, input and frames", "Takes pointer events and keys, runs the frame loop, and shows the text over the picture.", "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/web.rs#L1200"],
+};
+const F = flown, rd = F.f.readings.filter((r) => r[0] >= F.first.at - 1e-9), show = (r) => [r[0] + 812 + F.off, r[1], r[2], r[3]];
+const FLOWS = {
+  phone: { places: { Phone: ["sensors", "page"], "Between them": ["relay", "direct"], Browser: ["link", "phone", "session", "game", "frame"] }, steps: [
+    ["link", null, "The game makes a room", "The room's name is 16 random bytes. The QR code holds the phone page's address with that name, and both ends join the room by WebSocket.", () => `QR code\nhttps://andrewyao.app/cricket/bat.html#room=9f0c...e41b\n\nThe game\nwss://andrewyao.app/cricket/pair/9f0c...e41b?role=game\n\nThe phone\nwss://andrewyao.app/cricket/pair/9f0c...e41b?role=bat`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/link.rs#L100"],
+    ["phone", null, "The two clocks are compared", "The game pings the phone every second. From the quickest of the last eight round trips it works out how far apart the clocks are. The middle round trip, halved, is the usual delay.", () => `sent by the game    {"ping":812.417}\nphone answers       {"pong":812.417,"at":${(812.417 + F.off + F.word).toFixed(3)}}\nback at the game    812.441\n\noffset = at - (sent + back) / 2 = ${F.off} s\nusual delay = 24 ms / 2 = 12 ms`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/phone.rs#L417"],
+    ["sensors", 0, "The slider reaches its line, and you flick", "The slider is ahead of the ball by 90 ms plus the usual delay. So you start the flick well before the ball would need a click.", () => `slider runs ahead by   ${ms(Port.ahead(F.word))} ms\nright moment to click  ${ms(F.id.at)} ms after release\nflick starts           ${ms(F.start)} ms after release`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L917"],
+    ["page", 1000 / 60, "The phone reports angles", "Each reading is the phone's own time and three angles in degrees. They go one by one on the direct channel, and in pairs by the relay.", () => rd.slice(0, 5).map((r) => J({ r: [show(r)] })).join("\n"), "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/bat.html#L142"],
+    ["direct", 1000 / 60 + 12, "They cross the network", "On one network they go straight across. The channel is unordered and never resends, because the next reading is already coming. Otherwise the relay forwards the same text.", () => `ordered: false\nmaxRetransmits: 0\n\nby the relay: any message up to 4096 bytes, unread`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/link.rs#L291"],
+    ["phone", M(F.told), "The swing is recognised", `The top of the phone has turned at least half a radian and is plainly going one way, so the game hears of it before it is over. "at" is when it began to move, on the game's clock.`, () => `${J({ at: F.first.at + 812, key: F.first.key, soft: F.first.soft, how: F.first.how, settled: false })}\n\nheard of ${ms(F.told - F.start)} ms after it began`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/phone.rs#L288"],
+    ["session", M(F.told) + 5, "It becomes a press", "The game adds back the head start it gave the slider. If the bat would have met the ball before the swing was heard of, the press moves later instead. The bat can't hit a ball that has gone.", () => `began at        ${ms(F.start)} ms\n+ head start    ${ms(Port.ahead(F.word))} ms\n= pressed at    ${ms(F.shot.pressed)} ms\nright moment    ${ms(F.id.at)} ms\n\n${J(clean(F.shot))}`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L525"],
+    ["game", M(F.told) + 10, "The rules decide the ball", "The same function you used at the top of the page picks the stroke and the contact. The umpire and fielders then play it to its end at once, before the bat is seen to move.", () => `${J(hitOf(F.r))}\n\noutcome ${F.r.outcome}`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/play.rs#L61"],
+    ["session", M(F.start + F.last.sent - F.last.at + F.word), "The finished swing is heard of", "Once the flick ends the game knows its full direction and power. It plays the ball again from the same press, unless the ball has left the bat or would now be missed.", () => `${J(clean(F.again))}\n\noutcome ${F.r2.outcome}`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L539"],
+    ["frame", M(F.r2.bat ?? F.r2.path.end), "Bat meets ball on the screen", "The picture catches up with the decision. The phone is told to buzz, longer for a cleaner hit.", () => `to the phone  {"buzz":${Math.round(20 + 40 * sweet(F.r2))}}\n\nbat meets ball ${ms(F.r2.bat)} ms after release`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/web.rs#L605"],
+  ] },
+  tap: { places: { "Swift app": ["scheme", "bridge"], "Web page in the app": ["web", "session", "game", "frame"] }, steps: [
+    ["scheme", null, "The app serves the page", "The app is one web view. Swift answers requests for cricket:// addresses from the app's own files, because modules can't load from file:// addresses.", () => `GET cricket://app/index.html\n200, Content-Type: text/html`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/ios/LightCricket/BundleScheme.swift#L8"],
+    ["web", M(F.tap.pressed), "You tap the Hit button", "Where you tap across the button sets the way of the swing, from square on one side to square on the other. The event's own time counts, not when the page got round to it.", () => `tapped 65% of the way across\nKey::guided(0.3) = ${J(F.tap.key)}`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/web.rs#L980"],
+    ["session", M(F.tap.pressed) + 5, "It becomes a press", "A tap has no head start and nothing to take back. The press is when your finger went down.", () => J(clean(F.tap)), "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/session.rs#L510"],
+    ["game", M(F.tap.pressed) + 10, "The rules decide the ball", "This is the same call as for a phone.", () => `${J(hitOf(F.r3))}\n\noutcome ${F.r3.outcome}`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/game/src/play.rs#L61"],
+    ["frame", M(F.r3.bat ?? F.r3.path.end), "Bat meets ball on the screen", "The picture and the sound play the decision out.", () => `bat meets ball ${ms(F.r3.bat)} ms after release`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/crates/client/src/frame.rs#L242"],
+    ["bridge", M(F.r3.bat ?? F.r3.path.end) + 5, "The iPhone taps your hand", "The page sends one line of text. Swift turns it into a haptic tap, harder for a cleaner hit.", () => `"bat ${sweet(F.r3).toFixed(2)}"\nimpactOccurred(intensity: ${(0.4 + 0.6 * sweet(F.r3)).toFixed(2)})`, "https://github.com/andrewyao/lightcricket/blob/cdd4f43895f1473abbe7c9e6474b0f6b3310b395/ios/LightCricket/Bridge.swift#L26"],
+  ] },
+};
+let at = 0, picked = null;
+const flow = () => FLOWS[$("flow").value];
+function drawPlaces() {
+  $("places").innerHTML = Object.entries(flow().places).map(([n, ps]) => `<div class="place"><h3>${n}</h3>${ps.map((p) => `<button class="part" data-part="${p}">${PARTS[p][1]}</button>`).join("")}</div>`).join("");
+  for (const b of document.querySelectorAll(".part")) b.onclick = () => { picked = b.dataset.part; drawStep(); };
+}
+function drawStep() {
+  const steps = flow().steps, s = steps[at], p = picked && PARTS[picked];
+  for (const b of document.querySelectorAll(".part")) { b.classList.toggle("live", b.dataset.part === s[0]); b.setAttribute("aria-pressed", b.dataset.part === picked); }
+  $("stepTitle").textContent = p ? p[1] : `Step ${at + 1} of ${steps.length}. ${s[2]}`; $("stepText").textContent = p ? p[2] : s[3]; $("stepData").textContent = p ? `Used in ${steps.filter((q) => q[0] === picked).map((q) => "step " + (steps.indexOf(q) + 1)).join(", ") || "none of these steps"}` : s[4]();
+  const url = p ? p[3] : s[5]; $("stepLink").href = url; $("stepLink").textContent = "Read " + url.split("/").slice(7).join("/").replace("#L", ", line ");
+  $("prev").disabled = at === 0 && !p; $("next").textContent = at === steps.length - 1 ? "Start again" : "Next step";
+  const [x, w, h] = sized($("clock"), 13), timed = steps.map((q, i) => [q[1], i]).filter(([t]) => t !== null), hi = Math.max(...timed.map(([t]) => t)) + 25, lo = Math.min(-20, timed[0][0] - 20), X = (t) => 16 + (t - lo) / (hi - lo) * (w - 32), y = 50;
+  x.fillStyle = C.pitch; x.fillRect(0, y - 15, w, 30); x.fillStyle = C.chalk; const gap = w < 600 ? 100 : 50;
+  for (let t = Math.ceil(lo / gap) * gap; t <= hi; t += gap) { x.textAlign = X(t) < 24 ? "left" : X(t) > w - 36 ? "right" : "center"; x.fillText(t === 0 ? "0 ms" : String(t), X(t), h - 10); x.fillRect(X(t) - .5, y + 15, 1, 6); }
+  const go = M(F.id.at); x.fillStyle = C.gold; x.fillRect(X(go) - 1.5, y - 20, 3, 40); x.textAlign = "center"; x.fillText("right moment to press", Math.min(Math.max(X(go), 74), w - 74), 20);
+  for (const [t, i] of timed) dot(x, X(t), y, i === at ? 10 : 6, i === at ? C.ball : "#5a4320"); if (s[1] !== null) { x.fillStyle = C.chalk; x.textAlign = "center"; x.font = `700 12px ${FONT}`; x.fillText(at + 1, X(s[1]), y + 4); }
+}
+$("next").onclick = () => { if (picked) picked = null; else at = (at + 1) % flow().steps.length; drawStep(); }; $("prev").onclick = () => { if (picked) picked = null; else at--; drawStep(); };
+$("flow").onchange = () => { at = 0; picked = null; drawPlaces(); drawStep(); };
+
+// The experiment.
+const DESIGNS = [["The game", "Timed from the start, slider ahead", { stamp: true, head: true }, "#0f6b2e"], ["No head start", "Timed from the start, slider with the ball", { stamp: true, head: false }, "#8a2a86"], ["Timed from the report", "Slider still ahead", { stamp: false, head: true }, "#245fb5"], ["Neither", "Timed from the report, slider with the ball", { stamp: false, head: false }, "#9a5a00"]];
+$("rows").innerHTML = DESIGNS.map(([n, d], i) => `<tr><th scope="row">${n}<small>${d}</small></th><td><canvas id="row${i}" role="img" aria-label="Timing of each swing: ${n}"></canvas></td><td class="n" id="miss${i}" data-l="Missed"></td><td class="n" id="wide${i}" data-l="Spread"></td></tr>`).join("");
+const cached = {}, players = (l) => (cached[l] ??= Array.from({ length: 150 }, (_, i) => Port.facing(i, l)));
+const trial = (l, usual, uneven, how) => { const rs = players(l).map((b) => Port.swung(b, { usual, uneven, ...how })), e = rs.map((r) => r.error).sort((a, b) => a - b); return { rs, missed: rs.filter((r) => !r.hit).length, spread: e[134] - e[15] }; };
+let shown = [], curve = null;
+function experiment() {
+  const usual = num("usual") / 1000, uneven = num("uneven") / 1000, l = num("trialLevel"); $("usualOut").textContent = ms(usual) + " ms"; $("unevenOut").textContent = ms(uneven) + " ms";
+  shown = DESIGNS.map(([, , how]) => trial(l, usual, uneven, how)); shown.forEach((r, i) => { $("miss" + i).textContent = `${r.missed} of 150`; $("wide" + i).textContent = `${ms(r.spread)} ms`; });
+  const [a, b, c, d] = shown, out = [];
+  if (b.missed > a.missed + 15) out.push(`Without the head start, ${b.missed} of 150 good swings miss. The game knows exactly when each one began, but it hears of them after the ball has gone, and it will not hit a ball that has gone.`);
+  else out.push("At this delay the head start hardly matters. Raise the usual delay.");
+  if (c.missed <= a.missed + 5) out.push(`Timing from the report misses ${c.missed}, against ${a.missed} for the game. What it loses is precision: its timings spread over ${ms(c.spread)} ms, against ${ms(a.spread)} ms.`); else out.push(`Timing from the report misses ${c.missed}, against ${a.missed} for the game.`);
+  if (usual > .2) out.push("The head start stops growing at 200 ms, so from here even the game starts to miss.");
+  $("lesson").textContent = out.join(" "); drawRows(); if (curve && curve.at !== `${l},${uneven}`) { curve = null; $("sweepSaid").textContent = "The settings changed. Measure again."; drawCurve(); }
+}
+function drawRows() {
+  shown.forEach((r, i) => {
+    const [x, w, h] = sized($("row" + i), 12), lo = -90, hi = 480, X = (t) => (Math.min(hi, t * 1000) - lo) / (hi - lo) * w; x.fillStyle = "#d5e2de"; x.fillRect(0, 0, w, h - 16); x.fillStyle = C.ink; x.fillRect(X(0) - 1, 0, 2, h - 14); x.textAlign = "center"; for (const t of [0, 100, 200, 300, 400]) x.fillText(t ? "+" + t : "0", X(t / 1000), h - 3);
+    r.rs.forEach((s, k) => { const a = Math.min(w - 4, X(s.error)), b = 5 + (k * 17 % 37) / 37 * (h - 26); if (s.hit) dot(x, a, b, 2.6, C.ink); else { line(x, [[a - 3, b - 3], [a + 3, b + 3]], C.ball, 1.6); line(x, [[a - 3, b + 3], [a + 3, b - 3]], C.ball, 1.6); } });
+  });
+}
+function drawCurve() {
+  const [x, w, h] = sized($("curve")), L = 48, R = 14, B = 44, Tp = 12, X = (u) => L + u / .3 * (w - L - R), Y = (p) => Tp + (1 - p) * (h - B - Tp); x.fillStyle = C.ink; x.textAlign = "right"; for (const p of [0, .5, 1]) { line(x, [[L, Y(p)], [w - R, Y(p)]], C.rule, 1); x.fillText(pct(p), L - 8, Y(p) + 5); }
+  for (const u of [0, .1, .2, .3]) { x.textAlign = u === .3 ? "right" : "center"; x.fillText(ms(u) + " ms", X(u) + (u === .3 ? R : 0), h - 24); } x.textAlign = "center"; x.fillText(w < 500 ? "usual delay, one way" : "usual delay, one way. The height is the share of swings missed.", (w + L) / 2, h - 5);
+  if (!curve) return;
+  curve.lines.forEach((pts, i) => { const c = DESIGNS[i][3]; x.setLineDash([[], [10, 6], [3, 6], [14, 5, 3, 5]][i]); if (pts.length > 1) line(x, pts.map((p, j) => [X(j * .025), Y(p)]), c, 3); x.setLineDash([]); });
+  const spot = [[.24, .035, "right"], [.052, .3, "left"], [.24, .13, "right"], [.028, .85, "right"]]; if (curve.done) DESIGNS.forEach(([n, , , c], i) => { const j = [w < 500 ? 3 : 5, 2, 11, 1][i], p = curve.lines[i][j]; x.fillStyle = c; x.font = `700 13px ${FONT}`; x.textAlign = ["center", "left", "right", "right"][i]; const dx = [0, 12, -8, -8][i], dy = [-9, 6, -8, -4][i]; x.lineWidth = 4; x.strokeStyle = C.paper; const a = X(j * .025) + dx, b = Y(p) + dy; if (i === 3 && w < 500) { x.textAlign = "left"; x.strokeText(n, X(.125), Y(.92)); x.fillText(n, X(.125), Y(.92)); return; } x.strokeText(n, a, b); x.fillText(n, a, b); });
+}
+$("sweep").onclick = () => {
+  const l = num("trialLevel"), uneven = num("uneven") / 1000, mine = (curve = { at: `${l},${uneven}`, lines: DESIGNS.map(() => []), done: false }); let j = 0; $("sweepSaid").textContent = "Measuring.";
+  (function go() { if (curve !== mine) return; DESIGNS.forEach(([, , how], i) => mine.lines[i].push(trial(l, j * .025, uneven, how).missed / 150)); drawCurve(); if (++j <= 12) setTimeout(go, 0); else { mine.done = true; drawCurve(); $("sweepSaid").textContent = `Done, ${13 * 4 * 150} swings. At 100 ms: the game ${pct(mine.lines[0][4])} missed, no head start ${pct(mine.lines[1][4])}, timed from the report ${pct(mine.lines[2][4])}, neither ${pct(mine.lines[3][4])}.`; } })();
+};
+for (const id of ["usual", "uneven"]) $(id).oninput = experiment; $("trialLevel").onchange = experiment;
+
+const T1 = () => { drawBook(); bowl(); setPress(best.at + 0.045); judge(); drawPlaces(); drawStep(); experiment(); drawCurve(); }; T1();
+addEventListener("resize", () => { if (!run) later(); drawStep(); drawRows(); drawCurve(); });
+</script>
+</body>
+</html>
