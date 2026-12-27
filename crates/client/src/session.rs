@@ -39,6 +39,13 @@ pub enum Input {
     Lag(Option<f32>),
     /// Arrow keys: across (+ to the screen left), and down the pitch.
     Nudge(i32, i32),
+    /// Where the player's own steps, seen by a camera, put the batter:
+    /// across and down the pitch, in metres.
+    Stand(f32, f32),
+    /// The camera has the measure of the player, their poses copied.
+    Posed,
+    /// Copy the poses again: the player or the camera has moved.
+    Repose,
     /// Space or Enter: start, skip the replay, carry on.
     Go,
     /// Quit to the menu.
@@ -72,6 +79,9 @@ pub enum Person {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
     Menu,
+    /// Before a game played to a camera: the player copies poses, for it to
+    /// have the measure of them (see `crate::eye`).
+    Poses,
     /// Before a first game batted with a phone: balls nobody plays, the
     /// player tapping the phone as each leaves the hand, to find their lag.
     Calibrate {
@@ -112,7 +122,8 @@ pub enum Players {
 /// How a finger or the mouse plays a stroke: the moment it goes down, by
 /// pulling back and letting go (see `crate::pull`), or by a flick the way
 /// to hit (see `crate::push`). Or a phone, swung as the bat (see
-/// `crate::phone`).
+/// `crate::phone`). Or a camera, that moves the batter as the player steps
+/// (see `crate::eye`), the stroke played as with `Click`.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum Batting {
     #[default]
@@ -120,6 +131,7 @@ pub enum Batting {
     Pull,
     Push,
     Phone,
+    Camera,
 }
 
 /// How long after a phone starts to swing its bat starts down, in seconds,
@@ -214,6 +226,8 @@ pub struct Session {
     pub told: Option<f32>,
     /// When the phone's swing being played began.
     swung: Option<f64>,
+    /// Whether the camera has the measure of whoever bats.
+    posed: bool,
     /// How Player 1 and Player 2 bat. One player bats the first way.
     pub hands: [Hand; 2],
     pub format: Format,
@@ -300,6 +314,7 @@ impl Session {
             lag: None,
             told: None,
             swung: None,
+            posed: false,
             pulled: None,
             held: Vec::new(),
             passing: None,
@@ -329,6 +344,7 @@ impl Session {
         match (self.batting, self.lag) {
             (Batting::Phone, None) => self.calibrate(now, Vec::new(), 1),
             (Batting::Phone, Some(_)) => self.practise(now, None),
+            (Batting::Camera, _) if !self.posed => self.phase = Phase::Poses,
             _ => self.next_ball(now),
         }
     }
@@ -408,7 +424,13 @@ impl Session {
         self.innings = Innings::of(self.format, self.difficulty, self.hands[1], self.seed);
         self.innings.target = Some(target);
         self.learned = false;
-        self.next_ball(now);
+        if self.batting == Batting::Camera {
+            // Someone else, of another size.
+            self.posed = false;
+            self.phase = Phase::Poses;
+        } else {
+            self.next_ball(now);
+        }
     }
 
     fn swapped(&self) -> Sides {
@@ -444,7 +466,10 @@ impl Session {
         self.delivery = self.innings.bowl();
         let (_, run) = run_up(self.delivery.bowler);
         self.release = now + PAUSE + f64::from(run);
-        self.stance = Stance::new(self.innings.hand);
+        // A player who steps is still where they stepped to.
+        if self.batting != Batting::Camera || self.stance.hand != self.innings.hand {
+            self.stance = Stance::new(self.innings.hand);
+        }
         self.step_to = self.stance;
         self.step_velocity = Vec2::ZERO;
         self.shot = None;
@@ -477,7 +502,25 @@ impl Session {
                 }
             }
             (Phase::Menu, Input::Difficulty(d)) => self.difficulty = d,
-            (Phase::Menu, Input::Batting(b)) => self.batting = b,
+            (Phase::Menu, Input::Batting(b)) => {
+                self.batting = b;
+                self.posed = false;
+            }
+            (Phase::Poses, Input::Posed) => {
+                self.posed = true;
+                self.next_ball(now);
+            }
+            (Phase::Menu, Input::Repose) => self.posed = false,
+            (Phase::Ball | Phase::Replay { .. }, Input::Repose)
+                if self.batting == Batting::Camera =>
+            {
+                // A ball not yet played is taken back, to be bowled again.
+                if self.phase == Phase::Ball && self.played.is_none() {
+                    self.innings = self.before.clone();
+                }
+                self.posed = false;
+                self.phase = Phase::Poses;
+            }
             (Phase::Menu, Input::Hand(h)) => self.hands[0] = h,
             (Phase::Menu, Input::Hand2(h)) => self.hands[1] = h,
             (Phase::Menu, Input::Players(p)) => {
@@ -521,6 +564,9 @@ impl Session {
             }
             (Phase::Replay { .. }, Input::Go) => self.next_ball(now),
             (Phase::Ball, Input::Nudge(x, z)) if self.played.is_none() => self.step_to.nudge(x, z),
+            (Phase::Ball, Input::Stand(across, forward)) if self.played.is_none() => {
+                self.step_to.stand(across, forward);
+            }
             (Phase::Ball, Input::Shot { key, soft }) => {
                 self.shoot(key, soft, Manner::FULL, t + self.ahead(), now);
             }
@@ -747,7 +793,7 @@ impl Session {
                 }
                 Vec::new()
             }
-            Phase::Menu | Phase::Break | Phase::Over => Vec::new(),
+            Phase::Menu | Phase::Poses | Phase::Break | Phase::Over => Vec::new(),
         }
     }
 
@@ -1034,7 +1080,7 @@ impl Session {
             return None;
         }
         match self.batting {
-            Batting::Click => None,
+            Batting::Click | Batting::Camera => None,
             Batting::Pull if self.pulled? < pull::ARMED => Some(Coach::Drag),
             Batting::Pull => Some(Coach::LetGo),
             Batting::Push => Some(Coach::Flick),
@@ -1108,6 +1154,8 @@ fn swing_words(shot: Shot, hand: Hand) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use game::stance::FORWARD_RANGE;
+
     use super::*;
 
     #[test]
@@ -1613,6 +1661,72 @@ mod tests {
         s.tick(PRACTICE + 0.1);
         assert_eq!(s.phase, Phase::Ball);
         assert!(s.shot.is_none() && s.ball_time(PRACTICE + 0.1) < 0.0);
+    }
+
+    /// A game played to a camera, its poses copied, and the clock.
+    fn on_camera(players: Players) -> (Session, f64) {
+        let mut s = Session::new(5);
+        s.input(Input::Batting(Batting::Camera), 0.0);
+        s.input(Input::Players(players), 0.0);
+        s.input(Input::Go, 0.0);
+        assert_eq!(s.phase, Phase::Poses);
+        s.tick(5.0);
+        s.input(Input::Go, 5.0);
+        assert_eq!(s.phase, Phase::Poses, "nobody bowls until they are copied");
+        s.input(Input::Posed, 6.0);
+        assert_eq!(s.phase, Phase::Ball);
+        s.tick(6.0);
+        (s, 6.0)
+    }
+
+    #[test]
+    fn the_batter_goes_where_the_player_steps_and_stays_there() {
+        let (mut s, mut now) = on_camera(Players::One);
+        while s.innings.balls < 2 && s.innings.wickets == 0 {
+            now += 0.02;
+            s.input(Input::Stand(0.3, 9.0), now);
+            s.tick(now);
+        }
+        assert!((s.stance.across - 0.3).abs() < 0.01, "{:?}", s.stance);
+        assert!(
+            (s.stance.forward - FORWARD_RANGE.1).abs() < 0.01,
+            "kept in range"
+        );
+        while s.phase != Phase::Ball || s.played.is_some() {
+            now += 0.02;
+            s.tick(now);
+        }
+        assert!(
+            (s.stance.across - 0.3).abs() < 0.01,
+            "not put back each ball"
+        );
+    }
+
+    #[test]
+    fn copying_the_poses_again_costs_no_ball() {
+        let (mut s, now) = on_camera(Players::One);
+        let before = s.before.clone();
+        s.input(Input::Repose, now + 0.5);
+        assert_eq!(s.phase, Phase::Poses);
+        s.input(Input::Posed, now + 9.0);
+        assert_eq!(
+            (s.before.balls, s.before.log.len()),
+            (before.balls, before.log.len())
+        );
+        s.input(Input::Back, now + 9.5);
+        s.input(Input::Go, now + 10.0);
+        assert_eq!(s.phase, Phase::Ball, "measured already");
+    }
+
+    #[test]
+    fn a_second_player_copies_the_poses_too() {
+        let (mut s, mut now) = on_camera(Players::Two);
+        while s.phase != Phase::Break {
+            now += 0.05;
+            s.tick(now);
+        }
+        s.input(Input::Go, now);
+        assert_eq!(s.phase, Phase::Poses);
     }
 
     #[test]

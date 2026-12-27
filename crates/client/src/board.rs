@@ -42,7 +42,7 @@ impl Words {
         let (batting, fielding) = (s.sides.batting, s.sides.fielding);
         if matches!(
             s.phase,
-            Phase::Menu | Phase::Calibrate { .. } | Phase::Practice { .. }
+            Phase::Menu | Phase::Poses | Phase::Calibrate { .. } | Phase::Practice { .. }
         ) {
             return Words {
                 score: format!("{} V {}", batting.code(), fielding.code()),
