@@ -1385,9 +1385,6 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
     *tick.borrow_mut() = Some(Closure::new(move || {
         {
             let mut app = app.borrow_mut();
-            if fit(&canvas) {
-                app.gpu.resize(canvas.width(), canvas.height());
-            }
             let t = app.clock.now();
             let dt = ((t - app.last) as f32).clamp(0.0, 0.1);
             app.last = t;
@@ -1403,6 +1400,14 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             for s in sounds {
                 app.buzz(s);
                 play(&app.mixer, s);
+            }
+            // A phone's replay is drawn under a strip that says what it shows.
+            let replay = matches!(app.session.phase, Phase::Replay { .. });
+            if let Some(body) = document().body() {
+                let _ = body.class_list().toggle_with_force("replay", replay);
+            }
+            if fit(&canvas) {
+                app.gpu.resize(canvas.width(), canvas.height());
             }
             let aspect = app.gpu.aspect();
             let App {
@@ -1748,11 +1753,26 @@ fn hud(app: &mut App, now: f64) {
     let practice = left.is_some();
     let calibrating = matches!(phase, Phase::Calibrate { .. });
     let posing = phase == Phase::Poses;
-    let score = if menu || practice || calibrating || posing {
-        String::new()
-    } else {
-        board::Words::of(s, now).spoken()
+    let playing = !menu && !practice && !calibrating && !posing;
+    let words = playing.then(|| board::Words::of(s, now));
+    let score = words.as_ref().map_or_else(String::new, |w| w.spoken());
+    let small = words.filter(|_| s.waiting(now) && !paused);
+    let played = replay || s.played.is_some();
+    let struck = s.played.as_ref().and_then(|p| p.bat);
+    let struck = struck.is_some_and(|at| s.ball_time(now) >= at);
+    // A phone names the shot with its result, and over a replay.
+    let shot = s.shot_words().filter(|_| !banner.is_empty());
+    let (shot, how) = shot.map_or_else(Default::default, |(name, how)| {
+        let name = name[..1].to_uppercase() + &name[1..].to_lowercase();
+        (name, how.trim_start_matches("middled ").to_owned())
+    });
+    let outcome = banner.split('!').next().unwrap_or_default();
+    let replayed = match (replay, shot.is_empty()) {
+        (false, _) => String::new(),
+        (true, true) => outcome.to_owned(),
+        (true, false) => format!("{outcome} · {shot}"),
     };
+    let left_handed = i.hand == Hand::Left;
     let lag = s.lag;
     // Practice says it in the middle, not under a score there isn't yet.
     let (did, caption) = if practice {
@@ -1786,9 +1806,15 @@ fn hud(app: &mut App, now: f64) {
     meter(s.hint(now));
     draw_bat(bat, s.stroke());
     if let Some(body) = document().body() {
-        let _ = body
-            .class_list()
-            .toggle_with_force("dragging", matches!(batting, Batting::Pull | Batting::Push));
+        for (class, on) in [
+            ("dragging", matches!(batting, Batting::Pull | Batting::Push)),
+            ("bowled", bowled),
+            ("played", played),
+            ("struck", struck),
+            ("left-handed", left_handed),
+        ] {
+            let _ = body.class_list().toggle_with_force(class, on);
+        }
     }
     let asks = app.recording.as_ref().and_then(|r| r.asks(wall()));
     show("menu", menu && asks.is_none());
@@ -1829,6 +1855,15 @@ fn hud(app: &mut App, now: f64) {
     watching(app, menu, phase == Phase::Poses, paused);
     put(app, "score", score);
     put(app, "banner", banner);
+    put(app, "shot", shot);
+    put(app, "how", how);
+    put(app, "replay-shot", replayed);
+    show("small-score", small.is_some());
+    if let Some(w) = small {
+        put(app, "small-runs", w.score);
+        put(app, "small-overs", w.overs);
+        put(app, "small-need", w.need);
+    }
     put(app, "caption", caption);
     if let Some(left) = left {
         put(app, "practice-left", format!("{left:.0}"));

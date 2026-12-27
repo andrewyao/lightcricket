@@ -20,7 +20,10 @@
     <style>
       :root { --panel: rgba(10, 22, 18, 0.78); --ink: #f3f1e8; --muted: rgba(243, 241, 232, 0.7); --gold: #f2c14e; --red: #ff6b5b;
         /* What a notch, a Dynamic Island or a home bar covers. */
-        --bar: 54px; --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px); }
+        --bar: 54px; --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px);
+        --left: env(safe-area-inset-left, 0px); --right: env(safe-area-inset-right, 0px);
+        /* The lowest a word can sit: beside the home bar's corners, over the bar. */
+        --foot: max(4px, calc(var(--bottom) - 12px)); }
       html, body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1a14; color: var(--ink); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
       #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
@@ -37,11 +40,16 @@
       #caption { font-size: 18px; font-weight: 700; padding: 8px 18px; text-align: center; }
       body:has(#skip-calibrate:not(.hidden)) #hud { bottom: 60px; }
       /* Long words wrap short of the slider. */
-      #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); width: calc(2 * min(22vw, 260px) - 40px); text-align: center; line-height: 1.1; }
+      #call { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); width: calc(2 * min(22vw, 260px) - 40px); text-align: center; text-shadow: 0 3px 14px rgba(0,0,0,0.6); }
+      #banner { font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); line-height: 1.1; }
+      /* The shot by name, on a phone. How well it was hit goes on the same
+         line if it fits, and otherwise wraps out of sight. */
+      #named { display: none; flex-wrap: wrap; justify-content: center; height: 22px; margin-top: 2px; overflow: hidden; font-size: 16px; font-weight: 700; line-height: 22px; white-space: pre; text-shadow: 0 0 3px rgba(0,0,0,0.9), 0 1px 8px rgba(0,0,0,0.9); }
+      #how::before, #replay-shot::before { content: " · "; }
       /* Frames a second and triangles a frame, as in every light app. */
       #perf { position: fixed; right: 10px; bottom: 8px; z-index: 5; font-size: 11px; opacity: 0.5; color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
       /* Two bars, drawn rather than a glyph, which phones turn into an emoji. */
-      #pause { position: fixed; top: calc(14px + var(--top)); right: 14px; z-index: 6; width: var(--bar); height: var(--bar); border-radius: 12px; padding: 0; display: flex; gap: 5px; justify-content: center; align-items: center; background: var(--panel); backdrop-filter: blur(6px); }
+      #pause { position: fixed; top: calc(14px + var(--top)); right: calc(14px + var(--right)); z-index: 6; width: var(--bar); height: var(--bar); border-radius: 12px; padding: 0; display: flex; gap: 5px; justify-content: center; align-items: center; background: var(--panel); backdrop-filter: blur(6px); }
       #pause span { width: 6px; height: 21px; border-radius: 1px; background: var(--ink); }
       #pause.hidden { display: none; }
       .quit { width: 100%; margin-top: 8px; padding: 10px; font-size: 16px; }
@@ -60,13 +68,15 @@
       #meter-mark { background: #fff; box-shadow: 0 0 8px rgba(255,255,255,0.8); }
       #meter-press { background: var(--red); height: 4px; margin-top: -2px; }
       #meter-press.good { background: var(--gold); }
-      #keys { display: flex; gap: 14px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+      #keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 13px; color: var(--muted); }
+      #keys span { white-space: nowrap; }
       kbd { display: inline-block; min-width: 18px; text-align: center; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.25); color: var(--ink); font: 700 12px system-ui, sans-serif; }
       .card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(590px, calc(100vw - 32px)); max-height: calc(100vh - 32px - 2 * max(var(--top), var(--bottom))); overflow-y: auto; box-sizing: border-box; padding: 22px 26px; }
       /* The touch pad: one wide button along the bottom. How far across it
          a tap lands, marked by the glow, guides the ball that far round. Shown on touch screens, keys elsewhere. */
       #pad { position: fixed; left: 0; right: 0; bottom: 0; height: 30vh; display: none; padding: 0 8px calc(8px + var(--bottom)); gap: 8px; box-sizing: border-box; }
       #pad .zone { flex: 1; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 18px 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.25); background: rgba(10, 22, 18, 0.18); color: var(--ink); font: 800 18px system-ui, sans-serif; touch-action: none; }
+      #pad .zone span { transition: opacity 0.15s; }
       #pad .zone:active { background: radial-gradient(circle at var(--at, 50%) 50%, rgba(242, 193, 78, 0.6), rgba(242, 193, 78, 0.12) 45%); }
       #nudges { position: fixed; left: 0; right: 0; bottom: calc(30vh + 8px); display: none; justify-content: space-between; padding: 0 10px; pointer-events: none; }
       #nudges .pair { display: flex; gap: 6px; }
@@ -76,7 +86,7 @@
       body.touch #pad:not(.hidden), body.touch #nudges:not(.hidden) { display: flex; }
       body.touch #keys { display: none !important; }
       /* Let field taps and drags through the non-interactive overlays. */
-      #hud, #banner, #meter, #keys, #replay-tag { pointer-events: none; }
+      #hud, #call, #meter, #keys, #replay-tag { pointer-events: none; }
       body.dragging #nudges { bottom: calc(24px + var(--bottom)); }
       /* How to pull, or push, shown on the pitch until it is learned. */
       #drag { position: fixed; left: 50%; top: 56%; width: 92px; height: min(26vh, 190px); margin-left: -46px; pointer-events: none; opacity: 0.45; animation: drag 1.5s ease-in-out infinite; }
@@ -102,11 +112,58 @@
       #drag svg { width: 100%; height: 100%; display: block; fill: #fff; }
       @keyframes drag { from { transform: translateY(-14px); opacity: 0.15; } 55% { opacity: 0.5; } to { transform: translateY(26px); opacity: 0.1; } }
       @media (prefers-reduced-motion: reduce) { #drag { animation: none; } }
-      /* On a phone the caption is just above the word Hit, and the slider
-         keeps to the right edge, clear of the field and the buttons. */
-      body.touch #hud { bottom: calc(54px + var(--bottom)); }
-      body.touch #banner { top: 38%; width: calc(100vw - 104px); }
-      body.touch #meter { left: auto; right: 16px; top: 44%; height: min(34vh, 280px); }
+      /* On a phone nothing lies over the batter, the bat or the ball. The Hit
+         button takes taps where it always has, but only its foot is drawn. */
+      body.touch #pad { background: linear-gradient(to top, rgba(10, 22, 18, 0.6), transparent calc(var(--foot) + 44px)); }
+      body.touch #pad .zone { border: 0; background: none; padding: 0 calc(10px + var(--right)) 0 calc(10px + var(--left)); }
+      body.touch #pad .zone:active { background: radial-gradient(circle at var(--at, 50%) 50%, rgba(242, 193, 78, 0.6), rgba(242, 193, 78, 0.12) 45%); }
+      body.touch #pad .zone span { pointer-events: none; line-height: 28px; transform: translateY(calc(8px + var(--bottom) - var(--foot))); }
+      /* What was bowled goes level with the pause button, over the bowler,
+         until the ball is played. */
+      body.touch #hud { left: calc(14px + var(--left)); right: calc(14px + var(--right)); bottom: calc(var(--foot) + 32px); align-items: flex-start; }
+      body.touch #caption { max-width: 118px; box-sizing: border-box; padding: 4px 10px; font-size: 13px; line-height: 1.3; border-radius: 9px; text-align: left; }
+      body.touch.bowled #hud { top: calc(28px + var(--top)); bottom: auto; align-items: center; }
+      body.touch.bowled #caption { max-width: none; white-space: nowrap; }
+      body.touch.played #caption { display: none; }
+      body.touch #perf { right: calc(14px + var(--right)); bottom: calc(var(--foot) + 32px); z-index: auto; }
+      /* A replay has a strip over the picture, not words on it. */
+      body.touch { --strip: calc(76px + var(--top)); }
+      body.touch.replay #stage { top: var(--strip); height: calc(100% - var(--strip)); }
+      body.touch #replay-tag:not(.hidden) { display: grid; place-content: center; top: var(--top); left: 0; right: 0; bottom: auto; height: calc(var(--strip) - var(--top)); padding: 0 76px; color: var(--ink); font-size: 16px; font-weight: 700; line-height: 1.3; letter-spacing: 0; text-align: center; text-wrap: balance; }
+      body.touch #replay-tag::before { content: none; }
+      body.touch.replay #call { display: none; }
+      body.touch #call { top: max(21%, calc(76px + var(--top))); width: calc(100vw - 104px); }
+      body.touch #banner { text-wrap: balance; }
+      body.touch #named { display: flex; }
+      /* Held sideways, a phone shows the board behind the bowler too small to
+         read. It has the score in the corner between balls, and only there. */
+      #small-score { display: none; }
+      /* A right-hander's bat waits out to the right and finishes to the left:
+         the slider keeps to the edge that is clear of the finish. */
+      body.touch #meter { --side: calc(16px + var(--right)); left: auto; right: var(--side); height: min(34vh, 280px, calc(59.5vh - 178px - var(--top))); top: auto; bottom: calc(40.5vh + 100px); transform: none; transition: opacity 0.25s 0.35s; }
+      body.touch.left-handed #meter { left: calc(16px + var(--left)); right: auto; }
+      /* The steps keep to the edges too, above a waiting bat. */
+      body.touch:not(.dragging) #nudges { bottom: 40.5vh; }
+      body.touch #nudges { padding: 0 calc(10px + var(--right)) 0 calc(10px + var(--left)); transition: opacity 0.15s; }
+      body.touch:not(.dragging) #nudges .pair { flex-direction: column-reverse; align-items: flex-start; gap: 4px; }
+      body.touch:not(.dragging) #nudges .pair:last-child { flex-direction: column; align-items: flex-end; }
+      body.touch #nudges button { height: 44px; }
+      /* Once the shot is played there is nothing left to press. */
+      body.touch.played #nudges, body.touch.played #pad .zone span { opacity: 0; }
+      body.touch.played #nudges button { pointer-events: none; }
+      body.touch.played #pad { background: none; }
+      body.touch.struck #meter { opacity: 0; }
+      @media (orientation: landscape) and (max-height: 500px) {
+        body.touch #small-score:not(.hidden) { display: block; position: fixed; left: calc(14px + var(--left)); top: calc(10px + var(--top)); padding: 6px 12px; pointer-events: none; font-size: 13px; font-weight: 700; line-height: 1.3; }
+        #small-score b { font-size: 20px; margin-right: 8px; }
+        body.touch #caption { max-width: 150px; }
+        body.touch #banner { font-size: 36px; }
+        body.touch { --strip: calc(34px + var(--top)); }
+        /* Shorter on the smallest screens, to end above the steps. */
+        body.touch #meter { height: min(34vh, calc(70vh - 134px - var(--top))); top: calc(76px + var(--top)); bottom: auto; }
+        body.touch:not(.dragging) #nudges { bottom: calc(30vh + 8px); }
+        body.touch:not(.dragging) #nudges .pair, body.touch:not(.dragging) #nudges .pair:last-child { flex-direction: row; gap: 6px; }
+      }
       /* Phones get a short menu: no intro, key caps, ten-over game or
          keyboard help. */
       body.touch .desktop-only, body.touch button kbd, body:not(.touch) .touch-only { display: none !important; }
@@ -138,6 +195,15 @@
       .controls .head { font-weight: 700; }
       .controls .what { color: var(--muted); }
       #menu:not(.two) .two-only, #menu.two .one-only { display: none !important; }
+      /* Sideways, a card fits the phone's height, its button always in reach. */
+      @media (orientation: landscape) and (max-height: 500px) {
+        .card { padding: 12px 22px; max-height: calc(100vh - 16px - 2 * var(--bottom)); }
+        .card h1 { font-size: 26px; margin: 0; }
+        .card .row, .card .duo { margin: 7px 0; }
+        .card .duo .row { margin: 0; }
+        .card .go { margin-top: 6px; padding: 9px; }
+        #menu .go { position: sticky; bottom: 0; }
+      }
       #break-result { font-size: 20px; font-weight: 700; margin: 4px 0 8px; }
       #result { font-size: 26px; font-weight: 800; margin: 4px 0 8px; }
       /* Batting with a phone: the code to scan, and how it stands. */
@@ -214,8 +280,12 @@
       </div>
     </div>
     <button id="pause" class="hidden" aria-label="Pause" title="Pause (Esc)"><span></span><span></span></button>
-    <div id="banner" class="hidden"></div>
-    <div id="replay-tag" class="hidden">REPLAY</div>
+    <div id="small-score" class="panel hidden" aria-hidden="true"><b id="small-runs"></b><span id="small-overs"></span><div id="small-need"></div></div>
+    <div id="call">
+      <div id="banner" class="hidden"></div>
+      <div id="named"><span id="shot"></span><span id="how"></span></div>
+    </div>
+    <div id="replay-tag" class="hidden"><span class="desktop-only">REPLAY</span><span class="touch-only">Replay<span id="replay-shot"></span></span></div>
     <video id="webcam" muted playsinline aria-hidden="true"></video>
     <div id="sight" class="panel hidden">
       <canvas id="mirror" aria-hidden="true"></canvas>
@@ -265,7 +335,7 @@
       <div id="meter-mark"></div>
     </div>
     <div id="pad" class="hidden">
-      <button class="zone" data-key="guide" aria-label="Hit"><span>◀</span><span>Hit</span><span>▶</span></button>
+      <button class="zone" data-key="guide" aria-label="Hit"><span>◀ Hit</span><span>Hit ▶</span></button>
     </div>
     <div id="drag" class="hidden" aria-hidden="true">
       <svg viewBox="0 0 92 190"><path d="M30 6 Q30 0 36 0 L56 0 Q62 0 62 6 L62 112 L86 112 Q94 112 89 119 L51 184 Q46 192 41 184 L3 119 Q-2 112 6 112 L30 112 Z" /></svg>

@@ -177,6 +177,8 @@ fn ink(s: &Session, now: f64) -> u8 {
     let t = s.ball_time(now);
     let share = match (&s.phase, &s.played) {
         (Phase::Replay { .. }, _) => 0.0,
+        // On a phone they would be behind the result.
+        (Phase::Ball, Some(_)) if s.touch => 0.0,
         (Phase::Ball, Some(p)) if t > 0.0 => (t - p.dead) / 0.3,
         (Phase::Ball, _) => (-0.2 - t) / 0.4,
         _ => 1.0,
@@ -444,6 +446,23 @@ mod tests {
         let dead = s.played.as_ref().expect("it has gone by").dead;
         assert_eq!(at(&s, dead - 0.01), 0);
         assert_eq!(at(&s, dead + 0.35), letters::FULL);
+        assert!(!s.waiting(release + f64::from(dead) + 1.0));
+
+        // On a phone they come back when the result goes.
+        s.touch = true;
+        assert_eq!(at(&s, dead + 0.35), 0);
+        let mut now = release + f64::from(dead);
+        while s.played.is_some() {
+            assert_eq!((ink(&s, now), s.waiting(now)), (0, false));
+            now += 0.1;
+            s.tick(now);
+        }
+        assert_eq!((ink(&s, now), s.waiting(now)), (letters::FULL, true));
+        let (_, run) = crate::people::run_up(s.delivery.bowler);
+        assert!(
+            !s.waiting(s.release - f64::from(run) + 0.01),
+            "the bowler runs in"
+        );
     }
 
     /// The words keep clear of the pause button, and of an iPhone's notch.
