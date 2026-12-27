@@ -2,15 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- The phone bat is put away for now, so an old link opens the game. To
+         bring the page back, take this line out and show the Start button. -->
+    <script>location.replace("./");</script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <title>Light Cricket Bat</title>
+    <title>Light Cricket</title>
     <style>
       :root { --panel: rgba(10, 22, 18, 0.78); --ink: #f3f1e8; --muted: rgba(243, 241, 232, 0.7); --gold: #f2c14e; --red: #ff6b5b; }
       html, body { margin: 0; height: 100%; background: #0b1a14; color: var(--ink); font: 17px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
       body { display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 18px; box-sizing: border-box; padding: max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); text-align: center; }
       h1 { margin: 0; font-size: 34px; color: var(--gold); }
       #say { font-size: 22px; font-weight: 700; min-height: 2.8em; }
+      #say a { color: inherit; }
       #how { color: var(--muted); margin: 0; }
       #link { font-size: 14px; color: var(--muted); }
       #clip { margin: 0; font-size: 13px; color: var(--muted); }
@@ -28,8 +32,8 @@
   </head>
   <body>
     <h1>Light Cricket</h1>
-    <div id="say">Phone bat is put away for now</div>
-    <p id="how">Please don't swing your phone. Play Light Cricket by touch, mouse or keyboard instead.</p>
+    <div id="say"><a href="./">Play Light Cricket</a></div>
+    <p id="how">By touch, mouse or keyboard.</p>
     <button id="start" class="hidden">Start</button>
     <button id="aim" class="hidden">Aim</button>
     <button id="tap" class="hidden">Tap</button>
