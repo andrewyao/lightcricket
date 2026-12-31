@@ -81,6 +81,20 @@ pub fn throw(f: &mut Figure, since: f32) {
     strike(f, THROW.at(since), 1.0);
 }
 
+/// The arms and body of a right-arm bowler, `since` they let go.
+pub fn follow_through(since: f32) -> Reach {
+    let pose = FOLLOW.at(since);
+    let v = |k: usize| Vec3::new(pose[k], pose[k + 1], pose[k + 2]);
+    Reach {
+        left: Some(v(6)),
+        right: Some(v(9)),
+        twist: pose[4],
+        lean: pose[5],
+        look: Some(0.0),
+        ..Reach::default()
+    }
+}
+
 /// `f` waiting as an umpire does.
 pub fn umpire(f: &mut Figure, t: f32) {
     strike(f, UMPIRE.round(t), 1.0);

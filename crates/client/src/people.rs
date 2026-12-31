@@ -340,6 +340,15 @@ pub fn bowler(d: &Delivery, t: f32) -> Figure {
             ..Reach::default()
         });
     }
+    // The arm sweeps on across the body and the other flies back.
+    let through = smooth((t - 0.03) / 0.12);
+    if through > 0.0 {
+        let follow = Reach {
+            weight: 1.0 - smooth((t - 0.55) / 0.4),
+            ..motion::follow_through(t)
+        };
+        f.pose.hands = between(f.pose.hands, Hands::Reach(follow), through);
+    }
     if d.action.arm == Hand::Left {
         mirrored(f)
     } else {
@@ -2163,6 +2172,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_fielder_coming_to_the_stumps_is_not_left_off_the_ground() {
+        art::installed();
+        let sides = Sides::drawn(crate::nation::Nation::SouthAfrica, 0);
+        let mut n = 0;
+        for p in thrown_in(0).iter().step_by(6) {
+            let Some(k) = (0..11).find(|&k| taker(p, k).is_some()) else {
+                continue;
+            };
+            let set_off = taker(p, k).unwrap().0;
+            for since in [GET_GOING, GET_GOING + 0.3] {
+                let f = others(
+                    &p.delivery,
+                    Some(p),
+                    sides,
+                    Look::OPENERS[1],
+                    set_off + since,
+                )[k];
+                assert!(f.feet.y.abs() < 0.005, "{since}: {}", f.feet);
+                n += 1;
+            }
+        }
+        assert!(n > 10, "{n}");
     }
 
     #[test]

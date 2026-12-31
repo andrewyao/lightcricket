@@ -24,7 +24,7 @@
   1.0, on the man's skeleton, with the man's head and trousers.
   `scripts/bake-batter.sh` fetches them and adds him. It also models his
   gloves in `../src/gloves.bin`, which ship inside the wasm; those are our own.
-- `../motions.blend`: the throw, the umpire's wait and the ease of a player
+- `../motions.blend`: the throw, the bowler's follow-through, the umpire's wait and the ease of a player
   between balls, keyed on a rig with the men's measurements. Ours: the pack has
   no clip for them. `scripts/motions.py` made it, and writes the tables in
   `crates/client/src/motion_tables.rs` from it after a change in Blender.
