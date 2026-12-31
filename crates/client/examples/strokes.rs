@@ -69,7 +69,7 @@ fn main() {
             Bowler::Pace
         };
         let ball = aim(
-            release(bowler),
+            release(bowler, Default::default()),
             Vec2::new(x * hand.side(), z),
             kmh / 3.6,
             0.0,
@@ -85,6 +85,7 @@ fn main() {
             flight: Flight::fly(ball, 0.0, 3.0, |_, b| b.pos.z < KEEPER_Z),
             field: placings(bowler, hand),
             grip: None,
+            action: Default::default(),
             overstep: 0.0,
         };
         let Some((at, _)) = fit(&d.flight, &stance, stroke) else {

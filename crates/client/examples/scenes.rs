@@ -31,7 +31,13 @@ const SIDES: Sides = Sides {
 };
 
 fn delivery(bowler: Bowler, x: f32, z: f32, kmh: f32) -> Delivery {
-    let ball = aim(release(bowler), Vec2::new(x, z), kmh / 3.6, 0.6, 0.1);
+    let ball = aim(
+        release(bowler, Default::default()),
+        Vec2::new(x, z),
+        kmh / 3.6,
+        0.6,
+        0.1,
+    );
     Delivery {
         bowler,
         style: Style::of(bowler),
@@ -42,6 +48,7 @@ fn delivery(bowler: Bowler, x: f32, z: f32, kmh: f32) -> Delivery {
         flight: Flight::fly(ball, 0.0, 3.0, |_, b| b.pos.z < KEEPER_Z),
         field: placings(bowler, Hand::Right),
         grip: None,
+        action: Default::default(),
         overstep: 0.0,
     }
 }

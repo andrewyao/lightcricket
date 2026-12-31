@@ -1189,7 +1189,13 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn ball_at(x: f32, z: f32, kmh: f32) -> Delivery {
-        let ball = aim(release(Bowler::Pace), Vec2::new(x, z), kmh / 3.6, 0.0, 0.0);
+        let ball = aim(
+            release(Bowler::Pace, Default::default()),
+            Vec2::new(x, z),
+            kmh / 3.6,
+            0.0,
+            0.0,
+        );
         Delivery {
             bowler: Bowler::Pace,
             style: crate::delivery::Style::of(Bowler::Pace),
@@ -1200,6 +1206,7 @@ pub(crate) mod tests {
             flight: Flight::fly(ball, 0.0, 3.0, |_, b| b.pos.z < KEEPER_Z),
             field: crate::fielding::placings(Bowler::Pace, Hand::Right),
             grip: None,
+            action: Default::default(),
             overstep: 0.0,
         }
     }

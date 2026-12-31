@@ -118,6 +118,7 @@ pub struct Delivery {
     pub field: [Fielder; 11],
     /// How it was held, if a player bowled it.
     pub grip: Option<&'static Grip>,
+    pub action: Action,
     /// How far over the popping crease the bowler's front foot came down, in
     /// metres: 0 for a fair ball, more for a no-ball.
     pub overstep: f32,
@@ -132,8 +133,9 @@ pub struct Grip {
     pub pace: f32,
     /// How it moves in the air, in m/s²: - away from the batter.
     pub swing: f32,
-    /// How it turns off the pitch, in m/s: - to a right-hander's off side,
-    /// whichever way the batter stands.
+    /// How it turns off the pitch from a right arm, in m/s: - to a
+    /// right-hander's off side, whichever way the batter stands. From a left
+    /// arm it turns the other way.
     pub turn: f32,
     /// How much more it may move off the pitch, either way.
     pub seam: f32,
@@ -147,6 +149,7 @@ pub struct Release {
     /// Where on the pitch it is meant to land, (x, z).
     pub spot: Vec2,
     pub grip: &'static Grip,
+    pub action: Action,
     /// Seconds after the right moment it was let go, - before it. `None` if
     /// the bowler ran on and never did.
     pub late: Option<f32>,
@@ -195,12 +198,38 @@ impl Release {
     }
 }
 
-/// Where the bowler lets go: right-arm over the wicket.
-pub fn release(bowler: Bowler) -> Vec3 {
-    match bowler {
-        Bowler::Pace => Vec3::new(-0.25, 2.2, 18.8),
-        Bowler::Spin => Vec3::new(-0.3, 1.95, 19.1),
+/// The hand a bowler bowls with, and the side of the stumps they run past.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Action {
+    pub arm: Hand,
+    /// Around the wicket: the bowling arm is the one away from the stumps.
+    pub around: bool,
+}
+
+/// How far from the middle of the pitch a bowler runs in.
+pub const RUNS_IN: f32 = 0.57;
+
+impl Action {
+    /// The side of the stumps they run past: -1 for a right-arm bowler over
+    /// the wicket, whose x is negative, or 1.
+    pub fn lane(self) -> f32 {
+        if self.around {
+            self.arm.side()
+        } else {
+            -self.arm.side()
+        }
     }
+}
+
+/// Where the bowler lets go.
+pub fn release(bowler: Bowler, action: Action) -> Vec3 {
+    // How far the hand is from the body's own line.
+    let (reach, y, z) = match bowler {
+        Bowler::Pace => (0.32, 2.2, 18.8),
+        Bowler::Spin => (0.27, 1.95, 19.1),
+    };
+    let x = action.lane() * RUNS_IN + action.arm.side() * reach;
+    Vec3::new(x, y, z)
 }
 
 /// Behind the stumps, where the keeper takes it.
@@ -534,9 +563,10 @@ impl Delivery {
             }
         };
         let side = hand.side();
+        let action = Action::default();
         let bounce = Vec2::new(rng.range(x0, x1) * side, rng.range(z0, z1));
         let ball = aim(
-            release(bowler),
+            release(bowler, action),
             bounce,
             kmh / 3.6,
             swing * side,
@@ -553,6 +583,7 @@ impl Delivery {
             flight,
             field: placings(bowler, hand),
             grip: None,
+            action,
             overstep: 0.0,
         }
     }
@@ -566,19 +597,19 @@ impl Delivery {
         window: f32,
         hand: Hand,
     ) -> Delivery {
-        let Release { grip, .. } = release;
+        let Release { grip, action, .. } = release;
         let bowler = style.kind;
         let bounce = release.lands(rng, window);
         let kmh = rng.range(style.kmh.0, style.kmh.1) * grip.pace;
         let swing = rng.range(0.8, 1.2) * grip.swing * hand.side();
-        let turn = rng.range(0.8, 1.2) * grip.turn + normal(rng) * grip.seam;
+        let turn = rng.range(0.8, 1.2) * grip.turn * action.arm.side() + normal(rng) * grip.seam;
         let kick = rng.range(grip.kick.0, grip.kick.1);
         let overstep = if rng.chance(release.no_ball()) {
             rng.range(0.1, 0.3)
         } else {
             0.0
         };
-        let from = self::release(bowler) - Vec3::Z * overstep;
+        let from = self::release(bowler, action) - Vec3::Z * overstep;
         let ball = Ball {
             kick,
             ..aim(from, bounce, kmh / 3.6, swing, turn)
@@ -594,6 +625,7 @@ impl Delivery {
             flight,
             field: placings(bowler, hand),
             grip: Some(grip),
+            action,
             overstep,
         }
     }
@@ -669,7 +701,13 @@ mod tests {
             (20.0, 0.3, Vec2::new(0.2, -4.0)),
             (23.0, 0.3, Vec2::new(-0.1, 3.0)),
         ] {
-            let ball = aim(release(Bowler::Pace), bounce, speed, drift, 0.0);
+            let ball = aim(
+                release(Bowler::Pace, Action::default()),
+                bounce,
+                speed,
+                drift,
+                0.0,
+            );
             let flight = Flight::fly(ball, 0.0, 3.0, |_, b| b.bounces > 0);
             let (_, at) = flight.bounces[0];
             let miss = Vec2::new(at.x, at.z).distance(bounce);
@@ -693,7 +731,7 @@ mod tests {
                 Delivery::bowl(&mut b, Difficulty::Hard, bowler, Hand::Right)
             );
             let t = d.flight.crossing(1.0, 0.0).expect("it reaches the batter");
-            let average = (release(bowler).z - 1.0) / t * 3.6;
+            let average = (release(bowler, Action::default()).z - 1.0) / t * 3.6;
             assert!(
                 average > d.kmh * 0.6 && average < d.kmh,
                 "{:?} at {} km/h averages {average}",
@@ -711,6 +749,7 @@ mod tests {
         let release = Release {
             spot: Vec2::new(-0.1, 5.0),
             grip: &style.grips[0],
+            action: Action::default(),
             late,
         };
         let mut rng = Rng::new(3);
@@ -760,6 +799,7 @@ mod tests {
             let release = Release {
                 spot: Vec2::new(0.0, 3.0),
                 grip: &style.grips[0],
+                action: Action::default(),
                 late: Some(-0.6),
             };
             let d = Delivery::released(&mut rng, style, release, WINDOW, Hand::Right);
@@ -777,6 +817,7 @@ mod tests {
             let release = Release {
                 spot: Vec2::new(0.0, 4.0),
                 grip,
+                action: Action::default(),
                 late: Some(0.0),
             };
             let mut rng = Rng::new(8);
@@ -799,5 +840,27 @@ mod tests {
         assert!(grip(4, "Flipper").y < grip(4, "Leg break").y);
         assert!(grip(4, "Flipper").z < grip(4, "Leg break").z);
         assert!(grip(0, "Slower").z > grip(0, "Fast").z);
+    }
+
+    #[test]
+    fn a_left_arm_turns_it_the_other_way_and_each_side_of_the_stumps_is_its_own() {
+        let style = &ATTACK[4];
+        let turned = |arm: Hand, around: bool| {
+            let release = Release {
+                spot: Vec2::new(0.0, 4.0),
+                grip: &style.grips[0],
+                action: Action { arm, around },
+                late: Some(0.0),
+            };
+            let d = Delivery::released(&mut Rng::new(2), style, release, WINDOW, Hand::Right);
+            assert!(d.flight.first_bounce(0.0).unwrap().1.x.abs() < 0.3);
+            (d.ball.turn, d.ball.pos.x)
+        };
+        let (right, over) = turned(Hand::Right, false);
+        let (left, left_over) = turned(Hand::Left, false);
+        assert!(right < 0.0 && left > 0.0);
+        assert!((over + left_over).abs() < 1e-6, "mirrored");
+        let (_, around) = turned(Hand::Right, true);
+        assert!(over < 0.0 && around > 0.7, "{over} {around}");
     }
 }
