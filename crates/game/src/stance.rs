@@ -43,8 +43,11 @@ pub const ACROSS_MOST: f32 = 0.6;
 pub const FORWARD_STEP: f32 = 0.25;
 pub const FORWARD_RANGE: (f32, f32) = (-0.25, 1.0);
 
-/// The batter's feet, a right-hander's, before any nudge: beside the line
-/// of the stumps on the leg side, just inside the crease.
+/// How far down the pitch an unmoved stance is from where strokes and poses
+/// are written: it brings the feet astride the popping crease.
+const AT_THE_CREASE: f32 = 0.22;
+/// The batter's feet, a right-hander's, before any nudge and before
+/// `AT_THE_CREASE`: beside the line of the stumps on the leg side.
 const FEET: Vec3 = Vec3::new(0.24, 0.0, 0.95);
 /// The eye above the front shoulder, looking past the handle at contact.
 const EYES: Vec3 = Vec3::new(0.32, 1.5, 1.05);
@@ -82,17 +85,22 @@ impl Stance {
         self.forward = forward.clamp(lo, hi);
     }
 
+    /// How far down the pitch this stance carries a stroke's own place.
+    pub fn down(&self) -> f32 {
+        self.forward + AT_THE_CREASE
+    }
+
     /// `p`, a right-hander's point relative to an unmoved stance, in the
     /// world for this batter where they now stand.
     pub fn place(&self, p: Vec3) -> Vec3 {
-        self.hand.mirror(p) + Vec3::new(self.across, 0.0, self.forward)
+        self.hand.mirror(p) + Vec3::new(self.across, 0.0, self.down())
     }
 
     /// The world's `p` as a right-hander's, relative to an unmoved stance:
     /// `place` undone.
     pub fn local(&self, p: Vec3) -> Vec3 {
         self.hand
-            .mirror(p - Vec3::new(self.across, 0.0, self.forward))
+            .mirror(p - Vec3::new(self.across, 0.0, self.down()))
     }
 
     pub fn feet(&self) -> Vec3 {
@@ -107,6 +115,14 @@ impl Stance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_batter_takes_guard_astride_the_popping_crease() {
+        for hand in [Hand::Right, Hand::Left] {
+            let z = Stance::new(hand).feet().z;
+            assert!((z - crate::ground::POPPING).abs() < 0.1, "{hand:?}: {z}");
+        }
+    }
 
     #[test]
     fn a_left_hander_stands_on_the_other_side_and_nudges_stay_in_range() {

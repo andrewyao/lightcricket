@@ -5,14 +5,16 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use glam::Vec3;
 use lightaudio::web::Mixer;
 use lightaudio::{Tone, Wave, tone};
-use lightrender::{Gpu, Instance};
+use lightrender::{Gpu, Instance, View};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
 
 use client::board;
+use client::camera;
 use client::eye::{Poses, Seen, Stepping, Went};
 use client::frame;
 use client::map;
@@ -914,15 +916,18 @@ fn field_key(button: i16, on_left: bool, level: Difficulty) -> Option<Key> {
     }
 }
 
-/// Seconds after the hit before Space means run, so that hitting it twice in a
-/// hurry to hit does not call one.
-const SPACE_RUNS: f32 = 0.25;
+/// Seconds after the hit before Space or the up arrow means run, so that
+/// pressing it more in a hurry to hit or step does not count toward one.
+const KEYS_RUN: f32 = 0.25;
 
 /// The input a key means while the session is in `phase` at `level`, `hit`
 /// seconds after the ball was hit, if it has been.
 fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase, hit: Option<f32>) -> Option<Input> {
     let code = e.code();
-    if *phase == Phase::Ball && code == "Space" && hit >= Some(SPACE_RUNS) {
+    if *phase == Phase::Ball
+        && matches!(code.as_str(), "Space" | "ArrowUp")
+        && hit >= Some(KEYS_RUN)
+    {
         return Some(Input::Run);
     }
     if *phase == Phase::Ball
@@ -1062,17 +1067,33 @@ fn keys_hint(level: Difficulty, batting: Batting) -> &'static str {
     }
 }
 
-/// What the button to run says.
+/// What the button to run says while the batters are between the wickets.
+/// Before that it says how to run.
 fn run_words(r: Running) -> String {
-    if r.refused {
-        return "No!".to_owned();
+    match r.called {
+        _ if r.ready => String::new(),
+        1 => "1 run…".to_owned(),
+        n => format!("{n} runs…"),
     }
-    match (r.called, r.ready) {
-        (_, true) if r.call == Judgement::Never => "No run".to_owned(),
-        (0, _) => "Run".to_owned(),
-        (n, true) => format!("Run {}", n + 1),
-        (1, false) => "1 run…".to_owned(),
-        (n, false) => format!("{n} runs…"),
+}
+
+/// The other batter's answer, over their head at `partner` in `view`.
+fn call(app: &mut App, now: f64, view: &View, partner: Vec3) {
+    let says = app.session.running(now).and_then(|r| r.says);
+    let (words, class) = match says.filter(|_| !app.clock.paused()) {
+        Some(Judgement::Yes) => ("Yes!", "yes"),
+        Some(Judgement::Wait) => ("Wait", "wait"),
+        Some(Judgement::No) => ("No!", "no"),
+        None => ("", ""),
+    };
+    put(app, "call", words.to_owned());
+    if let Some(e) = element("call").filter(|_| !words.is_empty()) {
+        let ([x, y], there) = camera::words_over(view, partner);
+        e.set_class_name(class);
+        let _ = e.class_list().toggle_with_force("aside", !there);
+        let style = e.style();
+        let _ = style.set_property("left", &format!("{:.2}%", x * 100.0));
+        let _ = style.set_property("--over", &format!("{:.2}%", y * 100.0));
     }
 }
 
@@ -1455,6 +1476,7 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             let covered = board::covered(session.person, aspect);
             scene.instances.extend(board::letters(session, t, covered));
             gpu.draw(&view, &scene.draw());
+            call(&mut app, t, &view, scene.partner);
             if t - app.mapped >= MAP_EVERY || t < app.mapped {
                 app.mapped = t;
                 let ball_time = app.session.ball_time(t);
@@ -1883,9 +1905,9 @@ fn hud(app: &mut App, now: f64) {
     if let Some(r) = running {
         put_html(app, "run-words", run_words(r));
         if let Some(e) = element("run") {
-            let never = r.call == Judgement::Never;
-            let _ = e.class_list().toggle_with_force("wait", !r.ready || never);
-            let _ = e.class_list().toggle_with_force("no", r.refused);
+            let list = e.class_list();
+            let _ = list.toggle_with_force("goes", !r.ready);
+            let _ = list.toggle_with_force("pressed", r.ready && r.pressed);
         }
     }
     show("nudges", matches!(phase, Phase::Ball) && !paused && !done);

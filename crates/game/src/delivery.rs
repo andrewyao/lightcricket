@@ -130,7 +130,7 @@ pub const ATTACK: [Style; 5] = [
     Style {
         name: "Opening quick",
         kind: Bowler::Pace,
-        kmh: (136.0, 148.0),
+        kmh: (133.0, 145.0),
         swing: 1.0,
         away: 0.8,
         seam: 0.3,

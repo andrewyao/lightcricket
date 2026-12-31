@@ -541,7 +541,7 @@ const DEEPER: f32 = 0.5;
 /// When `flight` comes to the place `stroke` meets it from `stance`, and
 /// the last moment a late bat may still meet it, deeper.
 fn reachable(flight: &Flight, stance: &Stance, stroke: Stroke) -> Option<(f32, f32)> {
-    let plane = stroke.spec().contact_z + stance.forward;
+    let plane = stroke.spec().contact_z + stance.down();
     let cross = flight.crossing(plane, 0.0)?;
     let deepest = flight.crossing(plane - DEEPER, 0.0).unwrap_or(cross);
     Some((cross, deepest))
@@ -567,7 +567,7 @@ pub fn late_window(flight: &Flight, stance: &Stance, stroke: Stroke, window: f32
 /// its middle. `None` if the ball never reaches it.
 pub fn fit(flight: &Flight, stance: &Stance, stroke: Stroke) -> Option<(f32, f32)> {
     let spec = stroke.spec();
-    let cross = flight.crossing(spec.contact_z + stance.forward, 0.0)?;
+    let cross = flight.crossing(spec.contact_z + stance.down(), 0.0)?;
     let local = stance.local(flight.at(cross));
     // A cut needs width: a ball at the body can only be pulled, driven or
     // kept out.
@@ -924,7 +924,7 @@ fn attempt(
         sweet: (-(timing.error / tolerance.sweet).powi(2)).exp(),
         pitched: flight
             .first_bounce(0.0)
-            .map_or(3.0, |(_, at)| stance.local(at).z - stance.forward),
+            .map_or(3.0, |(_, at)| at.z - stance.forward),
         outside: if short > 0.0 { outside } else { misread < 0.0 },
         incoming: flight.vel(at),
         ..meeting
@@ -1220,7 +1220,7 @@ pub(crate) mod tests {
     ) -> Shot {
         let cross = d
             .flight
-            .crossing(stroke.spec().contact_z + stance.forward, 0.0)
+            .crossing(stroke.spec().contact_z + stance.down(), 0.0)
             .unwrap();
         Shot {
             how: Manner::FULL,

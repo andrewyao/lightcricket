@@ -25,6 +25,10 @@ pub enum Focus {
     Bowler,
     Delivery,
     Shot,
+    /// The shot, or the stumps ahead, on a run to this end.
+    Run(End),
+    /// The shot, with a run done.
+    Ran,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -47,6 +51,8 @@ const LOOK_ASIDE: f32 = 140.0_f32.to_radians();
 /// How quickly the head turns after a shot: a critically damped spring, so
 /// that it sets off and stops gently.
 const TURN_RATE: f32 = 9.0;
+/// And on a run or after one, where it may have to come right round.
+const RUN_TURN_RATE: f32 = 6.0;
 
 impl Eyes {
     pub fn new() -> Eyes {
@@ -61,8 +67,23 @@ impl Eyes {
     /// frame for frame. At contact start the turn from the visible direction.
     pub fn follow(&mut self, eye: Vec3, at: Vec3, focus: Focus, dt: f32) {
         let want = (at - eye).normalize_or(self.look);
-        if focus == Focus::Shot {
-            (self.look, self.turning) = turn_to_shot(self.direction(), want, self.turning, dt);
+        if matches!(focus, Focus::Shot | Focus::Ran) {
+            let rate = if focus == Focus::Shot {
+                TURN_RATE
+            } else {
+                RUN_TURN_RATE
+            };
+            (self.look, self.turning) =
+                turn_to_shot(self.direction(), want, self.turning, rate, dt);
+        } else if let Focus::Run(end) = focus {
+            // Round from the way they run, so as never to turn through behind.
+            let ahead = match end {
+                End::Bowler => Vec3::ONE,
+                End::Striker => Vec3::new(-1.0, 1.0, -1.0),
+            };
+            let from = self.direction() * ahead;
+            let (look, turning) = turn_to_shot(from, want * ahead, self.turning, RUN_TURN_RATE, dt);
+            (self.look, self.turning) = (look * ahead, turning);
         } else {
             self.turning = Vec2::ZERO;
             let (previous, kept) = self.last;
@@ -79,7 +100,7 @@ impl Eyes {
     }
 
     fn direction(&self) -> Vec3 {
-        if self.last.0 == Focus::Shot {
+        if matches!(self.last.0, Focus::Shot | Focus::Run(_) | Focus::Ran) {
             return self.look;
         }
         // Keep the pitch in sight until the ball comes off the bat.
@@ -99,9 +120,9 @@ impl Eyes {
 }
 
 /// Pan and tilt separately so a ball passing close by can't flip the view.
-fn turn_to_shot(from: Vec3, to: Vec3, turning: Vec2, dt: f32) -> (Vec3, Vec2) {
+fn turn_to_shot(from: Vec3, to: Vec3, turning: Vec2, rate: f32, dt: f32) -> (Vec3, Vec2) {
     let angles = |v: Vec3| Vec2::new(v.x.atan2(v.z), v.y.atan2(v.x.hypot(v.z)));
-    let start = angles(from);
+    let mut start = angles(from);
     let mut target = angles(to);
     // Stay over the same shoulder if an edge crosses directly behind us.
     if target.x.abs() > LOOK_ASIDE && from.z < 0.0 {
@@ -109,11 +130,15 @@ fn turn_to_shot(from: Vec3, to: Vec3, turning: Vec2, dt: f32) -> (Vec3, Vec2) {
     }
     target.x = target.x.clamp(-LOOK_ASIDE, LOOK_ASIDE);
     target.y = target.y.clamp(-LOOK_DOWN, 1.2);
+    // Looking behind already, as when turning for another run: the short way.
+    if from.z < 0.0 && (start.x - target.x).abs() > PI {
+        start.x -= TAU.copysign(start.x);
+    }
     let off = start - target;
-    let change = (turning + TURN_RATE * off) * dt;
-    let decay = (-TURN_RATE * dt).exp();
+    let change = (turning + rate * off) * dt;
+    let decay = (-rate * dt).exp();
     let end = target + (off + change) * decay;
-    let turning = (turning - TURN_RATE * change) * decay;
+    let turning = (turning - rate * change) * decay;
     let look = Quat::from_rotation_y(end.x) * Quat::from_rotation_x(-end.y) * Vec3::Z;
     (look, turning)
 }
@@ -237,7 +262,7 @@ pub fn replay(angle: Angle, played: &Played, t: f32, ball: Vec3, still: bool, as
         Angle::SideOn => {
             // Wide enough for the stumps and the front of the pads, however
             // far down the pitch the batter stood.
-            let (back, front) = (-0.3, played.stance.forward + 1.9);
+            let (back, front) = (-0.3, played.stance.down() + 1.9);
             let (mid, half) = ((back + front) / 2.0, (front - back) / 2.0);
             let fov = 2.0 * (half / 6.5 / aspect.max(1e-3)).atan();
             lens(
@@ -500,6 +525,23 @@ pub fn orbit(seconds: f32, aspect: f32) -> View {
     lens(eye, Vec3::new(0.0, 0.5, MID), aspect, 50.0)
 }
 
+/// How near the picture's edges, as shares of it, words over someone may come:
+/// left and right, the top, and the bottom, clear of the button to run.
+const WORDS_WITHIN: ([f32; 2], [f32; 2]) = ([0.18, 0.88], [0.0, 0.55]);
+
+/// Where words over `p` go in `view`, as shares of the picture from its top
+/// left, and whether `p` is there. If it is out of the picture they go to the
+/// edge nearest it.
+pub fn words_over(view: &View, p: Vec3) -> ([f32; 2], bool) {
+    let ([left, right], [top, bottom]) = WORDS_WITHIN;
+    let Some([x, y]) = view.project(p, [1, 1]) else {
+        let aside = view.view.transform_point3(p).x;
+        return ([if aside < 0.0 { left } else { right }, top], false);
+    };
+    let at = [x.clamp(left, right), y.clamp(top, bottom)];
+    (at, at == [x, y])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -719,5 +761,19 @@ mod tests {
             }
         }
         assert!(twice > 20);
+    }
+
+    #[test]
+    fn words_over_someone_stay_in_the_picture_on_their_side() {
+        let view = from_behind(None, Vec3::ZERO, false, 1.6);
+        let ([x, y], there) = words_over(&view, Vec3::new(0.0, 2.0, 18.0));
+        assert!(there && (x - 0.5).abs() < 0.1 && y < 0.55, "{x} {y}");
+        // The world's +x is the screen's left, ahead or behind the eye.
+        for z in [10.0, -30.0] {
+            for (across, side) in [(60.0, 0.18), (-60.0, 0.88)] {
+                let ([x, _], there) = words_over(&view, Vec3::new(across, 2.0, z));
+                assert!(!there && x == side, "{across} {z}: {x}");
+            }
+        }
     }
 }

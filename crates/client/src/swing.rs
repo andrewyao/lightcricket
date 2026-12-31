@@ -26,18 +26,17 @@ const fn key(grip: [f32; 3], along: [f32; 3]) -> Key {
     }
 }
 
-/// Waiting for the ball: the hands at the waist, the bat already up and
-/// back from middle stump, its toe a little out to the off side, clear of the
-/// body.
-pub const GUARD_GRIP: Vec3 = Vec3::new(-0.06, 1.02, 0.841);
-pub const GUARD_ALONG: Vec3 = Vec3::new(-0.14, 0.53, -0.84);
+/// Waiting for the ball: the hands at the waist, the bat back from middle
+/// stump and pointing well down, its toe a little out to the off side.
+pub const GUARD_GRIP: Vec3 = Vec3::new(0.11, 0.86, 0.95);
+pub const GUARD_ALONG: Vec3 = Vec3::new(-0.36, -0.62, -0.7);
 const GUARD: Key = Key {
     grip: GUARD_GRIP,
     along: GUARD_ALONG,
 };
 /// The way a raised bat's face looks, near enough: open to the off side, as
 /// the wrists cock, so that from behind it is the ridged back that shows.
-const RAISED_FACE: Vec3 = Vec3::new(-0.8, -0.36, 0.42);
+const RAISED_FACE: Vec3 = Vec3::new(-0.65, -0.35, 0.65);
 
 /// Seconds the bat takes to come down from ready to the ball, given time.
 const DOWNSWING: f32 = 0.4;
@@ -45,9 +44,9 @@ const DOWNSWING: f32 = 0.4;
 /// From the grip to the bat's middle, where it meets the ball.
 const MIDDLE: f32 = 0.6;
 
-/// Ready to strike: the bat lifted behind, as the bowler gathers to
-/// bowl, so a press only brings it down.
-const READY: Key = key([-0.06, 1.19, 0.95], [-0.14, 0.68, -0.73]);
+/// Ready to strike: the bat lifted behind, its toe still below the hands, as
+/// the bowler gathers to bowl, so a press only brings it down.
+const READY: Key = key([0.05, 0.93, 0.94], [-0.36, -0.17, -0.917]);
 /// Seconds before the release the lift begins, and ends.
 const LIFT: (f32, f32) = (-0.9, -0.3);
 
@@ -200,7 +199,7 @@ pub const STANCE: Body = Body::new(
     [0.0, 0.0, -0.007],
     [-0.218, 0.0, -0.031],
     [0.037, 0.0, -0.018],
-    [-0.051, 0.539, 0.66, 0.005],
+    [0.0, 0.5, 0.45, 0.012],
 );
 /// As the ball is bowled: a small step back and across, weight on the
 /// balls of the feet.
@@ -208,7 +207,7 @@ const TRIGGER: Body = Body::new(
     [-0.04, 0.0, 0.0],
     [-0.27, 0.0, -0.05],
     [-0.04, 0.0, -0.02],
-    [0.04, 0.63, 0.56, 0.01],
+    [0.0, 0.5, 0.5, 0.012],
 );
 /// The stance in first person, whose eyes are at `Stance::eyes`: the
 /// chest opened to the bowler, to keep the sleeves out of sight.
@@ -644,7 +643,12 @@ fn played(
             } else {
                 // Down past the body, wherever it has got to by then.
                 let home = stride(done, waits.stance, (1.26 - 0.92) / 0.74).shift;
-                let down = moved(extension, home - hit.shift);
+                let down = if stroke == Stroke::Sweep && !shot.soft {
+                    // Up off the knee, the hands come in to the body first.
+                    key([0.25, 0.8, 1.15], [0.88, -0.1, 0.45])
+                } else {
+                    moved(extension, home - hit.shift)
+                };
                 curve([(0.92, high), (1.26, down), (1.66, guard)], s)
             };
             // As the blade passes vertical its toe must still clear the
@@ -783,25 +787,28 @@ mod tests {
     }
 
     #[test]
-    fn the_bat_waits_up_and_a_little_out_from_middle_stump_then_lifts() {
+    fn the_bat_waits_pointing_down_and_out_to_off_then_lifts() {
         for hand in [Hand::Right, Hand::Left] {
             let stance = Stance::new(hand);
             let early = bat(&stance, None, None, Backlift::Timed, -2.0);
             let [grip, toe] = [0.0, TOE].map(|u| early.grip + early.along * u);
-            assert!(toe.y > grip.y + 0.35, "up: {toe}");
+            assert!((0.4..0.7).contains(&(grip.y - toe.y)), "down: {toe}");
             // Hands by middle stump, the toe a little to off of it.
             let off = |p: Vec3| -p.x * hand.side();
-            assert!(off(grip).abs() < 0.1, "by middle stump: {grip}");
+            assert!(off(grip).abs() < 0.15, "by middle stump: {grip}");
             assert!(
-                (0.08..0.2).contains(&(off(toe) - off(grip))),
+                (0.15..0.35).contains(&(off(toe) - off(grip))),
                 "{grip} {toe}"
             );
             assert!(toe.z < grip.z, "not out toward the bowler: {toe}");
             let ready = bat(&stance, None, None, Backlift::Timed, 0.0);
             let out = -ready.along.x * TOE * hand.side();
-            assert!((0.08..0.2).contains(&out), "and still, when ready: {out}");
-            assert!(ready.along.y > 0.5, "raised behind by the release");
-            assert!(ready.grip.y > early.grip.y + 0.1);
+            assert!((0.15..0.35).contains(&out), "and still, when ready: {out}");
+            assert!(
+                (early.along.y + 0.3..0.0).contains(&ready.along.y),
+                "lifted by the release, and still pointing down"
+            );
+            assert!(ready.grip.y > early.grip.y + 0.03);
         }
     }
 

@@ -64,15 +64,22 @@
       #map .ball { fill: #ff4a36; stroke: #fff; stroke-width: 0.8; }
       /* To run, once the ball is hit: big, and where the thumb is. */
       #run { position: fixed; left: 50%; bottom: calc(76px + var(--bottom)); transform: translateX(-50%); z-index: 4; min-width: 220px; padding: 16px 30px; border: none; border-radius: 16px; background: var(--gold); color: #1b1606; font-size: 26px; font-weight: 900; touch-action: none; box-shadow: 0 4px 18px rgba(0,0,0,0.4); }
-      #run kbd { margin-left: 8px; background: rgba(0,0,0,0.14); border-color: rgba(0,0,0,0.3); color: #1b1606; vertical-align: 3px; }
+      #run kbd { background: rgba(0,0,0,0.14); border-color: rgba(0,0,0,0.3); color: #1b1606; }
       #run:active { transform: translateX(-50%) scale(0.97); }
-      #run.wait { background: var(--panel); color: var(--ink); }
-      #run.wait kbd { visibility: hidden; }
-      #run.no { background: #b3261e; color: #fff; }
-      @media (prefers-reduced-motion: no-preference) { #run.no { animation: refuse 0.3s; } }
-      @keyframes refuse { 25% { translate: -8px; } 75% { translate: 8px; } }
+      #run small { display: grid; grid-template-columns: auto auto; gap: 6px 12px; align-items: center; justify-content: center; text-align: left; font-size: 15px; font-weight: 700; white-space: nowrap; }
+      #run small > span { text-align: right; }
+      body.touch #run small { font-size: 19px; }
+      #run.goes { background: var(--panel); color: var(--ink); }
+      #run.goes small { display: none; }
+      /* Pressed once: one more goes. */
+      #run.pressed { outline: 4px solid #fff; }
       body.touch #run { left: 8px; right: 8px; bottom: calc(96px + var(--bottom)); transform: none; min-height: calc(30vh - 96px); }
-      @media (max-height: 480px) { body.touch #run { bottom: calc(14px + var(--bottom)); left: auto; right: calc(14px + env(safe-area-inset-right, 0px)); width: 30vw; min-width: 0; min-height: 84px; } }
+      @media (max-height: 480px) { body.touch #run small { font-size: 14px; } body.touch #run { padding: 10px; bottom: calc(14px + var(--bottom)); left: auto; right: calc(14px + env(safe-area-inset-right, 0px)); width: 30vw; min-width: 0; min-height: 84px; } }
+      /* The other batter's answer, over their head. */
+      #call { position: fixed; z-index: 3; top: max(var(--over), calc(62px + var(--top))); transform: translate(-50%, calc(-100% - 12px)); padding: 4px 16px; border-radius: 14px; background: var(--says); color: #fff; font-size: 28px; font-weight: 900; line-height: 1.25; pointer-events: none; box-shadow: 0 3px 12px rgba(0,0,0,0.45); }
+      #call::after { content: ""; position: absolute; left: 50%; top: 100%; margin-left: -9px; border: 9px solid transparent; border-bottom: none; border-top-color: var(--says); }
+      #call.aside::after { display: none; }
+      #call.yes { --says: #1d8a45; } #call.wait { --says: #a86400; } #call.no { --says: #b3261e; }
       #replay-tag { position: fixed; right: 14px; bottom: 30px; color: var(--red); font-weight: 900; letter-spacing: 0.2em; }
       #replay-tag::before { content: "● "; }
       #meter { position: fixed; left: calc(50% + min(22vw, 260px)); top: 50%; transform: translateY(-50%); width: 18px; height: min(50vh, 380px); border-radius: 9px; background: rgba(10, 22, 18, 0.55); border: 1px solid rgba(255,255,255,0.35); }
@@ -290,7 +297,11 @@
     <div id="pad" class="hidden">
       <button class="zone" data-key="guide" aria-label="Hit"><span>◀</span><span>Hit</span><span>▶</span></button>
     </div>
-    <button id="run" class="hidden"><span id="run-words">Run</span> <kbd>Space</kbd></button>
+    <div id="call" class="hidden" role="status"></div>
+    <button id="run" class="hidden"><span id="run-words"></span><small>
+      <span><span class="desktop-only"><kbd>Space</kbd> + <kbd>Space</kbd> or <kbd>↑</kbd> + <kbd>↑</kbd></span><span class="touch-only">Tap twice</span></span><b>Run regardless</b>
+      <span><span class="desktop-only"><kbd>Space</kbd> or <kbd>↑</kbd></span><span class="touch-only">Tap</span></span><b>Run unless they say No</b>
+    </small></button>
     <div id="drag" class="hidden" aria-hidden="true">
       <svg viewBox="0 0 92 190"><path d="M30 6 Q30 0 36 0 L56 0 Q62 0 62 6 L62 112 L86 112 Q94 112 89 119 L51 184 Q46 192 41 184 L3 119 Q-2 112 6 112 L30 112 Z" /></svg>
     </div>
@@ -402,7 +413,7 @@
       <dl class="help desktop-only">
         <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Step left, right, forward or back</dd>
         <dt>Timing</dt><dd>Hit the greenest part of the band.</dd>
-        <dt><kbd>Space</kbd> or <kbd>Enter</kbd></dt><dd>Run, if it is close. Sure runs are taken for you, and hopeless ones refused.</dd>
+        <dt><kbd>Space</kbd> or <kbd>↑</kbd></dt><dd>Run, unless the other batter says No. Press twice to run regardless. On their Yes you both go by yourselves.</dd>
       </dl>
       <p id="tip" class="touch-only"></p>
       <button id="play" class="go">Play <kbd>Space</kbd></button>

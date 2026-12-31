@@ -280,9 +280,9 @@ pub fn ball_in_hand(kind: Bowler, t: f32) -> Vec3 {
     palm.lerp(release(kind), smooth((t + 0.015) / 0.015))
 }
 
-/// How much of its length the batter's bottom arm reaches before the body
-/// turns to help it, and the most it turns, in radians.
-const STRETCH: f32 = 0.95;
+/// How many of its lengths the batter's bottom arm reaches, with the shoulder
+/// giving toward the bat, before the body turns to help it, and the most it turns, in radians.
+const STRETCH: f32 = 1.08;
 const MOST_TURN: f32 = 1.6;
 /// The most the chest turns on the hips.
 const MOST_TWIST: f32 = 1.5;
@@ -293,10 +293,10 @@ pub fn batter(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
     let side = stance.hand.side();
     let (mut f, reach) = posture(stance, body);
     let [left, right] = pose.held(stance.hand);
-    let (back_shoulder, back_hand) = if side > 0.0 {
-        (Joint::RightShoulder, right)
+    let (back_shoulder, back) = if side > 0.0 {
+        (Joint::RightShoulder, 1)
     } else {
-        (Joint::LeftShoulder, left)
+        (Joint::LeftShoulder, 0)
     };
     // The chest goes first, then takes the hips with it.
     let turned = |by: f32| {
@@ -309,8 +309,10 @@ pub fn batter(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
     };
     let arm = arm_length(&f) * STRETCH;
     let short = |by: f32| {
-        figure::joint(&arms_free(&f, turned(by)), back_shoulder)
-            .is_some_and(|s| back_hand.distance(s.translation.into()) > arm)
+        let free = arms_free(&f, turned(by));
+        let wrist = glove_wrists(&grip(&free, pose, stance.hand))[back];
+        figure::joint(&free, back_shoulder)
+            .is_some_and(|s| wrist.distance(s.translation.into()) > arm)
     };
     let (mut near, mut far) = (0.0, MOST_TURN);
     if !short(near) {
@@ -347,6 +349,8 @@ fn glove_wrists(gloves: &[Placed; 2]) -> [Vec3; 2] {
 /// How far the hands roll round the handle, in radians, from having both
 /// wrists straight toward the chest: the top hand over it, the bottom under.
 const OVER: f32 = 1.0;
+/// And on a bat hanging from straight arms, as the batter waits.
+const HANGING: f32 = 0.15;
 
 /// The batter `f`'s gloves on `pose`'s bat, the left then the right. Their
 /// backs face opposite ways: the top hand goes over the handle and the
@@ -361,7 +365,9 @@ pub fn grip(f: &Figure, pose: &BatPose, hand: Hand) -> [Placed; 2] {
     let y = pose.along.normalize_or(Vec3::NEG_Y);
     let at = |j| figure::joint(f, j).map_or(pose.grip + Vec3::Y, |a| a.translation.into());
     let chest: Vec3 = (at(Joint::LeftShoulder) + at(Joint::RightShoulder)) / 2.0;
-    let z = Quat::from_axis_angle(y, OVER * hand.side())
+    let hangs = smooth((-y.y - 0.2) / 0.35);
+    let over = OVER + (HANGING - OVER) * hangs;
+    let z = Quat::from_axis_angle(y, over * hand.side())
         * (chest - pose.grip)
             .reject_from_normalized(y)
             .normalize_or(y.any_orthonormal_vector());
@@ -416,6 +422,10 @@ fn front_shoulder(stance: &Stance) -> Vec3 {
         .map_or(Vec3::ZERO, |a| stance.hand.mirror(a.translation.into()))
 }
 
+/// How far the head turns from side-on to watch the bowler, in radians: as far
+/// as a neck goes easily, and the eyes do the rest.
+const TO_THE_BOWLER: f32 = 1.2;
+
 /// The batter standing as `body` has it, and that as a reach without hands.
 fn posture(stance: &Stance, body: &Body) -> (Figure, Reach) {
     let side = stance.hand.side();
@@ -444,21 +454,18 @@ fn posture(stance: &Stance, body: &Body) -> (Figure, Reach) {
     // Keep the leading elbow up on the drive, the bottom arm tucked.
     let lead = Vec3::new(side, -0.16, 0.32);
     let rear = Vec3::new(-0.7 * side, -1.0, -0.15);
-    let mut twist = body.twist * side;
-    if side < 0.0 {
-        // The idle leads with its left shoulder, a left-hander the right.
-        twist -= 2.0 * lead_shoulder(&f);
-    }
+    // The idle leads with its left shoulder. Square it from the hips before it
+    // bends, or one shoulder drops below the other.
+    let square = -lead_shoulder(&f);
     let reach = Reach {
         left_elbow: if side > 0.0 { lead } else { rear },
         right_elbow: if side > 0.0 { rear } else { lead },
-        twist,
-        hips: body.hips * side,
+        twist: (body.twist - square) * side,
+        hips: body.hips * side + square,
         lean: body.lean,
         crouch: body.crouch,
         feet: [Some(local(left_foot)), Some(local(right_foot))],
-        // Eyes on the bowler, and the ball.
-        look: Some(FRAC_PI_2 * side),
+        look: Some(TO_THE_BOWLER * side),
         ..Reach::default()
     };
     (f, reach)
@@ -1222,6 +1229,13 @@ fn umpire(played: Option<&Played>, t: f32) -> Figure {
     }
 }
 
+/// Just over `f`'s head.
+pub fn overhead(f: &Figure) -> Vec3 {
+    figure::joint(f, Joint::Head).map_or(f.feet + Vec3::Y * 2.0, |head| {
+        Vec3::from(head.translation) + Vec3::Y * 0.4
+    })
+}
+
 /// The non-striker, waiting in their ground until they are called.
 fn non_striker(t: f32) -> Figure {
     padded(person(
@@ -1557,6 +1571,32 @@ mod tests {
             };
             assert_eq!(raised(p.dead), 0, "{outcome:?}: not before it is dead");
             assert_eq!(raised(p.dead + DECIDES + RAISES), up, "{outcome:?}");
+        }
+    }
+
+    #[test]
+    fn the_umpire_s_raised_palms_face_the_striker() {
+        art::installed();
+        let mut innings = Innings::new(Difficulty::Easy, Hand::Right, 1);
+        let d = innings.bowl();
+        let mut p = innings.play(&d, Stance::default(), None);
+        // Across each hand from its back to its palm.
+        let (left, right) = ((Joint::LeftHand, Vec3::X), (Joint::RightHand, Vec3::NEG_X));
+        for (outcome, raised) in [
+            (Outcome::Six, vec![left, right]),
+            (Outcome::Out(Dismissal::Lbw), vec![right]),
+        ] {
+            p.outcome = outcome;
+            let f = umpire(Some(&p), p.dead + DECIDES + RAISES);
+            for (joint, palm) in raised {
+                let hand = figure::joint(&f, joint).unwrap();
+                let palm = hand.transform_vector3(palm).normalize();
+                let fingers = hand.transform_vector3(Vec3::Y).normalize();
+                assert!(
+                    palm.z < -0.9 && fingers.y > 0.9,
+                    "{outcome:?} {joint:?}: palm {palm}, fingers {fingers}"
+                );
+            }
         }
     }
 
@@ -1991,7 +2031,9 @@ mod tests {
                 let off = glove.at.distance(at(wrist));
                 assert!(off < 0.12, "{hand:?} {wrist:?} is {off} from its glove");
                 assert!((glove.turn * Vec3::Y).dot(pose.along.normalize()) > 0.999);
-                assert!((glove.turn * Vec3::Z).dot(at(elbow) - glove.at) > 0.0);
+                // The top wrist may bend a little past square.
+                let bend = (glove.turn * Vec3::Z).angle_between(at(elbow) - glove.at);
+                assert!(bend.to_degrees() < 105.0, "{hand:?} {wrist:?}: {bend}");
             }
             // A left hand's back is to its -X, a right hand's to its +X.
             let backs = [pair[0].turn * Vec3::NEG_X, pair[1].turn * Vec3::X];
@@ -1999,11 +2041,11 @@ mod tests {
                 Hand::Right => backs,
                 Hand::Left => [backs[1], backs[0]],
             };
-            assert!(
-                top.y > 0.4,
-                "{hand:?} the top hand is over the handle: {top}"
-            );
-            assert!(bottom.y < -0.4, "{hand:?} the bottom is under it: {bottom}");
+            // On a bat hanging from the arms the top hand's back is to the off
+            // side and the bottom's to leg.
+            let off = hand.mirror(Vec3::NEG_X);
+            assert!(top.dot(off) > 0.8, "{hand:?} the top hand: {top}");
+            assert!(bottom.dot(off) < -0.8, "{hand:?} the bottom: {bottom}");
             assert!(top.dot(bottom) < -0.95);
         }
     }
@@ -2118,6 +2160,34 @@ mod tests {
             {
                 let gap = at(joint).distance(stance.local(held));
                 assert!(gap < 0.09, "{hand:?} {joint:?} is {gap} off the bat");
+            }
+        }
+    }
+
+    #[test]
+    fn the_batter_stands_side_on_with_level_shoulders_and_hanging_arms() {
+        art::installed();
+        for hand in [Hand::Right, Hand::Left] {
+            let stance = Stance::new(hand);
+            for (t, straight) in [(-2.0, 0.85), (0.0, 0.7)] {
+                let (pose, body) = swing::play(&stance, None, None, swing::Backlift::Timed, t);
+                let f = batter(&stance, &pose, &body);
+                let at =
+                    |j| -> Vec3 { hand.mirror(figure::joint(&f, j).unwrap().translation.into()) };
+                let across = at(Joint::LeftShoulder) - at(Joint::RightShoulder);
+                assert!(across.y.abs() < 0.05, "{hand:?} at {t}: level, {across}");
+                let turned = (across.x / across.z).atan().to_degrees();
+                assert!(turned.abs() < 12.0, "{hand:?} at {t}: {turned} off side-on");
+                for [shoulder, elbow, wrist] in [
+                    [Joint::LeftShoulder, Joint::LeftElbow, Joint::LeftHand],
+                    [Joint::RightShoulder, Joint::RightElbow, Joint::RightHand],
+                ]
+                .map(|arm| arm.map(at))
+                {
+                    let long = shoulder.distance(elbow) + elbow.distance(wrist);
+                    let reach = shoulder.distance(wrist) / long;
+                    assert!(reach > straight, "{hand:?} at {t}: an arm bent to {reach}");
+                }
             }
         }
     }

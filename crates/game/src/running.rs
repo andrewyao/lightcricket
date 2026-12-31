@@ -220,15 +220,29 @@ pub fn legs(over: f32, calls: &[f32]) -> Vec<Leg> {
     out
 }
 
-/// What a batter makes of one more run.
+/// What the other batter says to one more run.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Judgement {
     /// Safe, however well it is thrown: they go without being told.
-    Sure,
-    /// Close: the player's to call.
-    Close,
-    /// Run out by any throw at the stumps: they won't go.
-    Never,
+    Yes,
+    /// Close: they go if the player calls once.
+    Wait,
+    /// Run out by any throw at the stumps: they go only if the player calls
+    /// twice.
+    No,
+}
+
+impl Judgement {
+    /// Whether they run with the player having called `calls` times. Each call
+    /// counts one, on top of what the other batter's answer does.
+    pub fn runs(self, calls: i8) -> bool {
+        let answer = match self {
+            Judgement::Yes => 2,
+            Judgement::Wait => 0,
+            Judgement::No => -1,
+        };
+        answer + calls > 0
+    }
 }
 
 /// Seconds a sure run leaves to spare of the throw.
@@ -251,11 +265,11 @@ fn next_in(legs: &[Leg], t: f32) -> f32 {
 pub fn judge(throw: &Throw, legs: &[Leg], t: f32) -> Judgement {
     let spare = throw.arrives - next_in(legs, t);
     if spare >= SURE {
-        Judgement::Sure
+        Judgement::Yes
     } else if spare >= -BEATEN {
-        Judgement::Close
+        Judgement::Wait
     } else {
-        Judgement::Never
+        Judgement::No
     }
 }
 
@@ -303,12 +317,12 @@ pub fn careful(throw: &Throw, hit: f32, react: f32, margin: f32) -> Vec<f32> {
     loop {
         let run = legs(f32::INFINITY, &calls);
         let soonest = run.last().map_or(hit + PROMPT, |l| l.halfway() + 0.01);
-        if judge(throw, &run, soonest) == Judgement::Sure {
+        if judge(throw, &run, soonest) == Judgement::Yes {
             calls.push(soonest);
             continue;
         }
         let at = if run.is_empty() { hit + react } else { soonest };
-        let close = judge(throw, &run, at) != Judgement::Never;
+        let close = judge(throw, &run, at) != Judgement::No;
         if !close || next_in(&run, at) + margin > throw.arrives {
             return calls;
         }
@@ -407,10 +421,10 @@ mod tests {
                     let at = run.last().map_or(1.0, Leg::halfway);
                     let r = ran(&t, &[calls, &[at]].concat());
                     match judge(&t, &run, at) {
-                        Judgement::Sure => assert!(!r.out && usize::from(r.runs) > run.len()),
+                        Judgement::Yes => assert!(!r.out && usize::from(r.runs) > run.len()),
                         // Or the ball is back before they can set off on it.
-                        Judgement::Never => assert!(r.out || r.legs == run, "{t:?} {calls:?}"),
-                        Judgement::Close => seen[1] += 1,
+                        Judgement::No => assert!(r.out || r.legs == run, "{t:?} {calls:?}"),
+                        Judgement::Wait => seen[1] += 1,
                     }
                     seen[0] += 1;
                     seen[2] += usize::from(r.out);

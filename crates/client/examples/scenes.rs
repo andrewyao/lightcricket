@@ -107,7 +107,7 @@ fn main() {
     let stroke = Stroke::StraightDrive;
     let cross = d
         .flight
-        .crossing(stroke.spec().contact_z, 0.0)
+        .crossing(stroke.spec().contact_z + stance.down(), 0.0)
         .expect("it reaches the bat");
     let lead = shot::lead(stroke);
     let press = Shot {

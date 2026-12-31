@@ -9,13 +9,24 @@ three or not at all: `Act::Talk` has the hands open and `Act::Reach` points;
 `Act::Dance` is a copy of the first. Run again, it replaces them.
 """
 
+import math
 import struct
 import sys
 from pathlib import Path
 
 OPEN, POINT = "Idle_Talking_Loop", "Interact"
 ACTS = {"Dance_Loop": OPEN, OPEN: OPEN, POINT: POINT}
+# Degrees a raised arm turns about its own length for its palm to face ahead: shared down the arm, so that no one joint wrings the skin.
+PALM_TURN = 145
+ARM = ("upperarm", "lowerarm", "hand")
 FINGERS = ("index", "middle", "ring", "pinky", "thumb")
+
+
+def turned(q, degrees):
+    """`q`, first turned about the joint's own +Y."""
+    x, y, z, w = q
+    s, c = math.sin(math.radians(degrees) / 2), math.cos(math.radians(degrees) / 2)
+    return (x * c - z * s, y * c + w * s, z * c + x * s, w * c - y * s)
 
 
 def main(path):
@@ -60,10 +71,14 @@ def main(path):
         out += struct.pack("<ffH", 1.0, 0.0, 2) + bytes(joints)
         turns = []
         for j, joint in enumerate(names):
-            finger = joint.split("_")[0]
+            finger, side = joint.split("_")[0], joint[-1]
             # Straight, as it was modelled.
             straight = finger in FINGERS if pose == OPEN else finger == "index"
-            turns += [round(q * 32767) for q in rests[j][:4]] if straight else idle[0][4 * j : 4 * j + 4]
+            turn = rests[j][:4] if straight else [q / 32767 for q in idle[0][4 * j : 4 * j + 4]]
+            # Both go up open; only the right points.
+            if finger in ARM and (pose == OPEN or side == "r"):
+                turn = turned(turn, PALM_TURN / len(ARM) * (-1 if side == "l" else 1))
+            turns += [round(q * 32767) for q in turn]
         out += struct.pack(f"<{len(turns)}h", *turns) * 2
         return out + b"".join(struct.pack("<3f", *p) for p in idle[1])
 

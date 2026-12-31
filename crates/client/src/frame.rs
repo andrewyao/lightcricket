@@ -5,6 +5,7 @@ use lightrender::figure::{self, Figure, Joint};
 use lightrender::{Grade, Instance, Placed, SceneDraw, Veil, View};
 
 use game::delivery::Delivery;
+use game::ground::STUMP_HEIGHT;
 use game::play::Played;
 use game::running::End;
 use game::shot::{self, Shot, Stroke};
@@ -30,6 +31,8 @@ pub struct Scene {
     pub seconds: f32,
     /// Where the ball is.
     pub ball: Vec3,
+    /// Just over the other batter's head.
+    pub partner: Vec3,
 }
 
 impl Scene {
@@ -121,6 +124,8 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     instances.push(leather);
     let (mut pose, body) = swung(m, m.first_person);
     let mut figures = people::others(m.delivery, m.played, m.sides, m.t);
+    // The non-striker comes last.
+    let partner = figures.last().map_or(Vec3::ZERO, people::overhead);
     let mut models = Vec::new();
     instances.extend(people::carried(&figures, Some(0), &mut models));
     let mut striker = if m.first_person {
@@ -139,6 +144,7 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
             env: None,
             seconds,
             ball: at,
+            partner,
         };
     }
     let mut gloves = None;
@@ -165,6 +171,7 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         env: None,
         seconds,
         ball: at,
+        partner,
     }
 }
 
@@ -301,10 +308,46 @@ pub fn watching(m: &Moment) -> (Vec3, Focus) {
     }
 }
 
+/// The end the striker is running to at `m`, if they are between the wickets.
+fn running_to(m: &Moment) -> Option<End> {
+    let legs = &m.played?.legs;
+    let k = legs.iter().position(|l| (l.start..l.end).contains(&m.t))?;
+    Some([End::Bowler, End::Striker][k % 2])
+}
+
+/// The nearest the stumps they run to are looked at from, so that the head
+/// does not drop and turn aside to them over the last strides.
+const STUMPS_FROM: f32 = 6.0;
+
+/// Where a batter whose eyes are at `eye` looks as they run to `end`: at the
+/// ball if it is ahead or to the side, and if it is behind them at the stumps
+/// they run to.
+fn looks_running(eye: Vec3, ball: Vec3, end: End) -> Vec3 {
+    let ahead = match end {
+        End::Bowler => 1.0,
+        End::Striker => -1.0,
+    };
+    if (ball.z - eye.z) * ahead >= 0.0 {
+        return ball;
+    }
+    let far = ((end.z() - eye.z) * ahead).max(STUMPS_FROM);
+    Vec3::new(0.0, STUMP_HEIGHT, eye.z + far * ahead)
+}
+
 /// Turns `eyes` to what they watch at `m`, `dt` seconds on.
 pub fn track(eyes: &mut Eyes, m: &Moment, dt: f32) {
     let (at, focus) = watching(m);
-    eyes.follow(m.stance.eyes() + head_moved(m), at, focus, dt);
+    let eye = m.stance.eyes() + head_moved(m);
+    let set_off = m
+        .played
+        .and_then(|p| p.legs.first())
+        .is_some_and(|l| m.t >= l.start);
+    let (at, focus) = match running_to(m) {
+        Some(end) => (looks_running(eye, at, end), Focus::Run(end)),
+        None if set_off => (at, Focus::Ran),
+        None => (at, focus),
+    };
+    eyes.follow(eye, at, focus, dt);
 }
 
 /// The bat and the batter's body at `m`, as the batter sees them if `within`.
@@ -956,6 +999,63 @@ mod tests {
         }
         println!("turns at most {most:?} rad/s, before and after a throw");
         assert!(ran > 5, "{ran}");
+    }
+
+    #[test]
+    fn a_running_batter_never_looks_back_and_looks_to_the_stumps_if_the_ball_is_behind() {
+        art::installed();
+        let mut frames = [[0; 2]; 2];
+        for seed in 0..24 {
+            let mut s = Session::new(seed);
+            s.person = Person::First;
+            s.input(Input::Go, 0.0);
+            let Some((best, _)) = shot::ideal(&s.delivery.flight, &s.stance) else {
+                continue;
+            };
+            let mut now = s.release + f64::from(best) + 0.05;
+            s.tick(now);
+            let key = Key::Any;
+            s.input(Input::Shot { key, soft: false }, now);
+            let Some(hit) = s.played.as_ref().and_then(|p| p.bat) else {
+                continue;
+            };
+            // How long they have been on this leg with the ball behind.
+            let (mut leg, mut on, mut behind) = (0, 0.0, 0.0);
+            while s.phase == Phase::Ball && s.ball_time(now) < s.played.as_ref().unwrap().dead {
+                // Called whatever the other batter says, for more to look at.
+                if s.ball_time(now) > hit + 0.3 && s.running(now).is_some_and(|r| r.ready) {
+                    s.input(Input::Run, now);
+                    s.input(Input::Run, now);
+                }
+                let view = build(&mut s, &[], now, 1.0 / 60.0, 1.6).0;
+                let p = s.played.clone().unwrap();
+                let t = s.ball_time(now);
+                now += 1.0 / 60.0;
+                s.tick(now);
+                let Some(k) = p.legs.iter().position(|l| (l.start..l.end).contains(&t)) else {
+                    continue;
+                };
+                if k + 1 != leg {
+                    (leg, on, behind) = (k + 1, 0.0, 0.0);
+                }
+                on += 1.0 / 60.0;
+                let ahead = if k % 2 == 0 { 1.0 } else { -1.0 };
+                let ball = people::held(&p, t).unwrap_or_else(|| p.path.at(t));
+                let away = (ball.z - view.eye.z) * ahead < 0.0;
+                behind = if away { behind + 1.0 / 60.0 } else { 0.0 };
+                let look = -view.view.row(2).truncate();
+                let why = format!("{seed} run {} at {t:.2}: {look}", k + 1);
+                // Once they have had time to turn round.
+                if on > 0.8 {
+                    assert!(look.z * ahead > -0.05, "{why}: looks back");
+                    frames[k % 2][usize::from(away)] += 1;
+                }
+                if behind > 0.9 {
+                    assert!(look.z * ahead > 0.95, "{why}: not at the stumps");
+                }
+            }
+        }
+        assert!(frames.iter().flatten().all(|&n| n > 60), "{frames:?}");
     }
 
     #[test]
