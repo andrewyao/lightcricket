@@ -53,6 +53,8 @@
       #practice p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
       /* The ground from above, bowler's end up. */
       #map { position: fixed; left: calc(12px + env(safe-area-inset-left, 0px)); top: calc(12px + var(--top)); width: clamp(104px, 21vmin, 190px); aspect-ratio: 1; pointer-events: none; opacity: 0.88; }
+      /* Upright, the score is where it would be: under that. */
+      @media (orientation: portrait) { #map { top: calc(20vh + var(--top)); } }
       #map svg { display: block; width: 100%; height: 100%; }
       #map .rope { fill: rgba(28, 74, 40, 0.8); stroke: #fff; stroke-width: 1.6; }
       #map .ring { fill: rgba(255,255,255,0.06); stroke: rgba(255,255,255,0.55); stroke-width: 1; stroke-dasharray: 4 3; }

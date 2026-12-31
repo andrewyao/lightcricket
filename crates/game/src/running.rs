@@ -52,13 +52,13 @@ pub struct Throw {
 }
 
 /// Metres a second a throw comes in at, from the best side.
-const THROW: f32 = 28.0;
+const THROW: f32 = 33.0;
 /// Seconds to gather the ball and throw: one straight at a fielder is taken
 /// cleanly and thrown at once; for one they ran or dived for, more for each
 /// metre, up to the last.
 const GATHER: f32 = 0.6;
 const GATHER_PER_METRE: f32 = 0.06;
-const GATHER_MOST: f32 = 1.5;
+const GATHER_MOST: f32 = 1.1;
 /// How high the hand lets go of it.
 const HAND: f32 = 1.85;
 /// Seconds from taking a throw to the wicket being down, and for one that
@@ -208,8 +208,17 @@ pub struct Ran {
     pub dead: f32,
 }
 
-/// What `calls` make of `throw`.
+/// What `calls` make of `throw`. With nobody running as it is let go the ball
+/// is dead: no one would set off then.
 pub fn ran(throw: &Throw, calls: &[f32]) -> Ran {
+    if calls.first().is_none_or(|&c| c >= throw.released) {
+        return Ran {
+            legs: Vec::new(),
+            runs: 0,
+            out: false,
+            dead: throw.released,
+        };
+    }
     let done = throw.done();
     let legs = legs(done, calls);
     let last = legs.last().map_or(0.0, |l| l.end);
@@ -297,6 +306,9 @@ mod tests {
     fn nothing_is_run_once_the_ball_is_back() {
         let t = throw(5.0, Aim::Taken);
         assert_eq!(ran(&t, &[t.done() + 0.01]).legs.len(), 0);
+        // Nor a first run as it is thrown.
+        let r = ran(&t, &[t.released + 0.01]);
+        assert_eq!((r.legs.len(), r.dead), (0, t.released));
     }
 
     #[test]

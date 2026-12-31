@@ -459,7 +459,7 @@ fn moves(f: &Fielder) -> (f32, f32, f32) {
         Role::Keeper => (0.12, 4.0, 0.9),
         // Still in the follow-through.
         Role::Bowler => (0.45, 6.0, 1.2),
-        _ => (0.3, 7.5, 1.5),
+        _ => (0.3, 8.0, 1.5),
     }
 }
 

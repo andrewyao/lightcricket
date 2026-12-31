@@ -82,6 +82,14 @@ impl Played {
         self.legs = ran.legs;
     }
 
+    /// Until when a run can be called, as things stand.
+    pub fn callable(&self) -> Option<f32> {
+        match &self.throw {
+            Some(throw) if self.legs.is_empty() => Some(throw.released),
+            _ => self.live,
+        }
+    }
+
     /// When a throw puts a wicket down, and at which end: a direct hit
     /// always does, the keeper or bowler only to run somebody out.
     pub fn run_out_at(&self) -> Option<(f32, End)> {

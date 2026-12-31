@@ -298,10 +298,12 @@ pub const AFTER_CUT: f32 = 0.35;
 /// over the turf, with this share of the ball's own height added.
 const WITH_BACK: f32 = 14.0;
 const WITH_UP: f32 = 6.0;
-/// It comes in to this share of that for one that has all but stopped, which
-/// is small to see on its own: from this fast, in metres a second.
-const WITH_SLOW: f32 = 0.5;
-const SLOWING: f32 = 12.0;
+/// For one that is fielded it goes back only this much more than the fielder
+/// has still to run to it, between these, to have them both in the picture:
+/// so it closes in as they get there.
+const WITH_CHASER: f32 = 6.0;
+const WITH_NEAREST: f32 = 7.0;
+const WITH_FARTHEST: f32 = 24.0;
 const WITH_RISE: f32 = 0.7;
 const WITH_FOV: f32 = 40.0;
 /// It stays this far inside the rope.
@@ -333,12 +335,13 @@ pub fn with_the_ball(played: &Played, t: f32, ball: Vec3, aspect: f32) -> Option
         .sum::<Vec3>()
         / (2 * STEPS + 1) as f32;
     let mid = Vec3::new(0.0, 0.0, MID);
-    let (a, b) = ((t - WITH_STEADY).max(left), t.max(left) + WITH_STEADY);
-    let speed = path.at(a).distance(path.at(b)) / (b - a);
-    let near = match played.throw {
-        Some(_) => WITH_SLOW + (1.0 - WITH_SLOW) * smooth(speed / SLOWING),
-        // Over the rope it stops all at once.
-        None => 1.0,
+    let near = match (&played.throw, &played.chase) {
+        (Some(_), Some(c)) => {
+            let left_to_run = (c.arrive - t) / (c.arrive - c.start).max(0.1);
+            let away = c.from.distance(c.to) * left_to_run.clamp(0.0, 1.0);
+            (away + WITH_CHASER).clamp(WITH_NEAREST, WITH_FARTHEST) / WITH_BACK
+        }
+        _ => 1.0,
     };
     let off = flat(steady) - way * WITH_BACK * near - mid;
     let eye = mid

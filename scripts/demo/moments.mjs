@@ -52,6 +52,8 @@ const SHOTS = {
   defend: { seed: 32, off: 0, soft: true, says: "soft Straight drive, middled", ends: "Dot ball" },
   miss: { seed: 95, off: -0.42, says: "Off drive, beaten", ends: "Dot ball" },
   runs: { seed: 83, off: 0.1, calls: 2, says: "Square drive", ends: "2 runs" },
+  caught: { seed: 17, off: 0.05, says: "Pull", ends: /^OUT! Caught/ },
+  lbw: { seed: 8, off: 0.16, says: /, beaten/, ends: /^OUT! (LBW|Bowled)/i },
   runout: { seed: 39, off: 0.05, calls: 1, says: "Square drive", ends: "OUT! Run out" },
 };
 
@@ -171,7 +173,7 @@ async function shoot(run) {
   await go(0.002, `p.marker() >= ${CENTRE + off * RUNS}`, 0.1);
   if (!STRIP) await snap("2-backswing");
   await page.evaluate(([soft, calls]) => ((window.puppet.calls = calls), window.puppet.key("Space", soft)), [soft, calls]);
-  if (shot === "miss") await wait(REACHES - off);
+  if (/beaten/.test(String(says))) await wait(REACHES - off);
   else if (!(await go(0.002, "p.met()", 0.4))) throw new Error(`${name}: never met`);
   const met = (await seconds()) - released;
   if (STRIP) {
@@ -184,13 +186,13 @@ async function shoot(run) {
     await wait(0.25);
     await snap("4-after-0.25s");
     const caption = await page.evaluate(() => window.puppet.text("caption"));
-    if (!caption.startsWith(says)) throw new Error(`${name}: "${caption}", not "${says}"`);
+    if (typeof says === "string" ? !caption.startsWith(says) : !says.test(caption)) throw new Error(`${name}: "${caption}", not "${says}"`);
     await wait(0.75);
     await snap("5-after-1s");
     await go(FRAME, `p.text("banner")`, 15);
     await snap("6-end");
     const banner = await page.evaluate(() => window.puppet.text("banner"));
-    if (banner !== ends) throw new Error(`${name}: "${banner}", not "${ends}"`);
+    if (typeof ends === "string" ? banner !== ends : !ends.test(banner)) throw new Error(`${name}: "${banner}", not "${ends}"`);
     // The replay runs up to the ball at 0.45 of its speed (`cuts` in camera.rs).
     if (/SIX|OUT/.test(banner)) {
       await wait(1);

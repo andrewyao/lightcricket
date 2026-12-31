@@ -686,7 +686,7 @@ impl Session {
     pub fn running(&self, now: f64) -> Option<Running> {
         let t = self.ball_time(now);
         let played = self.played.as_ref()?;
-        let (hit, live) = (played.bat?, played.live?);
+        let (hit, live) = (played.bat?, played.callable()?);
         let there = self.phase == Phase::Ball && self.format.running && (hit..live).contains(&t);
         there.then(|| Running {
             called: played.legs.len(),

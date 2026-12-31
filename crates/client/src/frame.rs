@@ -406,9 +406,13 @@ pub fn build(
                 first_person: false,
                 ..m
             };
+            // However they were out, bat or no bat.
+            let given = m.played.filter(|_| !session.still);
+            if let Some(view) = given.and_then(|p| camera::umpire(p, t, aspect)) {
+                return (view, scene(ground, &outside, seconds));
+            }
             if let Some((p, _)) = hit.filter(|_| !session.still) {
-                let view = camera::umpire(p, t, aspect)
-                    .or_else(|| camera::throw_in(p, t, aspect))
+                let view = camera::throw_in(p, t, aspect)
                     .or_else(|| camera::with_the_ball(p, t, seen(&m), aspect));
                 if let Some(view) = view {
                     return (view, scene(ground, &outside, seconds));

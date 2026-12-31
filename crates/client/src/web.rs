@@ -1831,7 +1831,8 @@ fn hud(app: &mut App, now: f64) {
         native::tell(if awake { "awake" } else { "idle" });
     }
     // Long enough after the press to see how it was timed.
-    meter(s.hint(now).filter(|_| hit.is_none_or(|since| since < 0.9)));
+    let timed = hit.is_none_or(|since| since < 0.9) && s.banner(now).is_none();
+    meter(s.hint(now).filter(|_| timed));
     draw_bat(bat, s.stroke());
     if let Some(body) = document().body() {
         let _ = body

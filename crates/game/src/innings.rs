@@ -411,7 +411,7 @@ mod tests {
         within("fours", fours, 0.06, 0.18);
         within("sixes", sixes, 0.01, 0.07);
         within("wickets", outs, 0.02, 0.09);
-        within("an over", rate, 5.0, 9.3);
+        within("an over", rate, 5.0, 9.0);
     }
 
     /// Of 4000 balls on Easy, `across` from the usual stance, pressed on

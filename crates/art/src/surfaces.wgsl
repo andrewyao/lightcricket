@@ -303,7 +303,8 @@ fn custom_ball(s: CustomIn) -> CustomOut {
     let grain = custom_grain((s.p.xy + s.p.z) * 380.0, fw * 380.0);
     let leather = s.base * (1.0 + 0.22 * grain - 0.23 * ridge * s.detail);
     let col = mix(leather, vec3<f32>(0.85, 0.69, 0.5), thread * s.detail);
-    return CustomOut(col, vec3<f32>(0.0), 0.0);
+    // Some light of its own, to be seen in the shade of the stands.
+    return CustomOut(col, col * 0.4, 0.0);
 }
 
 fn custom_surface(s: CustomIn) -> CustomOut {
