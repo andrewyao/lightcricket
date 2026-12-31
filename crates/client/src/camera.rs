@@ -298,6 +298,10 @@ pub const AFTER_CUT: f32 = 0.35;
 /// over the turf, with this share of the ball's own height added.
 const WITH_BACK: f32 = 14.0;
 const WITH_UP: f32 = 6.0;
+/// It comes in to this share of that for one that has all but stopped, which
+/// is small to see on its own: from this fast, in metres a second.
+const WITH_SLOW: f32 = 0.5;
+const SLOWING: f32 = 12.0;
 const WITH_RISE: f32 = 0.7;
 const WITH_FOV: f32 = 40.0;
 /// It stays this far inside the rope.
@@ -329,10 +333,17 @@ pub fn with_the_ball(played: &Played, t: f32, ball: Vec3, aspect: f32) -> Option
         .sum::<Vec3>()
         / (2 * STEPS + 1) as f32;
     let mid = Vec3::new(0.0, 0.0, MID);
-    let off = flat(steady) - way * WITH_BACK - mid;
+    let (a, b) = ((t - WITH_STEADY).max(left), t.max(left) + WITH_STEADY);
+    let speed = path.at(a).distance(path.at(b)) / (b - a);
+    let near = match played.throw {
+        Some(_) => WITH_SLOW + (1.0 - WITH_SLOW) * smooth(speed / SLOWING),
+        // Over the rope it stops all at once.
+        None => 1.0,
+    };
+    let off = flat(steady) - way * WITH_BACK * near - mid;
     let eye = mid
         + off.clamp_length_max(ground::ROPE - WITH_INSIDE)
-        + Vec3::Y * (WITH_UP + WITH_RISE * steady.y);
+        + Vec3::Y * (WITH_UP * near + WITH_RISE * steady.y);
     Some(lens(eye, ball, aspect, WITH_FOV))
 }
 
@@ -352,6 +363,23 @@ fn at_the_stumps(throw: &Throw, aspect: f32) -> View {
     let fov = SQUARE_FOV * (1.2 / aspect).clamp(1.0, 1.9);
     let eye = look.with_y(SQUARE_UP) + Vec3::X * side * SQUARE_OFF;
     lens(eye, look, aspect, fov)
+}
+
+/// The umpire giving the decision, from in front and to one side, clear of the
+/// batters and of whoever took the throw.
+pub fn umpire(played: &Played, t: f32, aspect: f32) -> Option<View> {
+    let signals = matches!(played.outcome, Outcome::Six | Outcome::Out(_));
+    let there = signals && t >= played.dead + crate::people::DECIDES;
+    let at = crate::people::UMPIRE_AT;
+    there.then(|| {
+        lens(
+            at + Vec3::new(2.7, 1.6, -3.1),
+            // Low in the picture, for the hand to be clear of the words.
+            at + Vec3::Y * 2.1,
+            aspect,
+            40.0,
+        )
+    })
 }
 
 /// What a throw is watched from, once it is let go, if somebody is running

@@ -192,7 +192,11 @@ async function shoot(run) {
     const banner = await page.evaluate(() => window.puppet.text("banner"));
     if (banner !== ends) throw new Error(`${name}: "${banner}", not "${ends}"`);
     // The replay runs up to the ball at 0.45 of its speed (`cuts` in camera.rs).
-    if (await go(FRAME, `!p.hidden("replay-tag")`, 2)) {
+    if (/SIX|OUT/.test(banner)) {
+      await wait(1);
+      await snap("6-umpire");
+    }
+    if (await go(FRAME, `!p.hidden("replay-tag")`, 2.6)) {
       await wait((0.5 + met) / 0.45);
       await snap("7-replay-contact");
       await wait(0.35 / 0.45 + 0.65);

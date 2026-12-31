@@ -1822,6 +1822,7 @@ fn hud(app: &mut App, now: f64) {
     let (difficulty, batting, person) = (s.difficulty, s.batting, s.person);
     let coach = s.coaching();
     let running = s.running(now);
+    let hit = s.since_the_hit(now);
     let mine = s.match_sides();
     let pausable = app.pausable();
     let awake = pausable && !paused;
@@ -1829,7 +1830,8 @@ fn hud(app: &mut App, now: f64) {
         app.awake = awake;
         native::tell(if awake { "awake" } else { "idle" });
     }
-    meter(s.hint(now));
+    // Long enough after the press to see how it was timed.
+    meter(s.hint(now).filter(|_| hit.is_none_or(|since| since < 0.9)));
     draw_bat(bat, s.stroke());
     if let Some(body) = document().body() {
         let _ = body
@@ -1861,7 +1863,7 @@ fn hud(app: &mut App, now: f64) {
     // To run takes the place of to hit, once it is hit.
     show(
         "pad",
-        pausable && !paused && !posing && clicks && running.is_none(),
+        pausable && !paused && !posing && clicks && hit.is_none(),
     );
     show("run", running.is_some() && !paused);
     if let Some(r) = running {
@@ -1872,7 +1874,7 @@ fn hud(app: &mut App, now: f64) {
     }
     show(
         "nudges",
-        matches!(phase, Phase::Ball) && !paused && running.is_none(),
+        matches!(phase, Phase::Ball) && !paused && hit.is_none(),
     );
     show(
         "drag",

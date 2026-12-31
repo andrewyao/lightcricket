@@ -407,7 +407,8 @@ pub fn build(
                 ..m
             };
             if let Some((p, _)) = hit.filter(|_| !session.still) {
-                let view = camera::throw_in(p, t, aspect)
+                let view = camera::umpire(p, t, aspect)
+                    .or_else(|| camera::throw_in(p, t, aspect))
                     .or_else(|| camera::with_the_ball(p, t, seen(&m), aspect));
                 if let Some(view) = view {
                     return (view, scene(ground, &outside, seconds));

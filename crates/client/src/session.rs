@@ -223,6 +223,8 @@ const PAUSE: f64 = 1.5;
 const LIFT_TIME: f32 = 0.12;
 /// How long the result shows before the replay.
 const BANNER: f32 = 1.6;
+/// And longer when the umpire has something to signal.
+const SIGNAL: f32 = 0.9;
 
 #[derive(Clone, Debug)]
 pub struct Session {
@@ -673,6 +675,12 @@ impl Session {
         self.played = Some(played);
     }
 
+    /// Seconds since the bat met this ball, if it has.
+    pub fn since_the_hit(&self, now: f64) -> Option<f32> {
+        let since = self.ball_time(now) - self.played.as_ref()?.bat?;
+        (since >= 0.0).then_some(since)
+    }
+
     /// Whether there is a run to call: from the hit until the ball is caught,
     /// over the rope or back at the stumps.
     pub fn running(&self, now: f64) -> Option<Running> {
@@ -787,7 +795,15 @@ impl Session {
                 }
                 // The result shows, then a replay of the big moments, then
                 // the next ball.
-                if let Some(p) = self.played.as_ref().filter(|p| t > p.dead + BANNER) {
+                if let Some(p) = self.played.as_ref().filter(|p| {
+                    t > p.dead
+                        + BANNER
+                        + if worth_a_replay(p.outcome) {
+                            SIGNAL
+                        } else {
+                            0.0
+                        }
+                }) {
                     if worth_a_replay(p.outcome) {
                         self.phase = Phase::Replay {
                             start: now,

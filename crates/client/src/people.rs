@@ -602,7 +602,7 @@ pub fn others(delivery: &Delivery, played: Option<&Played>, sides: Sides, t: f32
             _ => fig,
         });
     }
-    out.push(umpire(t));
+    out.push(umpire(played, t));
     let waits = non_striker(t);
     let ns = match played.and_then(|p| Some((p, p.legs.first()?.start))) {
         Some((p, start)) if t > start => {
@@ -1026,7 +1026,11 @@ pub fn held(played: &Played, t: f32) -> Option<Vec3> {
     let ball = ball - Vec3::Y * (leap(&c, ball, c.arrive) - leap(&c, ball, t));
     if let Some(throw) = &played.throw {
         if t >= throw.released {
-            return Some(throw.at(t));
+            // Let go of once the wicket is down.
+            let down = played.run_out_at().map_or(0.0, |(at, _)| t - at);
+            let drop = 4.9 * down.max(0.0).powi(2);
+            let p = throw.at(t);
+            return Some(p.with_y((p.y - drop).max(game::ball::RADIUS)));
         }
         // Up from the ground, and back to throw.
         let ready = stand + way * 0.3 + Vec3::Y * 1.3;
@@ -1138,10 +1142,46 @@ fn cheer(mut f: Figure, since: f32) -> Figure {
     f
 }
 
-const UMPIRE_AT: Vec3 = Vec3::new(0.45, 0.0, 21.6);
+pub const UMPIRE_AT: Vec3 = Vec3::new(0.45, 0.0, 21.6);
 const NON_STRIKER_AT: Vec3 = Vec3::new(1.1, 0.0, 18.4);
 
-fn umpire(t: f32) -> Figure {
+/// Seconds after the ball is dead that the umpire gives a decision, and takes
+/// to raise an arm.
+pub const DECIDES: f32 = 0.35;
+const RAISES: f32 = 0.45;
+
+/// One arm up for out, both for a six.
+fn signalling(mut f: Figure, outcome: Outcome, since: f32) -> Figure {
+    let both = match outcome {
+        Outcome::Six => true,
+        Outcome::Out(_) => false,
+        _ => return f,
+    };
+    let weight = smooth(since / RAISES);
+    if weight == 0.0 {
+        return f;
+    }
+    let outward = Quat::from_rotation_y(f.yaw) * Vec3::X;
+    // The wrist straight up over the shoulder, a little out from the head.
+    let up = |joint, side: f32| {
+        let shoulder = Vec3::from(figure::joint(&f, joint)?.translation);
+        Some(shoulder + Vec3::Y * 0.6 + outward * side * 0.06)
+    };
+    let left = up(Joint::LeftShoulder, 1.0).filter(|_| both);
+    let right = up(Joint::RightShoulder, -1.0);
+    f.pose.hands = reaching(
+        &f,
+        left,
+        right,
+        Reach {
+            weight,
+            ..Reach::default()
+        },
+    );
+    f
+}
+
+fn umpire(played: Option<&Played>, t: f32) -> Figure {
     let mut f = person(
         4,
         UMPIRE_AT,
@@ -1155,7 +1195,10 @@ fn umpire(t: f32) -> Figure {
     f.paint.bottom = [0.08, 0.08, 0.1];
     f.paint.shoes = [0.05; 3];
     f.paint.cut.sleeve = 2.0;
-    f
+    match played {
+        Some(p) => signalling(f, p.outcome, t - p.dead - DECIDES),
+        None => f,
+    }
 }
 
 /// The non-striker, backing up a step as the ball is bowled.
@@ -1395,6 +1438,21 @@ pub fn carried(
         && let Some(head) = at(ump, Joint::Head)
     {
         shoes(&mut out, ump);
+        // The finger, with the one arm up.
+        if let (Some(left), Some(right)) = (at(ump, Joint::LeftHand), at(ump, Joint::RightHand))
+            && right.y > head.y + 0.1
+            && left.y < head.y
+        {
+            let knuckle = right + Vec3::Y * 0.1;
+            out.push(along(
+                Shape::Cylinder,
+                knuckle,
+                knuckle + Vec3::Y * 0.1,
+                0.02,
+                ump.paint.skin,
+                Material::Plain,
+            ));
+        }
         let top = head + Vec3::Y * 0.168 + Quat::from_rotation_y(ump.yaw) * Vec3::Z * 0.039;
         out.push(
             Instance::new(
@@ -1464,8 +1522,39 @@ fn glove(out: &mut Vec<Instance>, f: &Figure, hand: Joint) {
 mod tests {
     use super::*;
     use crate::swing;
+    use game::difficulty::Difficulty;
     use game::innings::Innings;
     use game::shot::{self, Key, Shot};
+
+    #[test]
+    fn the_umpire_raises_one_hand_for_every_way_out_and_both_for_a_six() {
+        art::installed();
+        let mut innings = Innings::new(Difficulty::Easy, Hand::Right, 1);
+        let d = innings.bowl();
+        let mut p = innings.play(&d, Stance::default(), None);
+        let ways = [
+            Dismissal::Bowled,
+            Dismissal::Lbw,
+            Dismissal::Caught { by: 3 },
+            Dismissal::RunOut { runs: 1 },
+        ];
+        let all = ways.map(|w| (Outcome::Out(w), 1));
+        let rest = [(Outcome::Six, 2), (Outcome::Four, 0), (Outcome::Dot, 0)];
+        for (outcome, up) in all.into_iter().chain(rest) {
+            p.outcome = outcome;
+            let raised = |t: f32| {
+                let f = umpire(Some(&p), t);
+                let y = |j| figure::joint(&f, j).unwrap().translation.y;
+                let hands = [Joint::LeftHand, Joint::RightHand];
+                hands
+                    .iter()
+                    .filter(|&&j| y(j) > y(Joint::Head) + 0.15)
+                    .count()
+            };
+            assert_eq!(raised(p.dead), 0, "{outcome:?}: not before it is dead");
+            assert_eq!(raised(p.dead + DECIDES + RAISES), up, "{outcome:?}");
+        }
+    }
 
     #[test]
     fn the_bowling_arm_stays_straight_and_releases_from_the_hand() {
