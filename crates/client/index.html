@@ -203,6 +203,8 @@
       .card p { margin: 6px 0; color: var(--muted); }
       .row { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
       .choices { display: flex; flex-wrap: wrap; gap: 8px; }
+      .choices:has([data-side-of]) { flex-wrap: nowrap; }
+      @media (max-width: 350px) { #nation { width: 84px; } .choices:has([data-side-of]) { gap: 6px; } }
       .row .label { min-width: 90px; color: var(--muted); }
       /* Two short rows on one line, where there is the width for both. */
       .duo { display: flex; flex-wrap: wrap; justify-content: space-between; margin: 12px 0; gap: 12px 16px; }
@@ -218,7 +220,11 @@
       button.on { border-color: var(--gold); background: rgba(242,193,78,0.25); }
       .go { width: 100%; margin-top: 10px; padding: 11px; font-size: 18px; font-weight: 800; background: var(--gold); color: #1b1606; border: none; }
       /* Always there, however much of the menu there is to scroll. */
-      .card > .go { position: sticky; bottom: -14px; z-index: 1; }
+      .card > .go, #starts { position: sticky; bottom: -14px; z-index: 1; }
+      /* With a match kept, a new one is the lesser of the two. */
+      #starts { display: flex; gap: 8px; }
+      #go-on small { display: block; font-size: 13px; font-weight: 600; line-height: 1.2; }
+      #go-on:not(.hidden) + #play { width: auto; flex: none; padding: 11px 16px; font-size: 15px; background: #22332c; color: var(--ink); }
       select { font: inherit; color: var(--ink); background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.28); border-radius: 9px; padding: 6px 10px; cursor: pointer; }
       select option { color: #111; background: #fff; }
       #menu:not(.two) .two-only, #menu.two .one-only { display: none !important; }
@@ -305,8 +311,8 @@
         .card { padding: 20px 18px; }
         .row .label { min-width: 64px; }
         .card .row button, .card .row select { padding: 6px 9px; }
-        .card .row:has([data-play], [data-difficulty], [data-view]) { gap: 6px; }
-        .card .row:has([data-play], [data-difficulty], [data-view]) button { padding: 6px 7px; font-size: 14px; }
+        .card .row:has([data-play], [data-side-of], [data-difficulty], [data-view]) { gap: 6px; }
+        .card .row:has([data-play], [data-side-of], [data-difficulty], [data-view]) button { padding: 6px 7px; font-size: 14px; }
         .card .row:has(select) { flex-wrap: nowrap; }
         .card .row button[data-batting] { padding: 6px 5px; }
         .card .row select { min-width: 0; font-size: 14px; }
@@ -489,7 +495,10 @@
         <p id="eye-status"></p>
         <p class="pair-how">Stand about 2 metres back, with clear space around you. The picture never leaves this computer.</p>
       </div>
-      <button id="play" class="go">Play <kbd>Space</kbd></button>
+      <div id="starts">
+        <button id="go-on" class="go hidden"><span>Resume</span> <kbd>Space</kbd><small id="kept"></small></button>
+        <button id="play" class="go">Play <kbd>Space</kbd></button>
+      </div>
     </div>
     <div id="paused" class="card panel hidden">
       <h1>Paused</h1>

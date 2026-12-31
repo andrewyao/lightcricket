@@ -436,35 +436,44 @@ impl Plan {
     }
 }
 
+/// What fielders are called: how many degrees round from straight each goes to,
+/// in the ring and in the deep.
+type Names = [(f32, &'static str, &'static str)];
+
+const OFF_SIDE: &Names = &[
+    (28.0, "mid-off", "long-off"),
+    (48.0, "extra cover", "deep extra cover"),
+    (74.0, "cover", "deep cover"),
+    (97.0, "point", "deep point"),
+    (128.0, "backward point", "deep backward point"),
+    (180.0, "short third", "deep third"),
+];
+const LEG_SIDE: &Names = &[
+    (28.0, "mid-on", "long-on"),
+    (72.0, "midwicket", "deep midwicket"),
+    (100.0, "square leg", "deep square leg"),
+    (138.0, "backward square leg", "deep backward square leg"),
+    (180.0, "short fine leg", "fine leg"),
+];
+
 /// What a right-hander's fielder at `at` is called.
 pub(crate) fn place_name(at: Vec2) -> &'static str {
     let round = at.x.atan2(at.y).to_degrees();
-    let deep = outside(at);
-    let named = |names: &[(f32, &'static str, &'static str)]| {
-        let (_, near, far) = names
-            .iter()
-            .find(|(to, ..)| round.abs() <= *to)
-            .unwrap_or(&names[names.len() - 1]);
-        if deep { *far } else { *near }
-    };
-    if round < 0.0 {
-        named(&[
-            (28.0, "mid-off", "long-off"),
-            (48.0, "extra cover", "deep extra cover"),
-            (74.0, "cover", "deep cover"),
-            (97.0, "point", "deep point"),
-            (128.0, "backward point", "deep backward point"),
-            (180.0, "short third", "deep third"),
-        ])
-    } else {
-        named(&[
-            (28.0, "mid-on", "long-on"),
-            (72.0, "midwicket", "deep midwicket"),
-            (100.0, "square leg", "deep square leg"),
-            (138.0, "backward square leg", "deep backward square leg"),
-            (180.0, "short fine leg", "fine leg"),
-        ])
-    }
+    let names = if round < 0.0 { OFF_SIDE } else { LEG_SIDE };
+    let (_, near, far) = names
+        .iter()
+        .find(|(to, ..)| round.abs() <= *to)
+        .unwrap_or(&names[names.len() - 1]);
+    if outside(at) { far } else { near }
+}
+
+/// The place in the field called `name`, if there is one.
+pub(crate) fn named(name: &str) -> Option<&'static str> {
+    let round = OFF_SIDE.iter().chain(LEG_SIDE);
+    round
+        .flat_map(|&(_, near, far)| [near, far])
+        .chain(["keeper", "bowler", "first slip", "second slip"])
+        .find(|n| *n == name)
 }
 
 /// Whether a right-hander's fielder at `at` is outside the ring.

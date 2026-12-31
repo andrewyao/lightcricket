@@ -19,6 +19,7 @@ use client::cards::{self, choice};
 use client::eye::{Poses, Seen, Stepping, Went};
 use client::fixture::Play;
 use client::frame;
+use client::kept::Match;
 use client::map;
 use client::nation::Nation;
 use client::native;
@@ -28,7 +29,7 @@ use client::push::{Push, Swing};
 use client::record::Recording;
 use client::saved::{self, Bests};
 use client::session::{
-    Batting, CENTRE, Coach, Hint, Input, Person, Phase, Players, Running, Session, Sound,
+    Batting, CENTRE, Coach, Hint, Input, Person, Phase, Players, Progress, Running, Session, Sound,
 };
 use client::spell::{self, BOWLERS, Spell, Stage};
 use game::batter::{Batter, Build};
@@ -252,6 +253,8 @@ struct App {
     mapped: f64,
     /// The choices and bests as last written to the browser.
     saved: String,
+    /// How the match stood when it was last written.
+    progress: Option<Progress>,
     /// Whether how to play is up along the bottom.
     helped: bool,
     /// Whether the app was last told to keep the screen awake.
@@ -335,7 +338,10 @@ impl App {
                 .eye
                 .as_ref()
                 .is_some_and(|e| e.webcam.state() == watch::State::Open);
-        if (unpaired || unwatched) && self.session.phase == Phase::Menu && i == Input::Go {
+        if (unpaired || unwatched)
+            && self.session.phase == Phase::Menu
+            && matches!(i, Input::Go | Input::New)
+        {
             return;
         }
         if self.recording.is_some() {
@@ -825,9 +831,12 @@ fn storage() -> Option<web_sys::Storage> {
 
 /// Where the browser keeps the choices and bests.
 const SAVED: &str = "lightcricket.saved";
+/// And a match left unfinished.
+const KEPT: &str = "lightcricket.match";
 
-/// Writes the choices and bests to the browser, if they have changed.
-fn keep(app: &mut App) {
+/// Writes the choices, the bests and the match to the browser, if they have
+/// changed.
+fn keep(app: &mut App, t: f64) {
     app.bests.record(&app.session);
     let line = saved::save(&app.session, &app.bests);
     if line != app.saved {
@@ -835,6 +844,18 @@ fn keep(app: &mut App) {
             let _ = s.set_item(SAVED, &line);
         }
         app.saved = line;
+    }
+    let progress = app.session.progress(t);
+    if app.progress != Some(progress) {
+        app.progress = Some(progress);
+        let now = app.session.standing(t);
+        let kept = now.as_ref().or(app.session.kept.as_ref());
+        if let Some(s) = storage() {
+            let _ = match kept {
+                Some(m) => s.set_item(KEPT, &m.write()),
+                None => s.remove_item(KEPT),
+            };
+        }
     }
 }
 
@@ -871,6 +892,9 @@ async fn run() -> Result<(), String> {
         .and_then(|s| s.get_item(SAVED).ok().flatten())
         .unwrap_or_default();
     let bests = saved::restore(&saved, &mut session);
+    session.kept = storage()
+        .and_then(|s| s.get_item(KEPT).ok().flatten())
+        .and_then(|line| Match::read(&line));
     let app = Rc::new(RefCell::new(App {
         gpu,
         session,
@@ -889,6 +913,7 @@ async fn run() -> Result<(), String> {
         mapped: f64::NEG_INFINITY,
         bests,
         saved,
+        progress: None,
         helped: false,
         awake: false,
         paired: None,
@@ -1443,7 +1468,8 @@ fn listen(app: &Rc<RefCell<App>>) {
             (Some("easy"), _) => Input::Difficulty(Difficulty::Easy),
             (Some("medium"), _) => Input::Difficulty(Difficulty::Medium),
             (Some("hard"), _) => Input::Difficulty(Difficulty::Hard),
-            (_, "play" | "finish" | "next" | "guard" | "open" | "tossed") => Input::Go,
+            (_, "play") => Input::New,
+            (_, "go-on" | "finish" | "next" | "guard" | "open" | "tossed") => Input::Go,
             (_, "recalibrate") => Input::Lag(None),
             _ => return,
         };
@@ -1548,7 +1574,7 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
                 show("map", shows);
             }
             perf(&mut app, wall());
-            keep(&mut app);
+            keep(&mut app, t);
             hud(&mut app, t);
         }
         if let Some(f) = again.borrow().as_ref() {
@@ -1963,6 +1989,7 @@ fn hud(app: &mut App, now: f64) {
         String::new()
     };
     let (play, build) = (s.play, s.build);
+    let kept = s.kept.as_ref().map(Match::score);
     let press = match (bowling && phase == Phase::Ball, s.at_the_mark()) {
         (false, _) => "Hit",
         (true, true) => "Run in",
@@ -1994,6 +2021,14 @@ fn hud(app: &mut App, now: f64) {
         let _ = pad.set_attribute("aria-label", press);
     }
     put(app, "pad-word", press.to_owned());
+    let fresh = if kept.is_some() {
+        "New game"
+    } else {
+        "Play <kbd>Space</kbd>"
+    };
+    put_html(app, "play", fresh.to_owned());
+    show("go-on", kept.is_some());
+    put(app, "kept", kept.unwrap_or_default());
     show("menu", menu && asks.is_none());
     show("batting", CAMERA);
     show("recording", asks.is_some());
@@ -2164,9 +2199,7 @@ fn watching(app: &mut App, menu: bool, posing: bool, paused: bool) {
     show("poses", posing && !paused);
     show("repose", paused && !posing);
     show("eye-lost", paused && stopped);
-    if let Some(play) = element("play") {
-        let _ = play.toggle_attribute_with_force("disabled", !open);
-    }
+    may_play(open);
     if let Some(card) = element("poses") {
         let _ = card.set_attribute("data-pose", pose.name());
     }
@@ -2191,6 +2224,13 @@ fn watching(app: &mut App, menu: bool, posing: bool, paused: bool) {
     put(app, "eye-status", status);
 }
 
+/// Whether the buttons that start play can be pressed.
+fn may_play(can: bool) {
+    for button in ["play", "go-on"].into_iter().filter_map(element) {
+        let _ = button.toggle_attribute_with_force("disabled", !can);
+    }
+}
+
 /// Why play stopped, when the phone has gone.
 const LOST: &str = "The phone has lost the game: it is reconnecting. Keep its page open.";
 
@@ -2200,18 +2240,14 @@ fn pairing(app: &mut App, menu: bool, paused: bool) {
     let Some(p) = app.paired.as_ref() else {
         show("pairing", false);
         show("phone-lost", false);
-        if let Some(play) = element("play") {
-            let _ = play.toggle_attribute_with_force("disabled", false);
-        }
+        may_play(true);
         return;
     };
     let (status, ready, url, qr) = (p.status(), p.ready(), p.link.bat_url(), p.qr.clone());
     let joined = p.joined;
     show("pairing", menu);
     show("phone-lost", paused && !ready);
-    if let Some(play) = element("play") {
-        let _ = play.toggle_attribute_with_force("disabled", !ready);
-    }
+    may_play(ready);
     show("record", ready);
     put(app, "pair-status", status.clone());
     put(

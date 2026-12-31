@@ -172,6 +172,103 @@ for (const screen of Object.keys(SCREENS)) {
     await done(page, screen);
   }]);
 }
+// Everyone is a woman, on both sides, when that is what the menu says.
+jobs.push(["women", async () => {
+  for (const [play, starts] of [["bowl", null], ["bat", "#open"]]) {
+    const page = await open("computer", `players=1 play=${play} view=third side=female`, 5);
+    if (!starts) await page.screenshot({ path: path.join(OUT, "women-1-menu.png") });
+    const press = (sel) => page.evaluate((sel) => (document.querySelector(sel).click(), window.tour.wait(1.5)), sel);
+    await press("#play");
+    if (starts) await press(starts);
+    if (await page.evaluate(() => window.tour.up("menu"))) throw new Error("women: it did not start");
+    await page.screenshot({ path: path.join(OUT, `women-2-${play}.png`) });
+    await done(page, "women");
+  }
+}]);
+// Batters who have called a run turn back when the ball goes for a boundary.
+for (const view of ["first", "third"])
+  jobs.push([`four-${view}`, async () => {
+    const page = await open("computer", `players=1 play=bat view=${view}`, 7);
+    await page.evaluate(() => (document.getElementById("play").click(), window.tour.wait(1), document.getElementById("open").click()));
+    const four = await page.evaluate(() => {
+      const { tour } = window;
+      let armed = true;
+      for (let n = 0; n < 60_000; n += 1) {
+        tour.step(0.04);
+        if (tour.up("banner") && /four|six/i.test(document.getElementById("banner").textContent)) return true;
+        for (const [card, button] of [["next-batter", "guard"], ["over", "finish"], ["menu", "play"], ["openers", "open"]])
+          if (tour.up(card)) tour.wait(0.7), document.getElementById(button).click(), tour.step(0.04);
+        if (tour.up("replay-tag")) tour.press("Space");
+        // Called again and again, whatever the judge says.
+        if (tour.up("run") && n % 3 === 0) tour.press("Space");
+        const at = tour.up("meter") ? parseFloat(document.getElementById("meter-mark").style.top) : 0;
+        if (at < 20) armed = true;
+        if (armed && at > 71 && at < 84) (armed = false), tour.press("Space");
+      }
+      return false;
+    });
+    if (!four) throw new Error("four: none hit");
+    for (const k of [1, 2, 3, 4]) {
+      await page.screenshot({ path: path.join(OUT, `four-${view}-${k}.png`) });
+      await page.evaluate(() => window.tour.wait(0.5));
+    }
+    await done(page, "four");
+  }]);
+// The field jogs across for a new grip, and then stands.
+jobs.push(["field", async () => {
+  const page = await open("computer", "players=1 play=bowl view=third", 5);
+  const snap = (name) => page.screenshot({ path: path.join(OUT, `field-${name}.png`) });
+  const map = (code, wait) =>
+    page.evaluate(([code, wait]) => {
+      if (code) window.tour.press(code);
+      window.tour.wait(wait);
+      return [...document.querySelectorAll("#map .fielder")].map((f) => f.outerHTML).join("");
+    }, [code, wait]);
+  await page.evaluate(() => (document.getElementById("play").click(), window.tour.wait(1)));
+  const fast = await map(null, 0.5);
+  await snap("1-fast");
+  const going = await map("Digit3", 1);
+  await snap("2-going");
+  const slower = await map(null, 14);
+  await snap("3-slower");
+  if (await map(null, 2) !== slower) throw new Error("field: still moving");
+  if (fast === going || going === slower) throw new Error("field: no one jogs");
+  await done(page, "field");
+}]);
+// A match quit part way, and the page closed, goes on from its score.
+for (const screen of Object.keys(SCREENS))
+  jobs.push([`${screen}-resume`, async () => {
+    const page = await open(screen, "players=1 play=bowl view=third", 5);
+    const snap = (name) => page.screenshot({ path: path.join(OUT, `${screen}-${name}.png`) });
+    const click = (sel) => page.evaluate((sel) => (document.querySelector(sel).click(), window.tour.wait(1)), sel);
+    const score = () => page.evaluate(() => document.getElementById("vital").textContent);
+    const loaded = () => page.waitForFunction(() => (window.tour.step(1 / 60), window.tour.up("menu")), null, { polling: 100, timeout: 60_000 });
+    await click("#play");
+    await page.evaluate(() => window.tour.on(["over"], 45));
+    // On to the next ball, not yet let go.
+    await page.evaluate(() => {
+      for (let n = 0; n < 2000 && !(window.tour.up("choose") && /Run in/.test(document.getElementById("pad-word").textContent)); n += 1) {
+        if (window.tour.up("replay-tag")) window.tour.press("Space");
+        window.tour.step(0.05);
+      }
+    });
+    const was = await score();
+    await click("#pause");
+    await click("#quit");
+    await snap("31-kept");
+    await page.reload();
+    await loaded();
+    const kept = await page.evaluate(() => window.tour.up("go-on") && document.getElementById("kept").textContent);
+    if (!kept) throw new Error("resume: nothing kept");
+    await page.evaluate(() => (window.tour.press("Space"), window.tour.wait(1)));
+    if ((await score()) !== was) throw new Error(`resume: ${await score()}, not ${was}`);
+    await snap("32-resumed");
+    // Played out, there is nothing to go back to.
+    await page.evaluate(() => (window.tour.on(["over"]), document.getElementById("finish").click(), window.tour.wait(1)));
+    if (await page.evaluate(() => window.tour.up("go-on"))) throw new Error("resume: a finished match is kept");
+    console.log(`${screen} resume: ${kept}`);
+    await done(page, `${screen}-resume`);
+  }]);
 for (const { play, players } of PLAYS)
   jobs.push([`match-${players}-${play}`, async () => {
     const page = await open("computer", `players=${players} play=${play} view=third`, 11);

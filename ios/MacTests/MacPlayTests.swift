@@ -181,7 +181,12 @@ final class MacPlayTests: XCTestCase {
     /// From the menu to the first ball: Space, and again once the openers'
     /// card takes it.
     private func startPlay() async throws {
-        press(.space)
+        // With a match kept, Space goes back to that.
+        if try await hidden("go-on") {
+            press(.space)
+        } else {
+            _ = try await js("document.getElementById('play').click(), true")
+        }
         try await shows("openers")
         try await until("the openers go out") {
             self.press(.space)

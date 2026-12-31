@@ -8,6 +8,7 @@ pub mod crowd;
 pub mod eye;
 pub mod fixture;
 pub mod frame;
+pub mod kept;
 pub mod kit;
 pub mod map;
 mod motion;

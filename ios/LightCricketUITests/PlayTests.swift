@@ -40,7 +40,7 @@ final class PlayTests: XCTestCase {
         XCTAssertFalse(text("Best on").exists)
         snap("3 result")
         app.buttons["Quit to Menu"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Play"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
         XCTAssertFalse(text("Best on").exists)
         snap("4 menu")
 
@@ -87,7 +87,7 @@ final class PlayTests: XCTestCase {
             XCTAssertTrue((strokes + ["Straight drive"]).contains { caption.hasPrefix($0 + ",") }, caption)
             pause.tap()
             app.buttons["Quit to menu"].firstMatch.tap()
-            XCTAssertTrue(app.buttons["Play"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertTrue(play.waitForExistence(timeout: 5))
         }
     }
 
@@ -97,21 +97,26 @@ final class PlayTests: XCTestCase {
             open()
             app.buttons["Easy"].firstMatch.tap()
             app.buttons["2"].firstMatch.tap()
-            app.buttons["Play"].firstMatch.tap()
+            play.tap()
             if !app.buttons["Start batting"].firstMatch.waitForExistence(timeout: 8) { ignored += 1 }
             app.terminate()
         }
         XCTAssertEqual(ignored, 0, "taps on Play ignored over 12 launches")
     }
 
+    /// It starts a new game, with or without one kept.
+    private var play: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Play' OR label == 'New game'")).firstMatch
+    }
+
     private func open() {
         app.launch()
-        XCTAssertTrue(app.buttons["Play"].firstMatch.waitForExistence(timeout: 60), "the menu loads")
+        XCTAssertTrue(play.waitForExistence(timeout: 60), "the menu loads")
     }
 
     /// Presses Play, and waits until the openers' card takes a press.
     private func startPlay() {
-        app.buttons["Play"].firstMatch.tap()
+        play.tap()
         XCTAssertTrue(app.buttons["Start batting"].firstMatch.waitForExistence(timeout: 15), "the openers are asked for")
         sleep(1)
     }

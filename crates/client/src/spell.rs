@@ -103,6 +103,15 @@ impl Spell {
         }
     }
 
+    /// Has `style` bowl on with `action`, to a batter who starts afresh.
+    pub fn take_over(&mut self, style: &'static Style, action: Action, seed: u64) {
+        let same = |s: &Style| s.name == style.name;
+        self.change(ATTACK.iter().position(same).unwrap_or(0));
+        self.action = action;
+        self.bot = Bot::new(seed);
+        self.shift = None;
+    }
+
     fn move_to(&mut self, spot: Vec2) {
         let (across, [full, short]) = aims(self.style().kind);
         let least = Vec2::new(-across, full);

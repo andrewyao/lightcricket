@@ -121,7 +121,7 @@ pub struct Innings {
     pub difficulty: Difficulty,
     pub format: Format,
     /// Who bats, in the order they come in: one more than can be out.
-    order: Vec<Guard>,
+    pub(crate) order: Vec<Guard>,
     /// What wins; `None` while setting the target for the other side.
     pub target: Option<u16>,
     pub runs: u16,
@@ -132,11 +132,11 @@ pub struct Innings {
     /// Where each stroke off the bat went, oldest first: the field follows.
     pub wagon: Vec<Scored>,
     /// Who bowls this over, when a player chooses.
-    chosen: Option<&'static Style>,
+    pub(crate) chosen: Option<&'static Style>,
     /// The field for the last ball, its over, and the plan for that.
     last: Option<Field>,
     seed: u64,
-    rng: Rng,
+    pub(crate) rng: Rng,
 }
 
 impl Innings {
@@ -269,6 +269,11 @@ impl Innings {
 
     fn over(&self) -> u8 {
         self.balls / BALLS_PER_OVER
+    }
+
+    /// Whether a player bowls it.
+    pub fn bowled_by_player(&self) -> bool {
+        self.chosen.is_some()
     }
 
     /// Who bowls the next ball.

@@ -128,7 +128,7 @@ fn choice(key: &str, value: &str) -> Option<Input> {
     })
 }
 
-fn play(p: Play) -> &'static str {
+pub(crate) fn play(p: Play) -> &'static str {
     match p {
         Play::Bat => "bat",
         Play::Bowl => "bowl",
@@ -136,7 +136,7 @@ fn play(p: Play) -> &'static str {
     }
 }
 
-fn side(build: Build) -> &'static str {
+pub(crate) fn side(build: Build) -> &'static str {
     match build {
         Build::Man => "male",
         Build::Woman => "female",
@@ -166,7 +166,7 @@ fn pair(word: &str) -> Option<[Guard; 2]> {
     Some([one(a)?, one(b)?])
 }
 
-fn level(name: &str) -> Option<Difficulty> {
+pub(crate) fn level(name: &str) -> Option<Difficulty> {
     LEVELS.into_iter().find(|l| l.name() == name)
 }
 
