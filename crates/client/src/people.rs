@@ -15,7 +15,7 @@ use game::fielding::{Chase, Role};
 use game::ground::{PITCH, POPPING};
 use game::play::{Outcome, Played};
 use game::running::{Aim, End, Throw};
-use game::stance::{Hand, Stance};
+use game::stance::{ACROSS_STEP, FORWARD_STEP, Hand, Stance};
 use game::umpire::Dismissal;
 
 use crate::kit::{BatPose, bat, oriented};
@@ -286,6 +286,42 @@ const STRETCH: f32 = 1.08;
 const MOST_TURN: f32 = 1.6;
 /// The most the chest turns on the hips.
 const MOST_TWIST: f32 = 1.5;
+
+/// How high a foot comes off the ground in a step at the crease.
+const STEP_LIFT: f32 = 0.07;
+/// How much more the knees bend for each metre of it, halfway, for both feet to
+/// reach the ground.
+const STEP_BEND: f32 = 0.2;
+
+/// `body` with its feet stepping as `stance` moves: over each step the batter
+/// leans into, first one foot goes and then the other, and each stays down
+/// between. `loose` is 1 while they may move, and falls to 0 as the feet come
+/// down where they are for a stroke.
+pub fn stepping(stance: &Stance, body: &Body, loose: f32) -> Body {
+    let mut out = *body;
+    let axes = [
+        (
+            stance.across / ACROSS_STEP,
+            stance.hand.mirror(Vec3::X),
+            ACROSS_STEP,
+        ),
+        (stance.forward / FORWARD_STEP, Vec3::Z, FORWARD_STEP),
+    ];
+    for (at, way, long) in axes {
+        let gone = at - at.floor();
+        out.crouch += STEP_BEND * long * (PI * gone).sin() * loose;
+        // Down the pitch the front foot leads; coming back, the back one.
+        for (foot, u) in [
+            (&mut out.front, 2.0 * gone),
+            (&mut out.back, 2.0 * gone - 1.0),
+        ] {
+            let u = u.clamp(0.0, 1.0);
+            *foot += way * (smooth(u) - gone) * long * loose;
+            foot.y += STEP_LIFT * (PI * u).sin() * loose;
+        }
+    }
+    out
+}
 
 /// The batter, seen from outside: holding `pose`'s bat, the body as
 /// `body` has it, but turned as far as both hands need.
@@ -672,7 +708,7 @@ fn between_the_wickets(n: usize, played: &Played, from: Vec3, across: f32, t: f3
         ends[(away + k + 1) % 2]
     };
     let dist = start.distance(to);
-    let (gone, speed, pace) = running(dist, leg.end - leg.start, t - leg.start);
+    let (gone, speed, pace) = running(dist, leg.end - leg.start, BATTER_GETS_GOING, t - leg.start);
     let ahead = facing_to(start, to);
     // Round at the end of a run, whether for another or to look.
     let yaw = if k > 0 && t < leg.start + TURNING {
@@ -740,7 +776,7 @@ fn to_the_stumps(n: usize, from: Vec3, set_off: f32, throw: &Throw, t: f32) -> F
     let time = (dist / SPRINT + GET_GOING)
         .max((dist / 4.5).min(throw.arrives - set_off - 0.4))
         .max(0.1);
-    let (gone, speed, pace) = running(dist, time, t - set_off);
+    let (gone, speed, pace) = running(dist, time, GET_GOING, t - set_off);
     let there = smooth((t - set_off - time + 0.35) / 0.35);
     let ahead = facing_to(from, to);
     let turn = (facing_to(to, throw.from) - ahead + PI).rem_euclid(2.0 * PI) - PI;
@@ -802,11 +838,14 @@ const SQUARE: f32 = 0.2;
 
 /// Seconds a fielder takes to get up to speed, and to pull up.
 const GET_GOING: f32 = 0.3;
+/// And a batter, in pads.
+const BATTER_GETS_GOING: f32 = 0.6;
 
-/// How far a fielder has run, `t` seconds into covering `dist` in `time`,
-/// how fast they are going, and their pace between setting off and pulling up.
-fn running(dist: f32, time: f32, t: f32) -> (f32, f32, f32) {
-    let ease = GET_GOING.min(time / 2.0);
+/// How far someone has run, `t` seconds into covering `dist` in `time` and
+/// taking `ease` seconds to get up to speed and to pull up, how fast they are
+/// going, and their pace between.
+fn running(dist: f32, time: f32, ease: f32, t: f32) -> (f32, f32, f32) {
+    let ease = ease.min(time / 2.0);
     let pace = dist / (time - ease);
     let t = t.clamp(0.0, time);
     // The way run while getting to `u` seconds' worth of speed.
@@ -1075,7 +1114,7 @@ fn chasing(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
     let (ball, stand, way) = taking(c, played);
     let time = (c.arrive - c.start).max(0.05);
     let dist = c.from.distance(stand);
-    let (gone, speed, pace) = running(dist, time, t - c.start);
+    let (gone, speed, pace) = running(dist, time, GET_GOING, t - c.start);
     let feet = c.from + (stand - c.from).normalize_or_zero() * gone + Vec3::Y * leap(c, ball, t);
     let yaw = facing_to(Vec3::ZERO, way);
     let mut f = person(
@@ -1137,7 +1176,7 @@ fn watching(mut f: Figure, ball: Vec3, turn: f32) -> Figure {
 fn after(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
     let time = (c.arrive - c.start).max(0.05);
     let dist = c.from.distance(c.to);
-    let (gone, speed, pace) = running(dist, time, t - c.start);
+    let (gone, speed, pace) = running(dist, time, GET_GOING, t - c.start);
     let f = person(
         n + 2,
         c.from + (c.to - c.from).normalize_or_zero() * gone,
@@ -2187,6 +2226,52 @@ mod tests {
                     let long = shoulder.distance(elbow) + elbow.distance(wrist);
                     let reach = shoulder.distance(wrist) / long;
                     assert!(reach > straight, "{hand:?} at {t}: an arm bent to {reach}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_step_at_the_crease_moves_one_foot_at_a_time_and_never_slides_one() {
+        art::installed();
+        for hand in [Hand::Right, Hand::Left] {
+            let ankles = |across: f32, forward: f32| {
+                let mut stance = Stance::new(hand);
+                stance.stand(across, forward);
+                let (pose, body) = swing::play(&stance, None, None, swing::Backlift::Timed, -2.0);
+                let f = batter(&stance, &pose, &stepping(&stance, &body, 1.0));
+                [Joint::LeftFoot, Joint::RightFoot]
+                    .map(|j| Vec3::from(figure::joint(&f, j).unwrap().translation))
+            };
+            for (x, z) in [(ACROSS_STEP, 0.0), (-ACROSS_STEP, 0.0), (0.0, FORWARD_STEP)] {
+                let start = ankles(0.0, 0.0);
+                let mut lifted = [0.0f32; 2];
+                let mut was = start;
+                for i in 1..=40 {
+                    let u = i as f32 / 40.0;
+                    let now = ankles(x * u, z * u);
+                    let up = [0, 1].map(|k| now[k].y - start[k].y);
+                    assert!(up[0].min(up[1]) < 0.01, "{hand:?} {x} {z}: both up at {u}");
+                    for k in 0..2 {
+                        lifted[k] = lifted[k].max(up[k]);
+                        let slid = (now[k] - was[k]).with_y(0.0).length();
+                        assert!(
+                            up[k] > 0.002 || slid < 0.004,
+                            "{hand:?} {x} {z}: slides {slid}"
+                        );
+                    }
+                    was = now;
+                }
+                assert!(
+                    lifted.iter().all(|&l| l > 0.04),
+                    "{hand:?} {x} {z}: {lifted:?}"
+                );
+                for k in 0..2 {
+                    let gone = was[k] - start[k];
+                    assert!(
+                        gone.distance(Vec3::new(x, 0.0, z)) < 0.01,
+                        "{hand:?}: {gone}"
+                    );
                 }
             }
         }

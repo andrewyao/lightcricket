@@ -104,9 +104,12 @@ function puppet({ seed, saved }) {
     step(dt) {
       now += dt * 1000;
       const run = document.getElementById("run");
-      if (this.calls && !run.classList.contains("hidden") && this.text("call") === "Wait") {
+      const call = this.text("call");
+      if (this.calls && !run.classList.contains("hidden") && ["Wait", "No!"].includes(call)) {
         this.calls -= 1;
-        this.key("Enter");
+        this.key("Space");
+        // Twice, to go on a No.
+        if (call === "No!") this.key("Space");
       }
       const due = frames;
       frames = [];

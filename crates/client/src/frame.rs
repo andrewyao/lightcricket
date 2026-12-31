@@ -131,7 +131,11 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     let mut striker = if m.first_person {
         people::batter_within(&m.stance, &pose, &body)
     } else {
-        people::batter(&m.stance, &pose, &body)
+        people::batter(
+            &m.stance,
+            &pose,
+            &people::stepping(&m.stance, &body, loose(m)),
+        )
     };
     // Running, the eyes are on the ball, not on what they carry.
     if m.first_person && running(m, &striker).is_some() {
@@ -306,6 +310,21 @@ pub fn watching(m: &Moment) -> (Vec3, Focus) {
     } else {
         (ball, Focus::Delivery)
     }
+}
+
+/// Seconds a foot in the air takes to come down as a stroke begins.
+const PLANTS: f32 = 0.12;
+
+/// How free the batter's feet are to step at `m`, 1 to 0: they are planted
+/// once the ball is played, or gone by.
+fn loose(m: &Moment) -> f32 {
+    let left = || m.delivery.flight.crossing(-0.3, 0.0);
+    let planted = match (m.played, m.shot) {
+        (_, Some((shot, _))) => Some(shot.pressed),
+        (Some(_), None) => left(),
+        (None, None) => None,
+    };
+    planted.map_or(1.0, |at| (1.0 - (m.t - at) / PLANTS).clamp(0.0, 1.0))
 }
 
 /// The end the striker is running to at `m`, if they are between the wickets.
@@ -1001,11 +1020,11 @@ mod tests {
         assert!(ran > 5, "{ran}");
     }
 
-    #[test]
-    fn a_running_batter_never_looks_back_and_looks_to_the_stumps_if_the_ball_is_behind() {
-        art::installed();
+    /// Frames seen on a run away from the striker's end and on one back to it,
+    /// with the ball ahead and behind, over the balls of `seeds`.
+    fn looks_while_running(seeds: std::ops::Range<u64>) -> [[usize; 2]; 2] {
         let mut frames = [[0; 2]; 2];
-        for seed in 0..24 {
+        for seed in seeds {
             let mut s = Session::new(seed);
             s.person = Person::First;
             s.input(Input::Go, 0.0);
@@ -1055,7 +1074,20 @@ mod tests {
                 }
             }
         }
-        assert!(frames.iter().flatten().all(|&n| n > 60), "{frames:?}");
+        frames
+    }
+
+    #[test]
+    fn a_running_batter_never_looks_back_and_looks_to_the_stumps_if_the_ball_is_behind() {
+        art::installed();
+        let seen = std::thread::scope(|on| {
+            let parts = [0, 12, 24, 36].map(|k| on.spawn(move || looks_while_running(k..k + 12)));
+            parts.map(|p| p.join().unwrap())
+        });
+        for (run, way) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let n: usize = seen.iter().map(|f| f[run][way]).sum();
+            assert!(n > 60, "run {run}, ball {way}: {n} frames");
+        }
     }
 
     #[test]

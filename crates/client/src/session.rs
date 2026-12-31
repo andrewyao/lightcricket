@@ -10,7 +10,7 @@ use game::innings::{BALLS_PER_OVER, Format, Innings, Status};
 use game::play::{Outcome, Played};
 use game::running::{self, Judgement};
 use game::shot::{self, Contact, Key, Manner, Shot, Stroke};
-use game::stance::{Hand, Stance};
+use game::stance::{ACROSS_STEP, FORWARD_STEP, Hand, Stance};
 use game::umpire::{self, Dismissal};
 
 use crate::camera::{self, Cut, Eyes};
@@ -796,10 +796,18 @@ impl Session {
         };
     }
 
+    /// Whether the batter is still most of a step from where they were sent: a
+    /// key held down waits for it, to walk and not slide.
+    pub fn stepping(&self) -> bool {
+        let left = |to: f32, at: f32, step: f32| (to - at).abs() > 0.3 * step;
+        left(self.step_to.across, self.stance.across, ACROSS_STEP)
+            || left(self.step_to.forward, self.stance.forward, FORWARD_STEP)
+    }
+
     /// A critically damped step keeps its velocity when an arrow repeats or
     /// reverses. The camera, bat and shot calculation share the same stance.
     fn step(&mut self, dt: f32) {
-        const RATE: f32 = 34.0;
+        const RATE: f32 = 18.0;
         let target = Vec2::new(self.step_to.across, self.step_to.forward);
         let offset = Vec2::new(self.stance.across, self.stance.forward) - target;
         let change = (self.step_velocity + RATE * offset) * dt;
@@ -1354,7 +1362,7 @@ mod tests {
     #[test]
     fn running_until_the_throw_beats_them_is_out_with_the_runs_before_it() {
         let (mut outs, mut tried) = (0, 0);
-        for seed in 0..240 {
+        for seed in 0..720 {
             let Some((mut s, hit)) = hit_into_the_field(seed) else {
                 continue;
             };
@@ -1461,7 +1469,7 @@ mod tests {
             s.tick(f64::from(frame) / 100.0);
         }
         assert!(s.stance.feet().abs_diff_eq(slower.stance.feet(), 1e-6));
-        for frame in 13..=50 {
+        for frame in 13..=100 {
             s.tick(f64::from(frame) / 100.0);
         }
         assert!(s.stance.feet().abs_diff_eq(target.feet(), 1e-6));

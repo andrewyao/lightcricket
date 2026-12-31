@@ -97,6 +97,8 @@
       #pad { position: fixed; left: 0; right: 0; bottom: 0; height: 30vh; display: none; padding: 0 8px calc(8px + var(--bottom)); gap: 8px; box-sizing: border-box; }
       #pad .zone { flex: 1; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 18px 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.25); background: rgba(10, 22, 18, 0.18); color: var(--ink); font: 800 18px system-ui, sans-serif; touch-action: none; }
       #pad .zone:active { background: radial-gradient(circle at var(--at, 50%) 50%, rgba(242, 193, 78, 0.6), rgba(242, 193, 78, 0.12) 45%); }
+      #pad.easy .zone { justify-content: center; }
+      #pad.easy .zone span:not(.hit) { display: none; }
       #nudges { position: fixed; left: 0; right: 0; bottom: calc(30vh + 8px); display: none; justify-content: space-between; padding: 0 10px; pointer-events: none; }
       #nudges .pair { display: flex; gap: 6px; }
       #nudges button { pointer-events: auto; min-width: 48px; height: 46px; padding: 0 10px; border-color: rgba(255,255,255,0.25); background: rgba(10, 22, 18, 0.18); font-size: 18px; font-weight: 600; }
@@ -157,11 +159,22 @@
       .chip { display: inline-block; width: 12px; height: 12px; margin-right: 7px; vertical-align: -1px; border-radius: 3px; border: 1px solid rgba(255,255,255,0.4); background: linear-gradient(var(--shirt) 55%, var(--trousers) 55%); }
       button.on { border-color: var(--gold); background: rgba(242,193,78,0.25); }
       .go { width: 100%; margin-top: 10px; padding: 11px; font-size: 18px; font-weight: 800; background: var(--gold); color: #1b1606; border: none; }
+      /* Always there, however much of the menu there is to scroll. */
+      #menu .go { position: sticky; bottom: -14px; }
       .help { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin-top: 14px; font-size: 14px; }
       .help dt { text-align: right; white-space: nowrap; }
       .help dd { margin: 0; color: var(--muted); }
       select { font: inherit; color: var(--ink); background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.28); border-radius: 9px; padding: 6px 10px; cursor: pointer; }
       select option { color: #111; background: #fff; }
+      /* The ways to play, side by side, and what one press or two to run does. */
+      #how { margin-top: 14px; font-size: 14px; }
+      #ways { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+      #ways section { padding: 10px 14px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.06); }
+      #ways .wide { grid-column: 1 / 3; }
+      #how h2 { margin: 0 0 6px; font-size: 16px; color: var(--gold); }
+      #ways dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; }
+      #ways dt { color: var(--muted); }
+      #ways dd { margin: 0; }
       .controls { display: grid; grid-template-columns: auto repeat(3, 1fr); gap: 4px 14px; margin-top: 14px; font-size: 14px; }
       .controls.easy { grid-template-columns: auto 1fr; }
       .controls .head { font-weight: 700; }
@@ -295,13 +308,10 @@
       <div id="meter-mark"></div>
     </div>
     <div id="pad" class="hidden">
-      <button class="zone" data-key="guide" aria-label="Hit"><span>◀</span><span>Hit</span><span>▶</span></button>
+      <button class="zone" data-key="guide" aria-label="Hit"><span>◀</span><span class="hit">Hit</span><span>▶</span></button>
     </div>
     <div id="call" class="hidden" role="status"></div>
-    <button id="run" class="hidden"><span id="run-words"></span><small>
-      <span><span class="desktop-only"><kbd>Space</kbd> + <kbd>Space</kbd> or <kbd>↑</kbd> + <kbd>↑</kbd></span><span class="touch-only">Tap twice</span></span><b>Run regardless</b>
-      <span><span class="desktop-only"><kbd>Space</kbd> or <kbd>↑</kbd></span><span class="touch-only">Tap</span></span><b>Run unless they say No</b>
-    </small></button>
+    <button id="run" class="hidden"><span id="run-words"></span><small id="run-how"></small></button>
     <div id="drag" class="hidden" aria-hidden="true">
       <svg viewBox="0 0 92 190"><path d="M30 6 Q30 0 36 0 L56 0 Q62 0 62 6 L62 112 L86 112 Q94 112 89 119 L51 184 Q46 192 41 184 L3 119 Q-2 112 6 112 L30 112 Z" /></svg>
     </div>
@@ -329,7 +339,7 @@
         <button data-players="1">1 Player</button>
         <button data-players="2">2 Players</button>
       </div>
-      <p class="desktop-only one-only">Pick your side and you're at the crease, chasing a target set by a rival drawn at random. Five bowlers share the overs: an opening quick, a swing bowler, a seamer, an off-spinner and a leg-spinner. Ten wickets in ten overs, five in five, three in two.</p>
+      <p class="desktop-only one-only">Chase the target set by a rival drawn at random. Ten wickets in ten overs, five in five, three in two.</p>
       <p class="desktop-only two-only">Player 1 bats first and sets the target. Player 2 then chases it with the same overs, wickets and level. Pick two different countries.</p>
       <div class="row"><span class="label"><span class="one-only">Your side</span><span class="two-only">Player 1</span></span>
         <select id="nation">
@@ -409,11 +419,14 @@
         <p id="eye-status"></p>
         <p class="pair-how">Stand about 2 metres back, with clear space around you. The picture never leaves this computer.</p>
       </div>
+      <div id="how">
+        <div id="ways"></div>
+      </div>
       <div id="controls" class="controls desktop-only"></div>
-      <dl class="help desktop-only">
+      <dl id="help" class="help desktop-only">
         <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Step left, right, forward or back</dd>
         <dt>Timing</dt><dd>Hit the greenest part of the band.</dd>
-        <dt><kbd>Space</kbd> or <kbd>↑</kbd></dt><dd>Run, unless the other batter says No. Press twice to run regardless. On their Yes you both go by yourselves.</dd>
+        <dt><kbd>Space</kbd></dt><dd>Run, unless the other batter says No. Press twice to run regardless.</dd>
       </dl>
       <p id="tip" class="touch-only"></p>
       <button id="play" class="go">Play <kbd>Space</kbd></button>

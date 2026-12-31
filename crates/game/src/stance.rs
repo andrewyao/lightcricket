@@ -36,8 +36,8 @@ impl Hand {
     }
 }
 
-/// One press of an arrow key moves the stance this far across.
-pub const ACROSS_STEP: f32 = 0.1;
+/// One press of an arrow key is one step, this far across.
+pub const ACROSS_STEP: f32 = 0.15;
 pub const ACROSS_MOST: f32 = 0.6;
 /// And this far down the pitch or back.
 pub const FORWARD_STEP: f32 = 0.25;

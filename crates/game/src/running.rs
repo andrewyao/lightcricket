@@ -53,13 +53,13 @@ pub struct Throw {
 }
 
 /// Metres a second a throw comes in at, from the best side.
-const THROW: f32 = 33.0;
+const THROW: f32 = 29.0;
 /// Seconds to gather the ball and throw: one straight at a fielder is taken
 /// cleanly and thrown at once; for one they ran or dived for, more for each
 /// metre, up to the last.
-const GATHER: f32 = 0.6;
+const GATHER: f32 = 0.8;
 const GATHER_PER_METRE: f32 = 0.06;
-const GATHER_MOST: f32 = 1.1;
+const GATHER_MOST: f32 = 1.4;
 /// How high the hand lets go of it.
 const HAND: f32 = 1.85;
 /// Seconds from taking a throw to the wicket being down, and for one that
@@ -196,9 +196,10 @@ impl Leg {
     }
 }
 
-/// Seconds for a run from a standing start, and for one turned for.
-const FIRST: f32 = 2.9;
-const TURNED: f32 = 2.7;
+/// Seconds for a run from a standing start, and for one turned for, in pads
+/// and carrying a bat: a good runner's, not a sprinter's.
+const FIRST: f32 = 3.4;
+const TURNED: f32 = 3.3;
 
 /// The runs set off on for `calls`, in order, each made before `over`.
 pub fn legs(over: f32, calls: &[f32]) -> Vec<Leg> {
@@ -351,8 +352,8 @@ mod tests {
         assert_eq!(ran(&t, &[]).runs, 0);
         assert_eq!(ran(&t, &[1.0]).runs, 1);
         assert_eq!(ran(&t, &[1.0, 3.0]).runs, 2);
-        assert_eq!(ran(&t, &[1.0, 3.0, 5.5]).runs, 3);
-        assert!(!ran(&t, &[1.0, 3.0, 5.5]).out);
+        assert_eq!(ran(&t, &[1.0, 3.0, 6.5]).runs, 3);
+        assert!(!ran(&t, &[1.0, 3.0, 6.5]).out);
     }
 
     #[test]

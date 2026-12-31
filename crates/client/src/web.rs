@@ -904,43 +904,48 @@ fn hit_key(code: &str, level: Difficulty) -> Option<Key> {
     })
 }
 
-/// A tap or primary click picks its half of the field. A secondary click
-/// always hits right. On Easy any of these lets the batter pick the shot.
-fn field_key(button: i16, on_left: bool, level: Difficulty) -> Option<Key> {
-    match (level, button) {
+/// The way a press on the field hits at `level`: the left button to the left
+/// and the right one to the right, wherever they are pressed. On Easy either
+/// lets the batter pick the shot, and so does a finger, which on the other
+/// levels has only the button to hit.
+fn field_key(e: &PointerEvent, level: Difficulty) -> Option<Key> {
+    let touch = e.pointer_type() == "touch";
+    match (level, e.button()) {
         (Difficulty::Easy, 0 | 2) => Some(Key::Any),
-        (_, 0) if on_left => Some(Key::Left),
-        (_, 0) => Some(Key::Right),
-        (_, 2) => Some(Key::Right),
+        _ if touch => None,
+        // On a Mac, a click with Control held is a right click.
+        (_, 0) if !e.ctrl_key() => Some(Key::Left),
+        (_, 0 | 2) => Some(Key::Right),
         _ => None,
     }
 }
 
-/// Seconds after the hit before Space or the up arrow means run, so that
-/// pressing it more in a hurry to hit or step does not count toward one.
+/// Seconds after the hit before what hits means run, so that pressing it more
+/// in a hurry to hit does not count toward one.
 const KEYS_RUN: f32 = 0.25;
+
+/// What a press to hit means in `phase`, `hit` seconds after the ball was hit,
+/// if it has been: to hit, then to run, and between balls to carry on.
+fn hit_or_run(phase: &Phase, hit: Option<f32>, key: Key, soft: bool) -> Input {
+    match phase {
+        Phase::Ball if hit >= Some(KEYS_RUN) => Input::Run,
+        Phase::Ball => Input::Shot { key, soft },
+        _ => Input::Go,
+    }
+}
 
 /// The input a key means while the session is in `phase` at `level`, `hit`
 /// seconds after the ball was hit, if it has been.
 fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase, hit: Option<f32>) -> Option<Input> {
     let code = e.code();
-    if *phase == Phase::Ball
-        && matches!(code.as_str(), "Space" | "ArrowUp")
-        && hit >= Some(KEYS_RUN)
-    {
-        return Some(Input::Run);
-    }
-    if *phase == Phase::Ball
-        && let Some(key) = hit_key(&code, level)
-    {
-        return Some(Input::Shot {
-            key,
-            soft: e.shift_key(),
-        });
-    }
-    // Enter runs, and in play does nothing else.
-    if *phase == Phase::Ball && matches!(code.as_str(), "Enter" | "NumpadEnter") {
-        return Some(Input::Run);
+    if *phase == Phase::Ball {
+        if let Some(key) = hit_key(&code, level) {
+            return Some(hit_or_run(phase, hit, key, e.shift_key()));
+        }
+        // In play it does nothing.
+        if code == "Enter" {
+            return None;
+        }
     }
     match code.as_str() {
         "ArrowLeft" => Some(Input::Nudge(1, 0)),
@@ -958,13 +963,79 @@ fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase, hit: Option<f32>) 
     }
 }
 
-/// The menu's table of how to hit at `level`.
-fn controls(level: Difficulty, batting: Batting) -> String {
-    // A camera only moves the batter: the stroke is played as ever.
-    let batting = match batting {
-        Batting::Camera => Batting::Click,
-        other => other,
+/// The menu's ways to play at `level`, each with how to move, hit and run:
+/// with a mouse, with the keyboard alone, or on a touch screen.
+fn ways(level: Difficulty) -> String {
+    let easy = level == Difficulty::Easy;
+    let arrows = "<kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd>";
+    let way = |on: &str, name: &str, rows: [[&str; 2]; 3]| {
+        let rows = rows.map(|[what, how]| format!("<dt>{what}</dt><dd>{how}</dd>"));
+        let rows = rows.concat();
+        format!("<section class=\"{on}\"><h2>{name}</h2><dl>{rows}</dl></section>")
     };
+    let mouse = if easy {
+        "Left or right click"
+    } else {
+        "Left click: left<br>Right click: right"
+    };
+    let keys = if easy {
+        "<kbd>Space</kbd>"
+    } else {
+        "<kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd><br>left, straight, right"
+    };
+    let touch = if easy {
+        "Tap <b>Hit</b>, or anywhere"
+    } else {
+        "Tap <b>Hit</b>: its left, middle or right aims"
+    };
+    [
+        way(
+            "desktop-only",
+            "Arrow keys + mouse",
+            [
+                ["Move", arrows],
+                ["Hit", mouse],
+                ["Run", "Click: run if possible<br>2 clicks: run"],
+            ],
+        ),
+        way(
+            "desktop-only",
+            "Keyboard only",
+            [
+                ["Move", arrows],
+                ["Hit", keys],
+                ["Run", "Same key: run if possible<br>Twice: run"],
+            ],
+        ),
+        way(
+            "touch-only wide",
+            "How to play",
+            [
+                ["Move", "◀ ▲ ▼ ▶"],
+                ["Hit", touch],
+                ["Run", "Tap: run if possible<br>2 taps: run"],
+            ],
+        ),
+    ]
+    .concat()
+}
+
+/// How to run, at `level`, on the button to.
+fn run_how(level: Difficulty) -> String {
+    let keys = match level {
+        Difficulty::Easy => "<kbd>Space</kbd>",
+        _ => "<kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd>",
+    };
+    format!(
+        "<span><span class=\"desktop-only\">{keys} or click</span>\
+         <span class=\"touch-only\">Tap</span></span><b>Run if possible</b>\
+         <span><span class=\"desktop-only\">Twice</span>\
+         <span class=\"touch-only\">2 taps</span></span><b>Run</b>"
+    )
+}
+
+/// The menu's table of how to hit at `level`, for the other ways to bat.
+fn controls(level: Difficulty, batting: Batting) -> String {
     let rows: &[[&str; 4]] = match (level, batting) {
         (Difficulty::Easy, Batting::Pull) => &[
             ["Keyboard", "<kbd>Space</kbd>", "", ""],
@@ -1008,22 +1079,8 @@ fn controls(level: Difficulty, batting: Batting) -> String {
             ["Face", "Roll your wrist (Medium, Hard)", "", ""],
             ["Keyboard", "<kbd>Space</kbd>", "", ""],
         ],
-        (Difficulty::Easy, Batting::Click) => &[
-            ["Keyboard", "<kbd>Space</kbd>", "", ""],
-            ["Mouse", "Either button", "", ""],
-            ["Mobile", "Hit, left to right", "", ""],
-        ],
-        (_, Batting::Click | Batting::Camera) => &[
-            ["", "Hit towards left", "Straight", "Hit towards right"],
-            [
-                "Keyboard",
-                "<kbd>Q</kbd>",
-                "<kbd>W</kbd> or <kbd>Space</kbd>",
-                "<kbd>E</kbd>",
-            ],
-            ["Mouse", "Click left half", "", "Click right half"],
-            ["Mobile", "Hit, on its left", "Its middle", "On its right"],
-        ],
+        // `ways` tells of these.
+        (_, Batting::Click | Batting::Camera) => &[],
     };
     // Easy has one way to hit, so no header row naming the ways.
     let (cols, head) = if level == Difficulty::Easy || batting == Batting::Phone {
@@ -1031,11 +1088,8 @@ fn controls(level: Difficulty, batting: Batting) -> String {
     } else {
         (4, true)
     };
-    // The Mac app has no phone to speak of, and the iPhone app no table.
-    let app = native::present();
-    let rows = rows.iter().filter(|row| !(app && row[0] == "Mobile"));
     let mut html = String::new();
-    for (i, row) in rows.enumerate() {
+    for (i, row) in rows.iter().enumerate() {
         for (j, cell) in row[..cols].iter().enumerate() {
             let class = match (i, j) {
                 (0, _) if head => "head",
@@ -1059,7 +1113,7 @@ fn keys_hint(level: Difficulty, batting: Batting) -> &'static str {
             "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or flick the mouse"
         }
         (_, Batting::Click | Batting::Camera) => {
-            "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or click left · right"
+            "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or left · right click"
         }
         (_, Batting::Pull) => {
             "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or pull back and let go"
@@ -1136,23 +1190,17 @@ fn listen(app: &Rc<RefCell<App>>) {
                 app.session.batting,
                 Batting::Click | Batting::Phone | Batting::Camera
             ) {
-                let width = document().body().map_or(0, |b| b.client_width());
-                let on_left = e.client_x() * 2 < width;
-                let Some(key) = field_key(e.button(), on_left, app.session.difficulty) else {
-                    return;
+                let at = app.clock.of(&e);
+                let hit = app.session.since_the_hit(at);
+                let i = match field_key(&e, app.session.difficulty) {
+                    Some(key) => hit_or_run(&app.session.phase, hit, key, e.shift_key()),
+                    // A tap still moves on from a replay.
+                    None if e.button() == 0 && app.session.phase != Phase::Ball => Input::Go,
+                    None => return,
                 };
                 e.prevent_default();
                 app.mixer.wake();
-                let input = if app.session.phase == Phase::Ball {
-                    Input::Shot {
-                        key,
-                        soft: e.shift_key(),
-                    }
-                } else {
-                    Input::Go
-                };
-                let at = app.clock.of(&e);
-                app.input_at(input, at);
+                app.input_at(i, at);
                 return;
             }
             if e.button() != 0 {
@@ -1201,10 +1249,11 @@ fn listen(app: &Rc<RefCell<App>>) {
                 let x = f64::from(e.client_x()) - place.left();
                 let across = (x / place.width().max(1.0)).clamp(0.0, 1.0) as f32;
                 let _ = el.set_attribute("style", &format!("--at: {:.0}%", across * 100.0));
-                Input::Shot {
-                    key: Key::guided(across * 2.0 - 1.0, app.session.stance.hand),
-                    soft: false,
-                }
+                let key = match app.session.difficulty {
+                    Difficulty::Easy => Key::Any,
+                    _ => Key::guided(across * 2.0 - 1.0, app.session.stance.hand),
+                };
+                Input::Shot { key, soft: false }
             }
             _ => return,
         };
@@ -1258,7 +1307,7 @@ fn listen(app: &Rc<RefCell<App>>) {
             return;
         }
         e.prevent_default();
-        if e.repeat() && !matches!(i, Input::Nudge(..)) {
+        if e.repeat() && (!matches!(i, Input::Nudge(..)) || app.session.stepping()) {
             return;
         }
         // Escape in play stops it; the paused card offers the way out.
@@ -1280,8 +1329,10 @@ fn listen(app: &Rc<RefCell<App>>) {
 
     // The right button is a stroke, not a menu. An app has no use for the
     // browser's menu anywhere.
+    let a = app.clone();
     let menu = Closure::<dyn FnMut(MouseEvent)>::new(move |e: MouseEvent| {
-        if native::present() || on_stage(&e) {
+        let playing = a.borrow().pausable();
+        if native::present() || playing || on_stage(&e) {
             e.prevent_default();
         }
     });
@@ -1901,9 +1952,12 @@ fn hud(app: &mut App, now: f64) {
     let clicks = matches!(batting, Batting::Click | Batting::Camera);
     // To run takes the place of to hit, once it is hit.
     show("pad", pausable && !paused && !posing && clicks && !done);
-    show("run", running.is_some() && !paused);
+    // Not before a press means it.
+    let runs = running.filter(|_| hit >= Some(KEYS_RUN));
+    show("run", runs.is_some() && !paused);
     if let Some(r) = running {
         put_html(app, "run-words", run_words(r));
+        put_html(app, "run-how", run_how(difficulty));
         if let Some(e) = element("run") {
             let list = e.class_list();
             let _ = list.toggle_with_force("goes", !r.ready);
@@ -1983,6 +2037,14 @@ fn hud(app: &mut App, now: f64) {
         );
     }
     put_html(app, "controls", controls(difficulty, batting));
+    put_html(app, "ways", ways(difficulty));
+    show("how", clicks);
+    show("controls", !clicks);
+    show("help", !clicks);
+    if let Some(e) = element("pad") {
+        let easy = difficulty == Difficulty::Easy;
+        let _ = e.class_list().toggle_with_force("easy", easy);
+    }
     put(app, "tip", tip(difficulty, batting).to_owned());
     put_html(app, "keys-hit", keys_hint(difficulty, batting).to_owned());
     for n in Format::OVERS {
