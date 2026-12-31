@@ -45,6 +45,19 @@ pub struct BatPose {
 }
 
 impl BatPose {
+    /// This, `u` of the way to `to`.
+    pub fn toward(&self, to: &BatPose, u: f32) -> BatPose {
+        BatPose {
+            grip: self.grip.lerp(to.grip, u),
+            along: self
+                .along
+                .normalize_or(Vec3::NEG_Y)
+                .lerp(to.along.normalize_or(Vec3::NEG_Y), u)
+                .normalize_or(to.along),
+            face: self.face.lerp(to.face, u).normalize_or(to.face),
+        }
+    }
+
     /// The frame (across, along, face): right-handed and orthonormal.
     fn frame(&self) -> [Vec3; 3] {
         let along = self.along.normalize_or(Vec3::NEG_Y);

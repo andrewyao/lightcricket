@@ -7,7 +7,7 @@
 //
 // `only` picks runs whose name matches it, such as "upright-.*-pull". With
 // STRIP=1 each run is a strip of frames from the press on, a tenth of a second
-// apart, to see how the camera moves. NOTCH=1 stands in for a phone's notch
+// apart, to see how the camera moves; LENGTH is its seconds. NOTCH=1 stands in for a phone's notch
 // and home bar. Needs Google Chrome.
 //
 // The page's clock, its frames and its dice are driven from here, so a ball
@@ -22,6 +22,8 @@ const DIST = path.resolve(process.argv[2]);
 const OUT = path.resolve(process.argv[3]);
 const ONLY = new RegExp(process.argv[4] ?? ".");
 const STRIP = process.env.STRIP === "1";
+// Seconds of it.
+const LENGTH = Number(process.env.LENGTH ?? 1.4);
 const NOTCH = process.env.NOTCH === "1";
 // How many balls are played at once.
 const PAGES = Number(process.env.PAGES ?? 6);
@@ -40,14 +42,17 @@ const INSETS = {
 
 // Each shot: the first ball, on Easy, of the game that `seed` starts, pressed
 // `off` seconds from the best moment, and what the game says of it. Either
-// hand plays it the same way.
+// hand plays it the same way. `calls` runs are called, each as soon as it can
+// be.
 const SHOTS = {
-  drive: { seed: 13, off: 0.05, says: "Cover drive, middled", ends: "FOUR!" },
+  drive: { seed: 157, off: 0.05, says: "Square drive, middled", ends: "FOUR!" },
   pull: { seed: 62, off: 0, says: "Pull, middled", ends: "SIX!" },
-  cut: { seed: 7, off: 0.05, says: "Square cut, middled", ends: "FOUR!" },
+  cut: { seed: 20, off: 0.05, says: "Square cut, middled", ends: "FOUR!" },
   six: { seed: 32, off: 0, says: "Straight drive, middled", ends: "SIX!" },
   defend: { seed: 32, off: 0, soft: true, says: "soft Straight drive, middled", ends: "Dot ball" },
   miss: { seed: 95, off: -0.42, says: "Off drive, beaten", ends: "Dot ball" },
+  runs: { seed: 83, off: 0.1, calls: 2, says: "Square drive", ends: "2 runs" },
+  runout: { seed: 39, off: 0.05, calls: 1, says: "Square drive", ends: "OUT! Run out" },
 };
 
 const FRAME = 1 / 60;
@@ -93,8 +98,14 @@ function puppet({ seed, saved }) {
     // The game tells its app when the bat meets the ball. Only once it has
     // started, or it would take the page for the app.
     listen: () => (window.webkit = { messageHandlers: { cricket: { postMessage: (m) => told.push(m) } } }),
+    calls: 0,
     step(dt) {
       now += dt * 1000;
+      const run = document.getElementById("run");
+      if (this.calls && !run.classList.contains("hidden") && !run.classList.contains("wait")) {
+        this.calls -= 1;
+        this.key("Enter");
+      }
       const due = frames;
       frames = [];
       for (const f of due) f(now);
@@ -113,14 +124,14 @@ function puppet({ seed, saved }) {
     text: (id) => (window.puppet.hidden(id) ? "" : document.getElementById(id).textContent),
     marker: () => parseFloat(document.getElementById("meter-mark").style.top),
     met: () => told.some((m) => m.startsWith("bat ")),
-    press: (soft) =>
-      window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", shiftKey: soft, bubbles: true })),
+    key: (code, shiftKey = false) =>
+      window.dispatchEvent(new KeyboardEvent("keydown", { code, key: code === "Space" ? " " : code, shiftKey, bubbles: true })),
   };
 }
 
 async function shoot(run) {
   const { screen, hand, view, shot, name } = run;
-  const { seed, off, soft = false, says, ends } = SHOTS[shot];
+  const { seed, off, soft = false, calls = 0, says, ends } = SHOTS[shot];
   const context = await browser.newContext({ ...SCREENS[screen], reducedMotion: MOTION });
   const page = await context.newPage();
   const errors = [];
@@ -159,12 +170,12 @@ async function shoot(run) {
   await go(FRAME, `p.marker() >= ${CENTRE + (off - FRAME) * RUNS}`, 3);
   await go(0.002, `p.marker() >= ${CENTRE + off * RUNS}`, 0.1);
   if (!STRIP) await snap("2-backswing");
-  await page.evaluate((soft) => window.puppet.press(soft), soft);
+  await page.evaluate(([soft, calls]) => ((window.puppet.calls = calls), window.puppet.key("Space", soft)), [soft, calls]);
   if (shot === "miss") await wait(REACHES - off);
   else if (!(await go(0.002, "p.met()", 0.4))) throw new Error(`${name}: never met`);
   const met = (await seconds()) - released;
   if (STRIP) {
-    for (let i = 0; i <= 14; i++) {
+    for (let i = 0; i <= LENGTH * 10; i++) {
       await snap(`${(i / 10).toFixed(1)}s`);
       await wait(0.1);
     }

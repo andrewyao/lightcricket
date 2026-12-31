@@ -48,6 +48,8 @@ pub enum Input {
     Repose,
     /// Space or Enter: start, skip the replay, carry on.
     Go,
+    /// Enter or the button, with the ball hit: run, or run one more.
+    Run,
     /// Quit to the menu.
     Back,
     Difficulty(Difficulty),
@@ -171,6 +173,15 @@ pub enum Coach {
     Swing,
 }
 
+/// A run there for the calling.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    /// How many have been called.
+    pub called: usize,
+    /// Whether another can be yet: not until the batters have crossed.
+    pub ready: bool,
+}
+
 /// Something to hear, or on the iPhone to feel.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Sound {
@@ -247,6 +258,8 @@ pub struct Session {
     pub release: f64,
     pub shot: Option<Shot>,
     pub played: Option<Played>,
+    /// When each run was called, by ball time.
+    calls: Vec<f32>,
     pub phase: Phase,
     pub eyes: Eyes,
     pub person: Person,
@@ -303,6 +316,7 @@ impl Session {
             release: 0.0,
             shot: None,
             played: None,
+            calls: Vec::new(),
             phase: Phase::Menu,
             eyes: Eyes::new(),
             person: Person::default(),
@@ -477,6 +491,7 @@ impl Session {
         self.played = None;
         self.eyes = Eyes::new();
         self.backlift = Backlift::Timed;
+        self.calls.clear();
         self.held.clear();
         self.passing = None;
         self.heard = f32::NEG_INFINITY;
@@ -567,6 +582,12 @@ impl Session {
             (Phase::Ball, Input::Stand(across, forward)) if self.played.is_none() => {
                 self.step_to.stand(across, forward);
             }
+            (Phase::Ball, Input::Run) if self.running(now).is_some_and(|r| r.ready) => {
+                self.calls.push(t);
+                if let Some(played) = &mut self.played {
+                    self.innings.call(played, &self.calls);
+                }
+            }
             (Phase::Ball, Input::Shot { key, soft }) => {
                 self.shoot(key, soft, Manner::FULL, t + self.ahead(), now);
             }
@@ -616,6 +637,7 @@ impl Session {
         let played = innings.play(&self.delivery, self.stance, Some(shot));
         if played.bat.is_some_and(|at| told <= at + STILL) {
             self.innings = innings;
+            self.calls.clear();
             self.shot = Some(shot);
             self.played = Some(played);
         }
@@ -649,6 +671,19 @@ impl Session {
             played.path = seen.path;
         }
         self.played = Some(played);
+    }
+
+    /// Whether there is a run to call: from the hit until the ball is caught,
+    /// over the rope or back at the stumps.
+    pub fn running(&self, now: f64) -> Option<Running> {
+        let t = self.ball_time(now);
+        let played = self.played.as_ref()?;
+        let (hit, live) = (played.bat?, played.live?);
+        let there = self.phase == Phase::Ball && self.format.running && (hit..live).contains(&t);
+        there.then(|| Running {
+            called: played.legs.len(),
+            ready: played.legs.last().is_none_or(|l| t >= l.halfway()),
+        })
     }
 
     /// The ball as it is seen to go: as it was played, or on its way past a
@@ -822,7 +857,7 @@ impl Session {
         if now(p.pads) {
             out.push(Sound::Pads);
         }
-        if now(p.stumps) {
+        if now(p.stumps) || now(p.run_out_at().map(|(at, _)| at)) {
             out.push(Sound::Stumps);
         }
         if now(Some(p.dead - 0.4)) {
@@ -1146,6 +1181,82 @@ mod tests {
     use game::stance::FORWARD_RANGE;
 
     use super::*;
+
+    /// A ball the field stops, hit and ready to be run on, and when it was hit.
+    fn hit_into_the_field(seed: u64) -> Option<(Session, f64)> {
+        let mut s = Session::new(seed);
+        s.input(Input::Go, 0.0);
+        let (at, _) = game::shot::ideal(&s.delivery.flight, &s.stance)?;
+        let now = s.release + f64::from(at) + 0.05;
+        s.tick(now);
+        let soft = false;
+        s.input(
+            Input::Shot {
+                key: Key::Any,
+                soft,
+            },
+            now,
+        );
+        let played = s.played.as_ref()?;
+        let hit = s.release + f64::from(played.bat?);
+        (played.throw?.arrives > played.bat? + 3.8).then_some((s, hit))
+    }
+
+    #[test]
+    fn a_run_is_scored_only_if_called_and_only_once_the_ball_is_dead() {
+        let mut tried = 0;
+        for seed in 0..120 {
+            let Some((s, hit)) = hit_into_the_field(seed) else {
+                continue;
+            };
+            tried += 1;
+            for calls in [0, 1] {
+                let mut s = s.clone();
+                assert_eq!(
+                    s.running(hit - 0.01),
+                    None,
+                    "nothing to run on before it is hit"
+                );
+                for _ in 0..calls {
+                    s.input(Input::Run, hit + 0.3);
+                    // Pressed again at once, before they have crossed.
+                    s.input(Input::Run, hit + 0.4);
+                }
+                let dead = s.release + f64::from(s.played.as_ref().unwrap().dead);
+                assert_eq!(s.scoreboard(dead - 0.05).runs, 0, "seed {seed}");
+                assert_eq!(s.scoreboard(dead + 0.05).runs, calls, "seed {seed}");
+                // Too late.
+                assert_eq!(s.running(dead), None);
+                s.input(Input::Run, dead + 0.1);
+                assert_eq!(s.phase, Phase::Ball);
+                assert_eq!(s.scoreboard(dead + 0.2).runs, calls);
+            }
+        }
+        assert!(tried > 5, "{tried}");
+    }
+
+    #[test]
+    fn running_until_the_throw_beats_them_is_out_with_the_runs_before_it() {
+        let mut outs = 0;
+        for seed in 0..60 {
+            let Some((mut s, hit)) = hit_into_the_field(seed) else {
+                continue;
+            };
+            for i in 0..200 {
+                s.input(Input::Run, hit + 0.3 + f64::from(i) * 0.1);
+            }
+            let p = s.played.clone().unwrap();
+            let dead = s.release + f64::from(p.dead);
+            let board = s.scoreboard(dead + 0.05);
+            assert_eq!(board.runs, p.outcome.runs());
+            if let Outcome::Out(Dismissal::RunOut { runs }) = p.outcome {
+                outs += 1;
+                assert_eq!(usize::from(runs) + 1, p.legs.len());
+                assert_eq!(board.wickets, 1);
+            }
+        }
+        assert!(outs > 2, "{outs}");
+    }
 
     #[test]
     fn steps_ease_into_position_and_stop_when_a_shot_is_played() {

@@ -15,7 +15,6 @@ use game::ground::{
 };
 
 use crate::board;
-use crate::kit::wicket;
 
 const GRASS: [f32; 3] = [0.295, 0.455, 0.185];
 const CLAY: [f32; 3] = [0.695, 0.571, 0.413];
@@ -52,7 +51,6 @@ pub fn stadium() -> Vec<Instance> {
         )
         .with_surface(surface::PITCH),
     );
-    out.extend(wicket(PITCH, None));
     // The rope, in short straight lengths.
     let rope_bits = 160;
     for i in 0..rope_bits {

@@ -31,6 +31,13 @@ const AERIAL: f32 = 12.0;
 /// Closer to straight than this, in radians, a hit is on neither side.
 const STRAIGHT: f32 = 0.2;
 
+/// How soon a batter calls a run after the hit, and what they leave to spare
+/// of the throw: as a person would, not always right.
+fn calling(rng: &mut Rng) -> (f32, f32) {
+    let react = (0.6 + normal(rng) * 0.15).max(0.3);
+    (react, 0.4 + normal(rng) * 0.35)
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let balls: usize = args.next().and_then(|n| n.parse().ok()).unwrap_or(3000);
@@ -104,7 +111,8 @@ fn main() {
             late += u32::from(off > tolerance.sweet);
             too_late += u32::from(off > late_window(&d.flight, &stance, stroke, tolerance.window));
         }
-        let p = inn.play(&d, stance, shot);
+        let calls = calling(&mut rng);
+        let p = inn.play_carefully(&d, stance, shot, calls);
         if p.outcome == Outcome::Six {
             sixes[usize::from(!p.stroked.is_some_and(|s| s.perfect))] += 1;
         }
@@ -262,7 +270,10 @@ fn main() {
                 soft: false,
                 pressed: (at + normal(&mut rng) * jitter).max(soonest),
             });
-            inn.play(&d, stance, shot);
+            {
+                let calls = calling(&mut rng);
+                inn.play_carefully(&d, stance, shot, calls);
+            }
         }
         won += u32::from(inn.runs >= target);
         scores.push(inn.runs);
@@ -318,7 +329,8 @@ fn sides(difficulty: Difficulty, balls: usize, jitter: f32) {
                 soft: false,
                 pressed: at + late + normal(&mut rng) * jitter,
             });
-            let p = inn.play(&d, stance, shot);
+            let calls = calling(&mut rng);
+            let p = inn.play_carefully(&d, stance, shot, calls);
             runs += u32::from(p.outcome.runs());
             outs += u32::from(matches!(p.outcome, Outcome::Out(_)));
             let Some(s) = p.stroked else { continue };

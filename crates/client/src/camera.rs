@@ -8,7 +8,8 @@ use lightrender::View;
 use lightrender::camera::NEAR;
 
 use game::ground::{self, MID};
-use game::play::Played;
+use game::play::{Outcome, Played};
+use game::running::{End, Throw};
 use game::stance::Stance;
 
 /// A view from `eye` at `target` with a vertical field of `fov` degrees.
@@ -132,6 +133,8 @@ pub enum Angle {
     Chase,
     /// Low, square of the wicket, close on the stumps and pads.
     SideOn,
+    /// Square of the stumps a throw comes in to.
+    ThrowIn,
 }
 
 /// One cut of the replay: the stretch of ball time it shows, and how
@@ -169,7 +172,8 @@ pub fn cuts(played: &Played) -> Vec<Cut> {
         let to = near.max(played.stumps.unwrap_or(near)) + 0.9;
         (near - 0.3, Some((Angle::SideOn, to, SLOW)))
     } else if played.bat.is_some() {
-        (near + 0.35, Some((Angle::Chase, played.dead, 1.0)))
+        let to = run_out(played).map_or(played.dead, |throw| throw.released);
+        (near + 0.35, Some((Angle::Chase, to, 1.0)))
     } else {
         (near + 0.35, None)
     };
@@ -185,7 +189,22 @@ pub fn cuts(played: &Played) -> Vec<Cut> {
         to,
         speed,
     });
-    [Some(first), second].into_iter().flatten().collect()
+    let third = run_out(played).map(|throw| Cut {
+        angle: Angle::ThrowIn,
+        from: throw.released,
+        to: played.dead,
+        speed: SLOW,
+    });
+    [Some(first), second, third].into_iter().flatten().collect()
+}
+
+/// The throw that ran a batter out, if one did.
+fn run_out(played: &Played) -> Option<Throw> {
+    let out = matches!(
+        played.outcome,
+        Outcome::Out(game::umpire::Dismissal::RunOut { .. })
+    );
+    played.throw.filter(|_| out)
 }
 
 pub fn length(cuts: &[Cut]) -> f32 {
@@ -228,6 +247,10 @@ pub fn replay(angle: Angle, played: &Played, t: f32, ball: Vec3, still: bool, as
                 fov.to_degrees().max(22.0),
             )
         }
+        Angle::ThrowIn => match &played.throw {
+            Some(throw) => at_the_stumps(throw, aspect),
+            None => Shot::of(played).view(1.0, ball, aspect),
+        },
         Angle::Chase => match with_the_ball(played, t, ball, aspect) {
             Some(view) if !still => view,
             _ => Shot::of(played).view(1.0, ball, aspect),
@@ -311,6 +334,32 @@ pub fn with_the_ball(played: &Played, t: f32, ball: Vec3, aspect: f32) -> Option
         + off.clamp_length_max(ground::ROPE - WITH_INSIDE)
         + Vec3::Y * (WITH_UP + WITH_RISE * steady.y);
     Some(lens(eye, ball, aspect, WITH_FOV))
+}
+
+/// How far square of the stumps a throw is watched from, how high, and how
+/// wide.
+const SQUARE_OFF: f32 = 9.5;
+const SQUARE_UP: f32 = 2.3;
+const SQUARE_FOV: f32 = 36.0;
+
+/// Square of the stumps `throw` comes in to, on the far side from it, with
+/// the crease and the last few strides to it in the picture.
+fn at_the_stumps(throw: &Throw, aspect: f32) -> View {
+    let side = if throw.from.x > 0.0 { -1.0 } else { 1.0 };
+    let up_the_pitch = if throw.end == End::Striker { 1.0 } else { -1.0 };
+    let look = Vec3::new(0.0, 0.8, throw.end.z() + up_the_pitch * 1.7);
+    // Turned on its side a picture is as wide as it was high.
+    let fov = SQUARE_FOV * (1.2 / aspect).clamp(1.0, 1.9);
+    let eye = look.with_y(SQUARE_UP) + Vec3::X * side * SQUARE_OFF;
+    lens(eye, look, aspect, fov)
+}
+
+/// What a throw is watched from, once it is let go, if somebody is running
+/// or the ball had gone out of the infield.
+pub fn throw_in(played: &Played, t: f32, aspect: f32) -> Option<View> {
+    let throw = played.throw.filter(|throw| t >= throw.released)?;
+    let runs = played.legs.last().is_some_and(|l| l.end > throw.released);
+    (runs || leaves_the_infield(played).is_some()).then(|| at_the_stumps(&throw, aspect))
 }
 
 impl Shot {

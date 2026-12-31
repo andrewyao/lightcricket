@@ -6,8 +6,9 @@ use glam::Vec3;
 use crate::ball::{Ball, DT, Flight};
 use crate::delivery::Delivery;
 use crate::difficulty::Difficulty;
-use crate::fielding::{self, Chase, Fate};
+use crate::fielding::{self, Chase, Fate, Role};
 use crate::rand::Rng;
+use crate::running::{self, Aim, End, Leg, Throw};
 use crate::shot::{self, Shot, Stroked};
 use crate::stance::Stance;
 use crate::umpire::{self, Dismissal};
@@ -27,6 +28,7 @@ impl Outcome {
             Outcome::Runs(n) => u16::from(n),
             Outcome::Four => 4,
             Outcome::Six => 6,
+            Outcome::Out(Dismissal::RunOut { runs }) => u16::from(runs),
             Outcome::Dot | Outcome::Out(_) => 0,
         }
     }
@@ -49,12 +51,51 @@ pub struct Played {
     pub chase: Option<Chase>,
     /// Who put a chance down.
     pub dropped: Vec<usize>,
+    /// Until when a run can be called, for a ball off the bat: it is caught
+    /// then, over the rope, or back at the stumps.
+    pub live: Option<f32>,
+    /// How it came back from the field.
+    pub throw: Option<Throw>,
+    /// The runs the batters set off on.
+    pub legs: Vec<Leg>,
     /// When the ball is dead.
     pub dead: f32,
 }
 
+impl Played {
+    /// The ball as it goes with runs called at these times, in order: the
+    /// same ball, whatever was called before.
+    pub fn call(&mut self, calls: &[f32]) {
+        let Some(live) = self.live else { return };
+        let Some(throw) = &self.throw else {
+            // A catch or a boundary, whatever they run.
+            self.legs = running::legs(live, calls);
+            return;
+        };
+        let ran = running::ran(throw, calls);
+        self.outcome = match (ran.out, ran.runs) {
+            (true, runs) => Outcome::Out(Dismissal::RunOut { runs }),
+            (false, 0) => Outcome::Dot,
+            (false, runs) => Outcome::Runs(runs),
+        };
+        self.dead = ran.dead + if ran.out { LINGER } else { SETTLE };
+        self.legs = ran.legs;
+    }
+
+    /// When a throw puts a wicket down, and at which end: a direct hit
+    /// always does, the keeper or bowler only to run somebody out.
+    pub fn run_out_at(&self) -> Option<(f32, End)> {
+        let throw = self.throw.filter(|t| {
+            t.aim == Aim::Direct || matches!(self.outcome, Outcome::Out(Dismissal::RunOut { .. }))
+        })?;
+        Some((throw.done(), throw.end))
+    }
+}
+
 /// How long a dead ball lingers on screen before the replay.
 const LINGER: f32 = 0.6;
+/// And one that is back, with nobody out.
+const SETTLE: f32 = 0.2;
 
 /// The longest a six is watched past the rope before it is called.
 const SIX_WAIT: f32 = 3.0;
@@ -88,6 +129,9 @@ pub fn play(
         outcome: Outcome::Dot,
         chase: None,
         dropped: Vec::new(),
+        live: None,
+        throw: None,
+        legs: Vec::new(),
         dead: flight.end(),
     };
     match (hit, pads) {
@@ -123,9 +167,23 @@ pub fn play(
                     (Outcome::Six, (lands + 0.3).clamp(at + 1.0, at + SIX_WAIT))
                 }
                 Fate::Boundary { six: false, at } => (Outcome::Four, at + 1.0),
-                Fate::Fielded { runs: 0, at, .. } => (Outcome::Dot, at),
-                Fate::Fielded { runs, at, .. } => (Outcome::Runs(runs), at),
+                Fate::Fielded { at, .. } => (Outcome::Dot, at),
             };
+            if let Fate::Fielded { by, at, moved } = fate {
+                let over = match fielders[by].role {
+                    Role::Keeper => Some(End::Striker),
+                    Role::Bowler => Some(End::Bowler),
+                    _ => None,
+                };
+                let skill = difficulty.fielding();
+                let skill = (skill.pace, skill.hands);
+                played.throw = Some(running::throw_in(off.at(at), at, moved, over, skill, rng));
+            }
+            played.live = Some(match (fate, &played.throw) {
+                (_, Some(throw)) => throw.done(),
+                (Fate::Caught { at, .. } | Fate::Boundary { at, .. }, _) => at,
+                _ => end,
+            });
             played.outcome = outcome;
             // A caught or fielded ball stays in the hand.
             let held = match fate {
@@ -146,6 +204,7 @@ pub fn play(
             };
             played.path = flight.then(hit.at, held);
             played.dead = end + LINGER;
+            played.call(&[]);
         }
         (_, Some(t)) => {
             played.pads = Some(t);
@@ -254,6 +313,45 @@ mod tests {
             &mut Rng::new(1),
         );
         assert_eq!(p.outcome, Outcome::Out(Dismissal::Lbw));
+    }
+
+    #[test]
+    fn a_boundary_or_a_catch_stands_whatever_was_run_and_calling_never_draws_again() {
+        let stance = Stance::new(Hand::Right);
+        let (mut fielded, mut other) = (0, 0);
+        for seed in 0..60 {
+            let d = ball_at(-0.12, 3.0, 132.0);
+            let shot = press(&d, &stance, Key::Right, false, 0.03);
+            let first = play(
+                &d,
+                stance,
+                Some(shot),
+                Difficulty::Hard,
+                &mut Rng::new(seed),
+            );
+            let (Some(hit), Some(live)) = (first.bat, first.live) else {
+                continue;
+            };
+            let mut p = first.clone();
+            for calls in [
+                vec![hit + 0.5],
+                vec![hit + 0.5, hit + 2.5],
+                vec![live - 0.1],
+                vec![],
+            ] {
+                p.call(&calls);
+                assert_eq!(p.throw, first.throw);
+                if first.throw.is_none() {
+                    assert_eq!(p.outcome, first.outcome);
+                    assert_eq!(p.dead, first.dead);
+                    other += 1;
+                } else {
+                    fielded += 1;
+                }
+            }
+            assert_eq!(p, first, "with no calls it is as it was");
+        }
+        assert!(fielded > 0 && other > 0, "{fielded} {other}");
     }
 
     #[test]

@@ -60,6 +60,14 @@
       #map .fielder { fill: #fff; stroke: #10241a; stroke-width: 0.8; }
       #map .bat { fill: var(--gold); stroke: #10241a; stroke-width: 0.8; }
       #map .ball { fill: #ff4a36; stroke: #fff; stroke-width: 0.8; }
+      /* To run, once the ball is hit: big, and where the thumb is. */
+      #run { position: fixed; left: 50%; bottom: calc(76px + var(--bottom)); transform: translateX(-50%); z-index: 4; min-width: 220px; padding: 16px 30px; border: none; border-radius: 16px; background: var(--gold); color: #1b1606; font-size: 26px; font-weight: 900; touch-action: none; box-shadow: 0 4px 18px rgba(0,0,0,0.4); }
+      #run kbd { margin-left: 8px; background: rgba(0,0,0,0.14); border-color: rgba(0,0,0,0.3); color: #1b1606; vertical-align: 3px; }
+      #run:active { transform: translateX(-50%) scale(0.97); }
+      #run.wait { background: var(--panel); color: var(--ink); }
+      #run.wait kbd { visibility: hidden; }
+      body.touch #run { left: 8px; right: 8px; bottom: calc(96px + var(--bottom)); transform: none; min-height: calc(30vh - 96px); }
+      @media (max-height: 480px) { body.touch #run { bottom: calc(92px + var(--bottom)); left: 25%; right: 25%; min-height: 60px; } }
       #replay-tag { position: fixed; right: 14px; bottom: 30px; color: var(--red); font-weight: 900; letter-spacing: 0.2em; }
       #replay-tag::before { content: "● "; }
       #meter { position: fixed; left: calc(50% + min(22vw, 260px)); top: 50%; transform: translateY(-50%); width: 18px; height: min(50vh, 380px); border-radius: 9px; background: rgba(10, 22, 18, 0.55); border: 1px solid rgba(255,255,255,0.35); }
@@ -277,6 +285,7 @@
     <div id="pad" class="hidden">
       <button class="zone" data-key="guide" aria-label="Hit"><span>◀</span><span>Hit</span><span>▶</span></button>
     </div>
+    <button id="run" class="hidden"><span id="run-words">Run</span> <kbd>Enter</kbd></button>
     <div id="drag" class="hidden" aria-hidden="true">
       <svg viewBox="0 0 92 190"><path d="M30 6 Q30 0 36 0 L56 0 Q62 0 62 6 L62 112 L86 112 Q94 112 89 119 L51 184 Q46 192 41 184 L3 119 Q-2 112 6 112 L30 112 Z" /></svg>
     </div>
@@ -388,6 +397,7 @@
       <dl class="help desktop-only">
         <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Step left, right, forward or back</dd>
         <dt>Timing</dt><dd>Hit the greenest part of the band.</dd>
+        <dt><kbd>Enter</kbd></dt><dd>Run, once you have hit it. Again for each run more. Beat the throw!</dd>
       </dl>
       <p id="tip" class="touch-only"></p>
       <button id="play" class="go">Play <kbd>Space</kbd></button>

@@ -6,6 +6,7 @@ use lightrender::{Grade, Instance, Placed, SceneDraw, Veil, View};
 
 use game::delivery::Delivery;
 use game::play::Played;
+use game::running::End;
 use game::shot::{self, Shot, Stroke};
 use game::stance::Stance;
 
@@ -74,7 +75,15 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
             let x = m.played.map_or(0.0, |p| p.path.at(s).x);
             (m.t - s, x)
         });
-    instances.extend(wicket(0.0, broken));
+    // A throw comes at them from any side; near enough, straight on.
+    let run_out = m
+        .played
+        .and_then(Played::run_out_at)
+        .filter(|&(at, _)| m.t >= at)
+        .map(|(at, end)| (end, (m.t - at, 0.0)));
+    let down = |end| run_out.filter(|&(e, _)| e == end).map(|(_, b)| b);
+    instances.extend(wicket(End::Striker.z(), broken.or(down(End::Striker))));
+    instances.extend(wicket(End::Bowler.z(), down(End::Bowler)));
     let path = m.played.map_or(&m.delivery.flight, |p| &p.path);
     let held = if m.t < 0.0 {
         Some(people::ball_in_hand(m.delivery.bowler, m.t))
@@ -105,19 +114,27 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         veils = trail(|t| path.at(t), m.t, path.vel(m.t), streak);
     }
     instances.push(leather);
-    let (pose, body) = swung(m, m.first_person);
-    instances.extend(bat(&pose));
-
+    let (mut pose, body) = swung(m, m.first_person);
     let mut figures = people::others(m.delivery, m.played, m.sides, m.t);
     let mut models = Vec::new();
     instances.extend(people::carried(&figures, Some(0), &mut models));
-    let striker = if m.first_person {
+    let mut striker = if m.first_person {
         people::batter_within(&m.stance, &pose, &body)
     } else {
         people::batter(&m.stance, &pose, &body)
     };
+    let mut gloves = None;
+    if let Some((run, since)) = running(m, &striker) {
+        // One hand comes off the bat as they go.
+        if let Some(carried) = people::bat_carried(&run) {
+            pose = pose.toward(&carried, (since / LETS_GO).min(1.0));
+            gloves = (since > LETS_GO).then(|| people::gloves_carrying(&run, &pose));
+        }
+        striker = run;
+    }
     let striker = people::dressed(striker, m.sides.batting.strip());
-    let gloves = people::grip(&striker, &pose, m.stance.hand);
+    let gloves = gloves.unwrap_or_else(|| people::grip(&striker, &pose, m.stance.hand));
+    instances.extend(bat(&pose));
     people::cuffs(&mut instances, &striker, &gloves);
     models.extend(gloves);
     figures.push(striker);
@@ -130,6 +147,17 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         seconds,
         ball: at,
     }
+}
+
+/// Seconds a batter setting off keeps both hands on the bat.
+const LETS_GO: f32 = 0.3;
+
+/// The striker at `m` if they are running, having set off from `was`, and for
+/// how long.
+fn running(m: &Moment, was: &Figure) -> Option<(Figure, f32)> {
+    let played = m.played?;
+    let run = people::striker_running(played, m.t, was)?;
+    Some((run, m.t - played.legs.first()?.start))
 }
 
 /// How many times its size a hit ball is drawn, and the seconds off the bat
@@ -374,16 +402,26 @@ pub fn build(
                 sides: session.sides,
             };
             let hit = off_the_bat(&m);
-            if session.person == Person::Third {
+            let outside = Moment {
+                first_person: false,
+                ..m
+            };
+            if let Some((p, _)) = hit.filter(|_| !session.still) {
+                let view = camera::throw_in(p, t, aspect)
+                    .or_else(|| camera::with_the_ball(p, t, seen(&m), aspect));
+                if let Some(view) = view {
+                    return (view, scene(ground, &outside, seconds));
+                }
+            }
+            // Someone running is seen from behind the stumps they left.
+            let runs = m
+                .played
+                .is_some_and(|p| p.legs.iter().any(|l| t >= l.start));
+            if session.person == Person::Third || runs {
                 return (
                     camera::from_behind(hit, seen(&m), session.still, aspect),
-                    scene(ground, &m, seconds),
+                    scene(ground, &outside, seconds),
                 );
-            }
-            if let Some((p, _)) = hit.filter(|_| !session.still)
-                && let Some(view) = camera::with_the_ball(p, t, seen(&m), aspect)
-            {
-                return (view, scene(ground, &m, seconds));
             }
             match hit {
                 // For less motion the head stays down, then is up at once.
@@ -477,8 +515,8 @@ mod tests {
 
     /// The ball as `s` draws it: its middle, and how far it reaches from it.
     fn drawn(s: &Scene) -> (Vec3, f32) {
-        // After the wicket's five pieces.
-        let m = s.instances[5].model;
+        // After the two wickets' five pieces each.
+        let m = s.instances[10].model;
         (m.w_axis.truncate(), m.x_axis.length() / 2.0)
     }
 
@@ -856,8 +894,7 @@ mod tests {
                 for (k, (a, b)) in a.figures[..n].iter().zip(&b.figures).enumerate() {
                     assert!(moved(a, b) < 0.5, "{why}: {k} jumps {}", moved(a, b));
                 }
-                // After the wicket's five pieces.
-                let [a, b] = [a, b].map(|s| s.instances[5].model.w_axis.truncate());
+                let [a, b] = [a, b].map(|s| drawn(s).0);
                 assert!(a.distance(b) < 0.9, "{why}: the ball jumps {a} to {b}");
             }
         }

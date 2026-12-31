@@ -1,5 +1,4 @@
-//! The field: who stands where, who catches it, who stops it, and the
-//! runs the batters take meanwhile.
+//! The field: who stands where, who catches it, and who stops it.
 
 use glam::{Vec2, Vec3};
 
@@ -494,26 +493,13 @@ pub enum Fate {
         six: bool,
         at: f32,
     },
-    /// Stopped by a fielder at `at`; the batters ran `runs` meanwhile.
+    /// Stopped at `at` by a fielder who went `moved` metres for it.
     Fielded {
         by: usize,
         at: f32,
-        runs: u8,
+        moved: f32,
     },
 }
-
-/// Seconds per run, and the start the batters have: the non-striker is
-/// backing up as the ball is hit.
-const RUN: f32 = 3.0;
-/// The first run, from a standing start, takes this long.
-const FIRST_RUN: f32 = 3.6;
-const START: f32 = 0.2;
-/// Metres a second the throw comes in at, and the seconds to gather it,
-/// throw, and break the wicket.
-const THROW: f32 = 28.0;
-const GATHER: f32 = 0.5;
-const GATHER_PER_METRE: f32 = 0.06;
-const GATHER_MOST: f32 = 1.4;
 
 /// The fate of the ball flying `flight` off the bat at `hit`, and who
 /// went after it. `dropped` hears of each chance put down.
@@ -594,7 +580,14 @@ pub fn field(
                 .min_by(|a, b| need(a.1, p, 0.8).total_cmp(&need(b.1, p, 0.8)));
             if let Some((k, _)) = stop {
                 let moved = Vec2::new(p.x, p.z).distance(fielders[k].at);
-                return (fielded(k, p, since, t, moved), chase(k, p, t));
+                return (
+                    Fate::Fielded {
+                        by: k,
+                        at: t,
+                        moved,
+                    },
+                    chase(k, p, t),
+                );
             }
         }
     }
@@ -611,34 +604,21 @@ pub fn field(
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .expect("there are fielders");
     let moved = Vec2::new(p.x, p.z).distance(fielders[k].at);
-    (fielded(k, p, t - hit, t, moved), chase(k, p, t))
-}
-
-/// The ball picked up at `p`, `since` seconds after it was hit, by a
-/// fielder who `moved` metres to it: how many the batters ran before the
-/// throw came in. One straight at a fielder is taken cleanly and thrown
-/// at once; one they ran or dived for, less so.
-fn fielded(by: usize, p: Vec3, since: f32, at: f32, moved: f32) -> Fate {
-    let to_stumps = Vec2::new(p.x, p.z)
-        .distance(Vec2::ZERO)
-        .min(Vec2::new(p.x, p.z).distance(Vec2::new(0.0, PITCH)));
-    let gather = (GATHER + GATHER_PER_METRE * moved).min(GATHER_MOST);
-    let total = since + gather + to_stumps / THROW;
-    Fate::Fielded {
-        by,
-        at,
-        runs: if total + START < FIRST_RUN {
-            0
-        } else {
-            (1.0 + ((total + START - FIRST_RUN) / RUN).floor()).min(3.0) as u8
+    (
+        Fate::Fielded {
+            by: k,
+            at: t,
+            moved,
         },
-    }
+        chase(k, p, t),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ball::Ball;
+    use crate::running;
 
     fn off_the_bat(vel: Vec3) -> Flight {
         let ball = Ball {
@@ -720,18 +700,17 @@ mod tests {
     #[test]
     fn a_push_into_the_ring_is_a_single_at_most_and_the_deep_gives_more() {
         let field_ = placings(Bowler::Pace, Hand::Right);
-        let runs = |vel: Vec3| match field(
-            &off_the_bat(vel),
-            1.0,
-            &field_,
-            Skill::BEST,
-            &mut Rng::new(1),
-            |_| {},
-        )
-        .0
-        {
-            Fate::Fielded { runs, .. } => runs,
-            other => panic!("{other:?}"),
+        let runs = |vel: Vec3| {
+            let flight = off_the_bat(vel);
+            let rng = &mut Rng::new(1);
+            match field(&flight, 1.0, &field_, Skill::BEST, rng, |_| {}).0 {
+                Fate::Fielded { at, moved, .. } => {
+                    let p = flight.at(at);
+                    let throw = running::throw_in(p, at, moved, None, (1.0, 1.0), rng);
+                    running::careful(&throw, 1.0, 0.4, 0.0).len()
+                }
+                other => panic!("{other:?}"),
+            }
         };
         assert!(runs(Vec3::new(-2.0, -0.5, 3.0)) <= 1);
         // Straight at mid-off, hard: a quick single at most.

@@ -24,7 +24,7 @@ use client::push::{Push, Swing};
 use client::record::Recording;
 use client::saved::{self, Bests};
 use client::session::{
-    Batting, CENTRE, Coach, Hint, Input, Person, Phase, Players, Session, Sound,
+    Batting, CENTRE, Coach, Hint, Input, Person, Phase, Players, Running, Session, Sound,
 };
 use game::difficulty::Difficulty;
 use game::innings::Format;
@@ -924,6 +924,10 @@ fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase) -> Option<Input> {
             soft: e.shift_key(),
         });
     }
+    // Space hits; Enter runs, and in play does nothing else.
+    if *phase == Phase::Ball && matches!(code.as_str(), "Enter" | "NumpadEnter") {
+        return Some(Input::Run);
+    }
     match code.as_str() {
         "ArrowLeft" => Some(Input::Nudge(1, 0)),
         "ArrowRight" => Some(Input::Nudge(-1, 0)),
@@ -1049,6 +1053,16 @@ fn keys_hint(level: Difficulty, batting: Batting) -> &'static str {
     }
 }
 
+/// What the button to run says.
+fn run_words(r: Running) -> String {
+    match (r.called, r.ready) {
+        (0, _) => "Run".to_owned(),
+        (n, true) => format!("Run {}", n + 1),
+        (1, false) => "1 run…".to_owned(),
+        (n, false) => format!("{n} runs…"),
+    }
+}
+
 /// The phone menu's one line on how to hit.
 fn tip(level: Difficulty, batting: Batting) -> &'static str {
     match (level, batting) {
@@ -1124,7 +1138,7 @@ fn listen(app: &Rc<RefCell<App>>) {
         let Some(el) = e
             .target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .and_then(|t| t.closest("[data-key], [data-nudge]").ok().flatten())
+            .and_then(|t| t.closest("[data-key], [data-nudge], #run").ok().flatten())
         else {
             return;
         };
@@ -1134,6 +1148,11 @@ fn listen(app: &Rc<RefCell<App>>) {
             return;
         }
         app.mixer.wake();
+        // At once, as the finger or the button goes down.
+        if el.id() == "run" {
+            app.input(Input::Run);
+            return;
+        }
         let i = match (
             el.get_attribute("data-key").as_deref(),
             el.get_attribute("data-nudge").as_deref(),
@@ -1802,6 +1821,7 @@ fn hud(app: &mut App, now: f64) {
     let ([hand, hand2], format, players) = (s.hands, s.format, s.players);
     let (difficulty, batting, person) = (s.difficulty, s.batting, s.person);
     let coach = s.coaching();
+    let running = s.running(now);
     let mine = s.match_sides();
     let pausable = app.pausable();
     let awake = pausable && !paused;
@@ -1838,8 +1858,22 @@ fn hud(app: &mut App, now: f64) {
     }
     show("practice", practice && !paused);
     let clicks = matches!(batting, Batting::Click | Batting::Camera);
-    show("pad", pausable && !paused && !posing && clicks);
-    show("nudges", matches!(phase, Phase::Ball) && !paused);
+    // To run takes the place of to hit, once it is hit.
+    show(
+        "pad",
+        pausable && !paused && !posing && clicks && running.is_none(),
+    );
+    show("run", running.is_some() && !paused);
+    if let Some(r) = running {
+        put_html(app, "run-words", run_words(r));
+        if let Some(e) = element("run") {
+            let _ = e.class_list().toggle_with_force("wait", !r.ready);
+        }
+    }
+    show(
+        "nudges",
+        matches!(phase, Phase::Ball) && !paused && running.is_none(),
+    );
     show(
         "drag",
         matches!(coach, Some(Coach::Drag | Coach::Flick)) && !paused,

@@ -1,4 +1,4 @@
-//! The decisions: bowled, and leg before wicket.
+//! The decisions: bowled, and leg before wicket. Run outs are `running`'s.
 
 use glam::Vec3;
 
@@ -14,6 +14,10 @@ pub enum Dismissal {
     Caught {
         by: usize,
     },
+    /// Going for one more than the `runs` they had made.
+    RunOut {
+        runs: u8,
+    },
 }
 
 impl Dismissal {
@@ -22,6 +26,7 @@ impl Dismissal {
             Dismissal::Bowled => "Bowled",
             Dismissal::Lbw => "LBW",
             Dismissal::Caught { .. } => "Caught",
+            Dismissal::RunOut { .. } => "Run out",
         }
     }
 }

@@ -5,6 +5,7 @@ use crate::difficulty::Difficulty;
 use crate::fielding::{self, Fielder, Plan, Scored};
 use crate::play::{Outcome, Played, play};
 use crate::rand::Rng;
+use crate::running;
 use crate::shot::Shot;
 use crate::stance::{Hand, Stance};
 
@@ -174,11 +175,7 @@ impl Innings {
 
     /// Plays `delivery` and scores it.
     pub fn play(&mut self, delivery: &Delivery, stance: Stance, shot: Option<Shot>) -> Played {
-        let mut played = play(delivery, stance, shot, self.difficulty, &mut self.rng);
-        // Without running, only the boundaries count.
-        if !self.format.running && matches!(played.outcome, Outcome::Runs(_)) {
-            played.outcome = Outcome::Dot;
-        }
+        let played = play(delivery, stance, shot, self.difficulty, &mut self.rng);
         self.balls += 1;
         self.runs += played.outcome.runs();
         if matches!(played.outcome, Outcome::Out(_)) {
@@ -188,6 +185,45 @@ impl Innings {
         if let Some(hit) = played.stroked.and_then(|s| s.hit) {
             let runs = played.outcome.runs().min(6) as u8;
             self.wagon.push(Scored::new(hit.vel, self.hand, runs));
+        }
+        played
+    }
+
+    /// Scores `played`, the last ball, again, with runs called at these
+    /// times. Without running, only the boundaries count.
+    pub fn call(&mut self, played: &mut Played, calls: &[f32]) {
+        if !self.format.running {
+            return;
+        }
+        let was = played.outcome;
+        played.call(calls);
+        let is = played.outcome;
+        let out = |o: Outcome| u8::from(matches!(o, Outcome::Out(_)));
+        self.runs = self.runs - was.runs() + is.runs();
+        self.wickets = self.wickets - out(was) + out(is);
+        if let Some(last) = self.log.last_mut() {
+            *last = is;
+        }
+        if let Some(last) = self.wagon.last_mut()
+            && played.bat.is_some()
+        {
+            last.runs = is.runs().min(6) as u8;
+        }
+    }
+
+    /// `play`, by a careful batter who calls the runs that are there: the
+    /// first `react` seconds after the hit, each with `margin` to spare.
+    pub fn play_carefully(
+        &mut self,
+        delivery: &Delivery,
+        stance: Stance,
+        shot: Option<Shot>,
+        (react, margin): (f32, f32),
+    ) -> Played {
+        let mut played = self.play(delivery, stance, shot);
+        if let (Some(hit), Some(throw)) = (played.bat, played.throw) {
+            let calls = running::careful(&throw, hit, react, margin);
+            self.call(&mut played, &calls);
         }
         played
     }
@@ -215,6 +251,9 @@ impl Innings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How soon a careful batter calls, and what they leave to spare.
+    const CAREFUL: (f32, f32) = (0.5, 0.35);
 
     #[test]
     fn leaving_every_ball_loses_and_the_innings_ends() {
@@ -289,7 +328,7 @@ mod tests {
                         soft: false,
                         pressed: at + 0.03,
                     });
-                    let outcome = innings.play(&d, stance, shot).outcome;
+                    let outcome = innings.play_carefully(&d, stance, shot, CAREFUL).outcome;
                     if !running {
                         assert!(!matches!(outcome, Outcome::Runs(_)), "{outcome:?}");
                     }
@@ -336,7 +375,7 @@ mod tests {
                 soft: false,
                 pressed: at + normal(&mut rng) * 0.07,
             });
-            let p = innings.play(&d, stance, shot);
+            let p = innings.play_carefully(&d, stance, shot, CAREFUL);
             let k = match p.outcome {
                 Outcome::Dot => 0,
                 Outcome::Runs(1) => 1,
