@@ -983,7 +983,10 @@ impl Session {
                 Some(kept) => self.resume(kept, now),
                 None => self.start(now),
             },
-            (Phase::Menu, Input::New) => self.start(now),
+            (Phase::Menu, Input::New) => {
+                self.kept = None;
+                self.start(now);
+            }
             (Phase::Menu, Input::Lag(lag)) => self.lag = lag,
             (Phase::Calibrate { .. }, Input::Go) => self.practise(now, None),
             (Phase::Calibrate { .. }, Input::Tapped) => {
@@ -3100,15 +3103,13 @@ mod tests {
     }
 
     #[test]
-    fn a_new_match_takes_the_kept_one_s_place_once_a_ball_is_bowled() {
+    fn a_new_match_drops_the_kept_one() {
         let mut s = spell(5, &[]);
         let (_, now) = bowl(&mut s, 1.0, Some(0.0));
         s.input(Input::Back, now);
         let was = s.kept.clone().expect("kept").write();
         s.input(Input::New, now);
-        s.input(Input::Back, now);
-        assert_eq!(s.kept.as_ref().expect("still").write(), was);
-        s.input(Input::New, now);
+        assert!(s.kept.is_none());
         s.past_the_cards(now);
         let (_, now) = bowl(&mut s, now, Some(0.0));
         s.input(Input::Back, now);
@@ -3380,8 +3381,13 @@ mod tests {
                 for turn in 0..s.turns.len() {
                     s.begin(turn, 1.0);
                     s.past_the_cards(1.0);
-                    let all = s.innings.order();
-                    assert!(all.iter().all(|g| g.build == build), "{players:?} {turn}");
+                    let all = |s: &Session| s.innings.order().iter().all(|g| g.build == build);
+                    assert!(all(&s), "{players:?} {turn}");
+                    // It is too late to choose again.
+                    for other in [Build::Man, Build::Woman] {
+                        s.input(Input::Side(other), 1.0);
+                    }
+                    assert!(s.build == build && all(&s));
                 }
             }
         }
