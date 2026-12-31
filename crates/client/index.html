@@ -204,7 +204,7 @@
       .row { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
       .choices { display: flex; flex-wrap: wrap; gap: 8px; }
       .choices:has([data-side-of]) { flex-wrap: nowrap; }
-      @media (max-width: 350px) { #nation { width: 84px; } .choices:has([data-side-of]) { gap: 6px; } }
+      @media (max-width: 350px) { #nation { width: 84px; padding-left: 6px; padding-right: 0; } .choices:has([data-side-of]) { gap: 6px; } }
       .row .label { min-width: 90px; color: var(--muted); }
       /* Two short rows on one line, where there is the width for both. */
       .duo { display: flex; flex-wrap: wrap; justify-content: space-between; margin: 12px 0; gap: 12px 16px; }
