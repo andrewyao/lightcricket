@@ -96,9 +96,9 @@ impl Difficulty {
         }
         // Runs an over with running, and without: boundaries only.
         let (running, boundaries) = match self {
-            Difficulty::Easy => (13.0, 10.0),
-            Difficulty::Medium => (10.4, 7.2),
-            Difficulty::Hard => (8.2, 5.0),
+            Difficulty::Easy => (14.2, 10.0),
+            Difficulty::Medium => (11.4, 7.2),
+            Difficulty::Hard => (8.9, 5.0),
         };
         let per_over = if format.running { running } else { boundaries };
         (per_over * f32::from(format.overs)).round() as u16
