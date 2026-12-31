@@ -5,8 +5,8 @@ use glam::{Vec2, Vec3};
 
 use crate::ball::{Ball, DT, Flight};
 use crate::delivery::Delivery;
-use crate::difficulty::Difficulty;
-use crate::fielding::{self, Chase, Fate, Role};
+use crate::difficulty::{Difficulty, Tolerance};
+use crate::fielding::{self, Chase, Fate, Role, Skill};
 use crate::ground::POPPING;
 use crate::rand::Rng;
 use crate::running::{self, Aim, End, Leg, Throw};
@@ -142,8 +142,20 @@ pub fn play(
     difficulty: Difficulty,
     rng: &mut Rng,
 ) -> Played {
+    let level = (difficulty.tolerance(), difficulty.fielding());
+    play_with(delivery, stance, shot, level, rng)
+}
+
+/// The same, by a batter with this much room, to a side that fields this well.
+pub fn play_with(
+    delivery: &Delivery,
+    stance: Stance,
+    shot: Option<Shot>,
+    (tolerance, skill): (Tolerance, Skill),
+    rng: &mut Rng,
+) -> Played {
     let flight = &delivery.flight;
-    let stroked = shot.map(|s| shot::play(flight, &stance, s, difficulty.tolerance(), rng));
+    let stroked = shot.map(|s| shot::play(flight, &stance, s, tolerance, rng));
     let hit = stroked.and_then(|s| s.hit);
     // A bat that finds the ball is in front of the pads, or the legs are
     // back and across out of its way.
@@ -198,9 +210,7 @@ pub fn play(
             let fielders = delivery.field;
             let mut dropped = Vec::new();
             let (fate, chase) =
-                fielding::field(&off, hit.at, &fielders, difficulty.fielding(), rng, |k| {
-                    dropped.push(k)
-                });
+                fielding::field(&off, hit.at, &fielders, skill, rng, |k| dropped.push(k));
             let fate = match fate {
                 Fate::Caught { by, at } if no_ball => {
                     let to = off.at(at);
@@ -227,7 +237,6 @@ pub fn play(
                     Role::Bowler => Some(End::Bowler),
                     _ => None,
                 };
-                let skill = difficulty.fielding();
                 let skill = (skill.pace, skill.hands);
                 played.throw = Some(running::throw_in(off.at(at), at, moved, over, skill, rng));
             }

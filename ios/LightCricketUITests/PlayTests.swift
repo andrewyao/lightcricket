@@ -22,11 +22,14 @@ final class PlayTests: XCTestCase {
             step.tap()
         }
         snap("2 play")
-        // Any tap swings or skips a replay, so tapping on ends the game.
+        // Any tap swings or skips a replay, and the next batter is sent in as
+        // they are, so tapping on ends the game.
+        let takeGuard = app.buttons["Take guard"].firstMatch
         let over = app.staticTexts["Stumps"].firstMatch
         let deadline = Date(timeIntervalSinceNow: 400)
         while !over.exists, Date() < deadline {
             if hit.exists, hit.isHittable { hit.tap() }
+            else if takeGuard.exists, takeGuard.isHittable { takeGuard.tap() }
         }
         XCTAssertTrue(over.exists, "the game ends")
         XCTAssertFalse(text("Best on").exists)

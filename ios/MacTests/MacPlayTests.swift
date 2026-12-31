@@ -63,7 +63,7 @@ final class MacPlayTests: XCTestCase {
         print("SPEED", frames ?? "none")
         try await snap("2 play")
 
-        // Space swings, or skips a replay, so pressing on ends the game.
+        // Space swings, skips a replay or sends in the next batter, so pressing on ends the game.
         let deadline = Date(timeIntervalSinceNow: 400)
         while try await hidden("over"), Date() < deadline {
             press(.space)
@@ -119,7 +119,7 @@ final class MacPlayTests: XCTestCase {
             var shot = "Straight drive"
             while shot.contains("Straight drive") {
                 try await until("the marker is on the green") {
-                    if try await self.js("!!document.querySelector('#replay-tag:not(.hidden), #paused:not(.hidden)')") { self.press(.space) }
+                    if try await self.js("!!document.querySelector('#replay-tag:not(.hidden), #paused:not(.hidden), #next-batter:not(.hidden)')") { self.press(.space) }
                     return try await self.js(
                         """
                         document.getElementById('caption').textContent.includes('km/h')

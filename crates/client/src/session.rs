@@ -4,6 +4,7 @@
 
 use glam::Vec2;
 
+use game::batter::Batter;
 use game::bot::Bot;
 use game::delivery::Delivery;
 use game::difficulty::Difficulty;
@@ -80,6 +81,8 @@ pub enum Input {
     Arm(Hand),
     /// Whether they bowl around the wicket.
     Around(bool),
+    /// Who comes in for a batter who is out.
+    Batter(Batter),
     /// How the ball is held, of the bowler's grips.
     Grip(usize),
     /// Come in to bowl, then let go of the ball.
@@ -130,6 +133,10 @@ pub enum Phase {
     Replay {
         start: f64,
         cuts: Vec<Cut>,
+    },
+    /// A batter is out, since then, and the player picks who is next.
+    NextBatter {
+        since: f64,
     },
     /// Between the two innings of a two-player match.
     Break,
@@ -257,6 +264,9 @@ pub const CENTRE: f32 = 0.75;
 const PAUSE: f64 = 1.5;
 /// And before one the player has told to.
 const SETS_OFF: f32 = 0.3;
+/// Seconds before a press takes the next batter as they are: one meant for the
+/// replay is not.
+const WALKS_OUT: f64 = 0.5;
 /// The least time the bat takes to follow a pull all the way up, or down.
 const LIFT_TIME: f32 = 0.12;
 /// How long the result shows before the replay.
@@ -585,6 +595,10 @@ impl Session {
                 return;
             }
         }
+        if !self.bowling() && self.innings.wickets > self.before.wickets {
+            self.phase = Phase::NextBatter { since: now };
+            return;
+        }
         self.before = self.innings.clone();
         if self.bowling() {
             self.wait(now);
@@ -649,6 +663,16 @@ impl Session {
                 }
                 self.posed = false;
                 self.phase = Phase::Poses;
+            }
+            (Phase::NextBatter { .. }, Input::Batter(b)) => {
+                self.innings.take_guard(b, self.innings.hand);
+            }
+            (Phase::NextBatter { .. }, Input::Hand(h)) => {
+                self.innings.take_guard(self.innings.batter, h);
+            }
+            (Phase::NextBatter { since }, Input::Go) if now - since >= WALKS_OUT => {
+                self.before = self.innings.clone();
+                self.next_ball(now);
             }
             (Phase::Menu, Input::Hand(h)) => self.hands[0] = h,
             (Phase::Menu, Input::Hand2(h)) => self.hands[1] = h,
@@ -731,7 +755,7 @@ impl Session {
                     how,
                     pressed: t + self.ahead() - self.credit(),
                 };
-                let tolerance = self.difficulty.tolerance();
+                let tolerance = self.innings.tolerance();
                 let met = shot::meets_at(&self.delivery.flight, &self.stance, shot, tolerance);
                 if met.is_none_or(|at| at < told) {
                     shot.pressed = shot.pressed.max(told);
@@ -965,6 +989,15 @@ impl Session {
         self.stance.forward = pos.y;
     }
 
+    /// `tick`, sending in the next batter as they are when one is out.
+    #[cfg(test)]
+    pub fn tick_on(&mut self, now: f64) {
+        self.tick(now);
+        if matches!(self.phase, Phase::NextBatter { .. }) {
+            self.input(Input::Go, now);
+        }
+    }
+
     /// Moves the game on to `now`, and says what was heard since.
     pub fn tick(&mut self, now: f64) -> Vec<Sound> {
         if self.at_the_mark() {
@@ -1064,7 +1097,9 @@ impl Session {
                 }
                 Vec::new()
             }
-            Phase::Menu | Phase::Poses | Phase::Break | Phase::Over => Vec::new(),
+            Phase::Menu | Phase::Poses | Phase::NextBatter { .. } | Phase::Break | Phase::Over => {
+                Vec::new()
+            }
         }
     }
 
@@ -1240,7 +1275,8 @@ impl Session {
         let t = self.ball_time(now);
         if let Some(p) = &self.played
             && let Some(s) = p.stroked
-            && (replay || t >= s.timing.swing.min(p.dead))
+            // How it was bowled stays up while the ball the player bowled is live.
+            && (replay || t >= if self.bowling() { p.dead } else { s.timing.swing.min(p.dead) })
         {
             let contact = match s.hit.map(|h| h.contact) {
                 Some(Contact::Middled { quality }) => format!("middled {:.0}%", quality * 100.0),
@@ -1369,7 +1405,7 @@ impl Session {
         // The top `LEAD_IN` before the ideal moment, the centre line on it.
         let scale = CENTRE / LEAD_IN;
         let at = |s: f32| (CENTRE + (s - ideal) * scale).clamp(0.0, 1.0);
-        let early = self.difficulty.tolerance().window;
+        let early = self.innings.tolerance().window;
         let late = shot::late_window(&self.delivery.flight, &self.stance, stroke, early);
         Some(Hint {
             marker: at(self.ball_time(now) + self.ahead() + self.sooner()),
@@ -1700,6 +1736,8 @@ mod tests {
         s.tick(s.release + 0.12);
         assert_eq!(s.played.as_ref().unwrap().stance, planted);
         assert_eq!(s.stance, planted);
+        // Out or not, what is next is a ball.
+        s.before = s.innings.clone();
         s.next_ball(s.release + 1.0);
         s.tick(s.release);
         assert_eq!(s.stance, Stance::default());
@@ -1714,7 +1752,7 @@ mod tests {
         let mut now = 0.0;
         while s.phase != Phase::Over && (s.phase != Phase::Ball || s.delivery == first) {
             now += 1.0 / 60.0;
-            s.tick(now);
+            s.tick_on(now);
             assert!(now < 30.0, "the ball ends");
         }
         assert!(s.phase == Phase::Ball || s.phase == Phase::Over);
@@ -1747,7 +1785,13 @@ mod tests {
             s.tick(end - 0.01);
             assert!(matches!(s.phase, Phase::Replay { .. }));
             s.tick(end + 0.01);
-            assert!(matches!(s.phase, Phase::Ball | Phase::Over), "seed {seed}");
+            let out = matches!(outcome, Some(Outcome::Out(_)));
+            assert_eq!(
+                matches!(s.phase, Phase::NextBatter { .. }),
+                out,
+                "seed {seed}"
+            );
+            assert!(out || s.phase == Phase::Ball, "seed {seed}");
         }
         assert!(replayed > 0 && not > 0, "{replayed} replayed, {not} not");
     }
@@ -1777,7 +1821,7 @@ mod tests {
         let mut now = dead;
         while s.played.is_some() {
             now += 0.05;
-            s.tick(now);
+            s.tick_on(now);
         }
         assert_eq!(s.caption(now).as_deref(), Some(s.delivery.style.name));
     }
@@ -1905,7 +1949,10 @@ mod tests {
             cuts: camera::cuts(s.played.as_ref().unwrap()),
         };
         s.input(Input::Go, 10.5);
-        assert!(matches!(s.phase, Phase::Ball | Phase::Over));
+        assert!(matches!(
+            s.phase,
+            Phase::Ball | Phase::NextBatter { .. } | Phase::Over
+        ));
     }
 
     #[test]
@@ -2199,7 +2246,7 @@ mod tests {
         );
         while s.phase != Phase::Ball || s.played.is_some() {
             now += 0.02;
-            s.tick(now);
+            s.tick_on(now);
         }
         assert!(
             (s.stance.across - 0.3).abs() < 0.01,
@@ -2228,7 +2275,7 @@ mod tests {
         let (mut s, mut now) = on_camera(Players::Two);
         while s.phase != Phase::Break {
             now += 0.05;
-            s.tick(now);
+            s.tick_on(now);
         }
         s.input(Input::Go, now);
         assert_eq!(s.phase, Phase::Poses);
@@ -2417,9 +2464,9 @@ mod tests {
 
     /// Plays every ball of the innings left alone, and its replays.
     fn leave_the_innings(s: &mut Session, now: &mut f64) {
-        while matches!(s.phase, Phase::Ball | Phase::Replay { .. }) {
+        while !matches!(s.phase, Phase::Break | Phase::Over) {
             *now += 1.0 / 30.0;
-            s.tick(*now);
+            s.tick_on(*now);
             assert!(*now < 2000.0, "the innings ends");
         }
     }
@@ -2663,5 +2710,65 @@ mod tests {
         s.input(Input::Players(Players::One), 0.0);
         assert!(s.bowling());
         assert_eq!(s.sides.fielding, Nation::India);
+    }
+
+    /// A game of two overs whose batter has just been out, and when.
+    fn a_wicket(players: Players) -> (Session, f64) {
+        for seed in 0..40 {
+            let mut s = Session::new(seed);
+            s.input(Input::Players(players), 0.0);
+            s.input(Input::Go, 0.0);
+            let mut now = 0.0;
+            while s.innings.balls < 6 && s.phase != Phase::Over {
+                now += 0.05;
+                s.tick(now);
+                if matches!(s.phase, Phase::NextBatter { .. }) {
+                    return (s, now);
+                }
+            }
+        }
+        panic!("nobody was out");
+    }
+
+    #[test]
+    fn a_new_batter_is_chosen_when_one_is_out_and_waited_for() {
+        for players in [Players::One, Players::Two] {
+            let (mut s, mut now) = a_wicket(players);
+            let (runs, wickets, balls) = (s.innings.runs, s.innings.wickets, s.innings.balls);
+            assert_eq!(wickets, 1);
+            // A press meant for the replay does not send one in.
+            s.input(Input::Go, now + 0.1);
+            assert!(matches!(s.phase, Phase::NextBatter { .. }));
+            for _ in 0..200 {
+                now += 0.05;
+                s.tick(now);
+            }
+            assert!(matches!(s.phase, Phase::NextBatter { .. }));
+            s.input(Input::Batter(Batter::Anchor), now);
+            s.input(Input::Hand(Hand::Left), now);
+            s.input(Input::Go, now);
+            assert_eq!(s.phase, Phase::Ball);
+            assert_eq!(s.innings.batter, Batter::Anchor);
+            assert_eq!(s.stance.hand, Hand::Left);
+            let now_at = (s.innings.runs, s.innings.wickets, s.innings.balls);
+            assert_eq!(now_at, (runs, wickets, balls));
+            // The next game opens as the menu has it.
+            assert_eq!(s.hands[0], Hand::Right);
+            s.input(Input::Back, now);
+            s.input(Input::Go, now);
+            assert_eq!(s.innings.batter, Batter::AllRounder);
+            assert_eq!(s.stance.hand, Hand::Right);
+        }
+    }
+
+    #[test]
+    fn the_last_wicket_ends_it_with_nobody_to_choose() {
+        let (mut s, mut now) = a_wicket(Players::One);
+        s.innings.wickets = s.innings.format.wickets() - 1;
+        s.input(Input::Go, now + 1.0);
+        now += 1.0;
+        s.innings.wickets += 1;
+        s.next_ball(now);
+        assert_eq!(s.phase, Phase::Over);
     }
 }

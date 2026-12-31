@@ -29,6 +29,7 @@ use client::session::{
     Batting, CENTRE, Coach, Hint, Input, Job, Person, Phase, Players, Running, Session, Sound,
 };
 use client::spell::{self, BOWLERS, Spell, Stage};
+use game::batter::Batter;
 use game::difficulty::Difficulty;
 use game::innings::Format;
 use game::running::Judgement;
@@ -939,6 +940,14 @@ fn hit_or_run(phase: &Phase, hit: Option<f32>, key: Key, soft: bool) -> Input {
 /// seconds after the ball was hit, if it has been.
 fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase, hit: Option<f32>) -> Option<Input> {
     let code = e.code();
+    if matches!(phase, Phase::NextBatter { .. }) {
+        let place = ["Digit1", "Digit2", "Digit3"]
+            .iter()
+            .position(|k| *k == code);
+        if let Some(k) = place {
+            return Some(Input::Batter(Batter::ALL[k]));
+        }
+    }
     if *phase == Phase::Ball {
         if let Some(key) = hit_key(&code, level) {
             return Some(hit_or_run(phase, hit, key, e.shift_key()));
@@ -1061,6 +1070,16 @@ fn choices(s: &Session) -> String {
         choice("grip", &k.to_string(), g.name, k == spell.held(), &k1)
     });
     out + &row("Grip", &grips.collect::<String>())
+}
+
+/// The batters to choose from, the one who is next lit up.
+fn batters(next: Batter) -> String {
+    let choice = |(k, b): (usize, &Batter)| {
+        let on = if *b == next { " class=\"on\"" } else { "" };
+        let (n, name, about) = (k + 1, b.name(), b.about());
+        format!("<button data-batter=\"{k}\"{on}><b>{name}</b> <kbd>{n}</kbd><br>{about}</button>")
+    };
+    Batter::ALL.iter().enumerate().map(choice).collect()
 }
 
 /// How to bowl, on the menu.
@@ -1591,6 +1610,11 @@ fn listen(app: &Rc<RefCell<App>>) {
                     Hand::Right
                 })
             }),
+            number("data-batter")
+                .and_then(|k: usize| Batter::ALL.get(k))
+                .map(|&b| Input::Batter(b)),
+            chosen("data-hand")
+                .map(|h| Input::Hand(if h == "left" { Hand::Left } else { Hand::Right })),
             chosen("data-side").map(|side| Input::Around(side == "around")),
         ];
         if let Some(i) = bowling.into_iter().flatten().next() {
@@ -1604,7 +1628,7 @@ fn listen(app: &Rc<RefCell<App>>) {
             (Some("easy"), _) => Input::Difficulty(Difficulty::Easy),
             (Some("medium"), _) => Input::Difficulty(Difficulty::Medium),
             (Some("hard"), _) => Input::Difficulty(Difficulty::Hard),
-            (_, "play" | "finish" | "next") => Input::Go,
+            (_, "play" | "finish" | "next" | "guard") => Input::Go,
             (_, "recalibrate") => Input::Lag(None),
             _ => return,
         };
@@ -2013,19 +2037,22 @@ fn hud(app: &mut App, now: f64) {
     let over = matches!(phase, Phase::Over);
     let between = matches!(phase, Phase::Break);
     let replay = matches!(phase, Phase::Replay { .. });
+    let next = matches!(phase, Phase::NextBatter { .. });
     let i = s.scoreboard(now);
+    let (picks, stands) = (batters(i.batter), i.hand);
     let aim = match i.target {
         Some(target) => format!("Target {target}"),
         None => "Setting the target".to_owned(),
     };
     let stakes = format!(
-        "{}/{} · {aim} · {} · {}",
+        "{}/{} · {aim} · {} · {}, {}",
         i.runs,
         i.wickets,
         s.difficulty.name(),
-        i.hand.name()
+        i.batter.name(),
+        i.hand.name().to_lowercase()
     );
-    let banner = if menu || over || between {
+    let banner = if menu || over || between || next {
         String::new()
     } else {
         s.banner(now).unwrap_or_default()
@@ -2132,7 +2159,7 @@ fn hud(app: &mut App, now: f64) {
     }
     put(app, "pad-word", press.to_owned());
     // The hand to choose is the batter's, whoever plays them.
-    let who = if bowling { "-hand batter" } else { " hand" };
+    let who = if bowling { "-hander" } else { " hand" };
     put(app, "right-hand", format!("Right{who}"));
     put(app, "left-hand", format!("Left{who}"));
     show("menu", menu && asks.is_none());
@@ -2144,10 +2171,14 @@ fn hud(app: &mut App, now: f64) {
     }
     show("over", over);
     show("break", between);
+    show("next-batter", next);
+    put_html(app, "batters", picks);
+    mark("data-hand", "left", stands == Hand::Left);
+    mark("data-hand", "right", stands == Hand::Right);
     show("replay-tag", replay);
     show(
         "keys",
-        !menu && !over && !between && !practice && !calibrating && !posing && !bowled,
+        !menu && !over && !between && !next && !practice && !calibrating && !posing && !bowled,
     );
     show("skip-calibrate", calibrating && !paused);
     show("calibrated", lag.is_some());

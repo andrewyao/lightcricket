@@ -808,7 +808,8 @@ pub fn play(
             contact,
             at: a.at,
             point: a.point,
-            vel: Meeting { error, ..a.meeting }.exit(contact, Some((rng, tolerance.sigma))),
+            vel: Meeting { error, ..a.meeting }.exit(contact, Some((rng, tolerance.sigma)))
+                * if shot.soft { 1.0 } else { tolerance.power },
         }),
     }
 }
@@ -872,7 +873,7 @@ fn attempt(
         loft: if shot.key.lofts(stance.hand) {
             spec.loft + OVER_LOFT
         } else {
-            spec.loft
+            spec.loft * tolerance.loft
         },
         ..spec
     };

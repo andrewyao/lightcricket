@@ -38,6 +38,10 @@ pub struct Tolerance {
     /// How much the manner of a swing counts, from not at all to in full:
     /// see `shot::Manner`.
     pub manner: f32,
+    /// How fast the ball comes off the bat of a full swing, against the usual.
+    pub power: f32,
+    /// How high strokes send it, against the usual.
+    pub loft: f32,
 }
 
 impl Difficulty {
@@ -54,6 +58,8 @@ impl Difficulty {
                 beaten: 0.02,
                 perfect: 0.014,
                 manner: 0.0,
+                power: 1.0,
+                loft: 1.0,
             },
             Difficulty::Medium => Tolerance {
                 window: 0.200,
@@ -64,6 +70,8 @@ impl Difficulty {
                 beaten: 0.05,
                 perfect: 0.008,
                 manner: 0.5,
+                power: 1.0,
+                loft: 1.0,
             },
             Difficulty::Hard => Tolerance {
                 window: 0.120,
@@ -74,6 +82,8 @@ impl Difficulty {
                 beaten: 0.07,
                 perfect: 0.004,
                 manner: 1.0,
+                power: 1.0,
+                loft: 1.0,
             },
         }
     }

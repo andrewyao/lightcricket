@@ -280,7 +280,7 @@ mod tests {
     ) {
         while s.phase != until {
             *now += 0.1;
-            s.tick(*now);
+            s.tick_on(*now);
             if matches!(s.phase, Phase::Replay { .. }) {
                 s.input(Input::Go, *now);
             }

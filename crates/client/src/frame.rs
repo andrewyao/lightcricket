@@ -238,7 +238,7 @@ pub fn from_the_bowler(
         0.0
     };
     eyes.follow_from_the_far_end(eye, at, focus, dt);
-    let fov = camera::bowlers_fov(eye, since / WIDENS);
+    let fov = camera::bowlers_fov(eye, since / WIDENS, aspect);
     s.veils.extend(marked(spot, SPOT, 0.3));
     if m.t < 0.0 {
         s.veils.extend(pin(spot, SPOT));
@@ -584,6 +584,21 @@ pub fn build(
                 still: session.still,
             };
             (camera::orbit(seconds, aspect), scene(ground, &m, seconds))
+        }
+        Phase::NextBatter { .. } => {
+            let m = Moment {
+                delivery: &session.delivery,
+                played: None,
+                stance: Stance::new(session.innings.hand),
+                shot: None,
+                backlift: Backlift::Timed,
+                told: None,
+                t: -3.5,
+                first_person: false,
+                sides: session.sides,
+                still: session.still,
+            };
+            (camera::behind(aspect), scene(ground, &m, seconds))
         }
         Phase::Practice { .. } => {
             let m = Moment {
@@ -1005,7 +1020,7 @@ mod tests {
         let mut best = None;
         loop {
             now += 1.0 / 60.0;
-            s.tick(now);
+            s.tick_on(now);
             if matches!(s.phase, Phase::Replay { .. }) {
                 return (live, s, now);
             }

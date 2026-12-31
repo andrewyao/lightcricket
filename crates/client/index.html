@@ -148,7 +148,7 @@
       #choose .row { margin: 4px 0; gap: 6px; }
       #choose .label { min-width: 72px; font-size: 13px; }
       #choose i { width: 8px; }
-      #aim { position: fixed; right: calc(50% + min(22vw, 260px)); top: 44%; transform: translateY(-50%); height: min(48vh, 360px); aspect-ratio: 5.1 / 12.7; pointer-events: none; opacity: 0.92; }
+      #aim { position: fixed; right: calc(50% + min(28vw, 410px)); top: 44%; transform: translateY(-50%); height: min(48vh, 360px); aspect-ratio: 5.1 / 12.7; pointer-events: none; opacity: 0.92; }
       #aim svg { display: block; width: 100%; height: 100%; }
       #aim .pitch { fill: #d8bf8d; stroke: #fff; stroke-width: 0.06; }
       #aim .band { fill: rgba(40, 30, 10, 0.05); }
@@ -157,11 +157,20 @@
       #aim .band.bouncer { fill: rgba(110, 60, 160, 0.4); }
       #aim text { font: 700 0.72px system-ui, sans-serif; fill: rgba(20, 24, 16, 0.75); text-anchor: middle; }
       #aim .side { font-size: 0.62px; }
-      #aim .crease { fill: none; stroke: #fff; stroke-width: 0.1; }
+      #aim .crease { fill: none; stroke: #fff; stroke-width: 0.08; opacity: 0.6; }
       #aim .spot { fill: rgba(255, 200, 40, 0.35); stroke: #1b1606; stroke-width: 0.12; }
       #aim .landed { fill: #d3261a; stroke: #fff; stroke-width: 0.08; }
-      body.touch #aim { right: auto; left: calc(10px + env(safe-area-inset-left, 0px)); top: 47%; height: min(28vh, 240px); }
-      body.touch #choose { bottom: calc(30vh + 62px); padding: 6px 10px; max-width: calc(100vw - 16px); }
+      body.touch #aim { right: auto; left: calc(10px + env(safe-area-inset-left, 0px)); top: 43%; height: min(27vh, 230px); }
+      /* Held upright there is no room for both: the plan is what matters. */
+      @media (orientation: portrait) { body.touch.bowling:has(#choose:not(.hidden)) #map { display: none; } }
+      /* On a phone less of the screen is the button, for the choices. */
+      body.touch.bowling { --press: max(15vh, 70px); }
+      body.touch.bowling #pad { height: var(--press); }
+      body.touch.bowling #nudges { bottom: calc(var(--press) + 8px); }
+      @media (max-height: 480px) { body.touch #aim { left: calc(128px + env(safe-area-inset-left, 0px)) !important; top: 12px !important; height: 45vh !important; transform: none; } }
+      .label:empty { display: none; }
+      @media (min-width: 601px) { .label:empty { display: inline; } }
+      body.touch #choose { bottom: calc(var(--press) + 60px); padding: 6px 10px; max-width: calc(100vw - 16px); }
       body.touch #choose .label { display: none; }
       body.touch #choose .row { justify-content: center; }
       body.touch #choose button { padding: 6px 9px; font-size: 14px; }
@@ -204,6 +213,12 @@
       .controls .head { font-weight: 700; }
       .controls .what { color: var(--muted); }
       #menu:not(.two) .two-only, #menu.two .one-only { display: none !important; }
+      /* To the foot, for the new batter to be seen over it. */
+      #next-batter { top: auto; bottom: max(16px, var(--bottom)); transform: translateX(-50%); padding: 14px 18px; }
+      #next-batter h1 { font-size: 24px; margin-bottom: 8px; }
+      #batters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      #batters button { padding: 8px; font-size: 13px; }
+      #batters b { font-size: 16px; }
       #break-result { font-size: 20px; font-weight: 700; margin: 4px 0 8px; }
       #result { font-size: 26px; font-weight: 800; margin: 4px 0 8px; }
       /* Batting with a phone: the code to scan, and how it stands. */
@@ -349,12 +364,12 @@
     </div>
     <div id="nudges" class="hidden">
       <div class="pair">
-        <button data-nudge="left" aria-label="Step left">◀ Step</button>
+        <button data-nudge="left" aria-label="Step left">◀<span class="bat-only"> Step</span></button>
         <button data-nudge="up" aria-label="Step up">▲</button>
       </div>
       <div class="pair">
         <button data-nudge="down" aria-label="Step down">▼</button>
-        <button data-nudge="right" aria-label="Step right">Step ▶</button>
+        <button data-nudge="right" aria-label="Step right"><span class="bat-only">Step </span>▶</button>
       </div>
     </div>
     <div id="aim" class="hidden" role="img" aria-label="Where the ball is aimed"></div>
@@ -476,6 +491,15 @@
       <button id="resume" class="go">Resume <kbd>Space</kbd></button>
       <button id="repose" class="quit hidden">Copy the poses again</button>
       <button id="quit" class="quit">Quit to menu <kbd>Q</kbd></button>
+    </div>
+    <div id="next-batter" class="card panel hidden">
+      <h1>Who bats next?</h1>
+      <div id="batters"></div>
+      <div class="row"><span class="label">Bats</span>
+        <button data-hand="right">Right-handed <kbd>R</kbd></button>
+        <button data-hand="left">Left-handed <kbd>L</kbd></button>
+      </div>
+      <button id="guard" class="go">Take guard <kbd>Space</kbd></button>
     </div>
     <div id="break" class="card panel hidden">
       <h1>Innings break</h1>

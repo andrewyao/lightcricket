@@ -1,9 +1,10 @@
 //! A chase: so many runs to win, off so many balls, with so many wickets.
 
+use crate::batter::Batter;
 use crate::delivery::{ATTACK, Bowler, Delivery, Release, Style};
-use crate::difficulty::Difficulty;
+use crate::difficulty::{Difficulty, Tolerance};
 use crate::fielding::{self, Fielder, Plan, Role, Scored};
-use crate::play::{Extra, Outcome, Played, play};
+use crate::play::{Extra, Outcome, Played, play_with};
 use crate::rand::Rng;
 use crate::running;
 use crate::shot::Shot;
@@ -92,6 +93,8 @@ pub struct Innings {
     pub difficulty: Difficulty,
     pub format: Format,
     pub hand: Hand,
+    /// Who is in.
+    pub batter: Batter,
     /// What wins; `None` while setting the target for the other side.
     pub target: Option<u16>,
     pub runs: u16,
@@ -120,6 +123,7 @@ impl Innings {
             difficulty,
             format,
             hand,
+            batter: Batter::default(),
             target: Some(difficulty.target(format)),
             runs: 0,
             wickets: 0,
@@ -155,6 +159,21 @@ impl Innings {
             chosen: Some(style),
             ..Innings::of(format, level.flipped(), hand, seed)
         }
+    }
+
+    /// Has `batter` come in, to bat with this `hand`.
+    pub fn take_guard(&mut self, batter: Batter, hand: Hand) {
+        self.batter = batter;
+        if hand != self.hand {
+            self.hand = hand;
+            // The field changes over for them.
+            self.last = None;
+        }
+    }
+
+    /// The room the batter who is in gets.
+    pub fn tolerance(&self) -> Tolerance {
+        self.batter.tolerance(self.difficulty)
     }
 
     /// Whether no ball of the over to come has been bowled, fair or not.
@@ -251,7 +270,8 @@ impl Innings {
 
     /// Plays `delivery` and scores it.
     pub fn play(&mut self, delivery: &Delivery, stance: Stance, shot: Option<Shot>) -> Played {
-        let played = play(delivery, stance, shot, self.difficulty, &mut self.rng);
+        let level = (self.tolerance(), self.difficulty.fielding());
+        let played = play_with(delivery, stance, shot, level, &mut self.rng);
         let extra = played.extra;
         self.balls += u8::from(extra.is_none());
         self.runs += u16::from(extra.is_some());

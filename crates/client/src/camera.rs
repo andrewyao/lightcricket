@@ -455,11 +455,12 @@ pub fn over_the_shoulder(feet: Vec3) -> Vec3 {
 
 /// The field of view from `eye` at the bowler's end, degrees: narrow at the
 /// far end of the run-up, so that the pitch is as big in the picture from
-/// there, or `wide` once the ball is hit, 0 to 1.
-pub fn bowlers_fov(eye: Vec3, wide: f32) -> f32 {
+/// there, or `wide` once the ball is hit, 0 to 1. More is seen on a screen held
+/// upright, for its width.
+pub fn bowlers_fov(eye: Vec3, wide: f32, aspect: f32) -> f32 {
     const CLOSE: f32 = 9.0;
     let near = 2.0 * (CLOSE / 2.0 / (eye.z - MID).max(6.0)).atan().to_degrees();
-    let near = near.min(EYES_FOV);
+    let near = (near * (1.0 / aspect).clamp(1.0, 1.6)).min(EYES_FOV);
     near + (EYES_FOV - near) * smooth(wide)
 }
 
