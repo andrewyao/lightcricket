@@ -28,8 +28,8 @@ final class MacPlayTests: XCTestCase {
             self.pitch = self.find(in: self.window?.contentView)
             return self.pitch != nil
         }
-        // A covered page neither draws nor plays, so the window stays on top
-        // of whatever else is in use, without taking the keyboard from it.
+        // A covered page neither draws nor plays, so the window stays on top of
+        // whatever else is in use. The app keeps it from being seen.
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.orderFrontRegardless()

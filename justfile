@@ -63,7 +63,7 @@ mac: ios-web
     cd ios && xcodegen && xcodebuild -project LightCricket.xcodeproj -scheme LightCricketMac -derivedDataPath build CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build -quiet
     open "ios/build/Build/Products/Debug/Light Cricket.app"
 
-# Plays a game in the Mac app, in a window that opens by itself.
+# Plays a game in the Mac app, out of sight: its window is there but see-through.
 mac-test: ios-web
     cd ios && xcodegen && xcodebuild -project LightCricket.xcodeproj -scheme LightCricketMac -destination 'platform=macOS' -derivedDataPath build CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ID_SUFFIX=.test test -quiet
 
