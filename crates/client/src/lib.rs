@@ -18,6 +18,7 @@ pub mod push;
 pub mod record;
 pub mod saved;
 pub mod session;
+pub mod spell;
 pub mod stadium;
 pub mod swing;
 pub mod usage;

@@ -7,7 +7,8 @@ use game::stance::Hand;
 
 use crate::nation::Nation;
 use crate::phone::timely;
-use crate::session::{Input, Person, Phase, Players, Session};
+use crate::session::{Input, Job, Person, Phase, Players, Session};
+use crate::spell::BOWLERS;
 
 const LEVELS: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard];
 
@@ -30,7 +31,7 @@ impl Bests {
 
     /// Takes in the score of a one-player game that is over.
     pub fn record(&mut self, s: &Session) {
-        if s.phase == Phase::Over && s.first.is_none() {
+        if s.phase == Phase::Over && s.first.is_none() && !s.bowling() {
             self.add(s.innings.difficulty, s.innings.format.overs, s.innings.runs);
         }
     }
@@ -55,6 +56,15 @@ pub fn save(s: &Session, bests: &Bests) -> String {
         s.difficulty.name(),
         s.format.overs,
     );
+    if s.job() == Job::Bowl {
+        line.push_str(" job=bowl");
+    }
+    let arm = match s.spell.action.arm {
+        Hand::Left => "left",
+        Hand::Right => "right",
+    };
+    let (bowler, _) = BOWLERS[s.spell.bowler];
+    line.push_str(&format!(" bowler={bowler} arm={arm}"));
     if let Some(lag) = s.lag {
         line.push_str(&format!(" lag={:.0}", lag * 1000.0));
     }
@@ -84,6 +94,10 @@ fn choice(key: &str, value: &str) -> Option<Input> {
     Some(match (key, value) {
         ("players", "1") => Input::Players(Players::One),
         ("players", "2") => Input::Players(Players::Two),
+        ("job", "bowl") => Input::Job(Job::Bowl),
+        ("bowler", _) => Input::Bowler(BOWLERS.iter().position(|b| b.0 == value)?),
+        ("arm", "left") => Input::Arm(Hand::Left),
+        ("arm", "right") => Input::Arm(Hand::Right),
         ("hand", "left") => Input::Hand(Hand::Left),
         ("hand", "right") => Input::Hand(Hand::Right),
         ("nation", _) => Input::Nation(Nation::from_slug(value)?),
@@ -129,6 +143,9 @@ mod tests {
             Input::Overs(5),
             Input::Person(Person::Third),
             Input::Lag(Some(-0.042)),
+            Input::Job(Job::Bowl),
+            Input::Bowler(4),
+            Input::Arm(Hand::Left),
         ] {
             s.input(i, 0.0);
         }
@@ -146,6 +163,9 @@ mod tests {
         assert_eq!(back.format.overs, 5);
         assert_eq!(back.person, Person::Third);
         assert_eq!(back.lag, Some(-0.042));
+        assert_eq!(back.job(), Job::Bowl);
+        assert_eq!(back.spell.bowler, 4);
+        assert_eq!(back.spell.action.arm, Hand::Left);
         assert_eq!(found.get(Difficulty::Easy, 2), Some(31));
         assert_eq!(found.get(Difficulty::Hard, 5), Some(18));
         assert_eq!(found.get(Difficulty::Hard, 2), None);

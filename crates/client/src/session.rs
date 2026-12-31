@@ -4,10 +4,11 @@
 
 use glam::Vec2;
 
+use game::bot::Bot;
 use game::delivery::Delivery;
 use game::difficulty::Difficulty;
 use game::innings::{BALLS_PER_OVER, Entry, Format, Innings, Status};
-use game::play::{Outcome, Played};
+use game::play::{Extra, Outcome, Played};
 use game::running::{self, Judgement};
 use game::shot::{self, Contact, Key, Manner, Shot, Stroke};
 use game::stance::{ACROSS_STEP, FORWARD_STEP, Hand, Stance};
@@ -16,6 +17,7 @@ use game::umpire::{self, Dismissal};
 use crate::camera::{self, Cut, Eyes};
 use crate::nation::{Nation, Sides};
 use crate::people::run_up;
+use crate::spell::{self, GREEN, Spell, Stage};
 use crate::swing::Backlift;
 use crate::{phone, pull};
 
@@ -70,9 +72,29 @@ pub enum Input {
     Overs(u8),
     /// Whether the batters run between the wickets next game.
     Running(bool),
+    /// Whether the one player bats or bowls.
+    Job(Job),
+    /// Who bowls, of `spell::BOWLERS`: on the menu, and before an over.
+    Bowler(usize),
+    /// The arm they bowl with, chosen with them.
+    Arm(Hand),
+    /// Whether they bowl around the wicket.
+    Around(bool),
+    /// How the ball is held, of the bowler's grips.
+    Grip(usize),
+    /// Come in to bowl, then let go of the ball.
+    Bowl,
 }
 
-/// Where a ball is watched from: the batter's own eyes, or behind them.
+/// What one player does. Two both bat.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Job {
+    #[default]
+    Bat,
+    Bowl,
+}
+
+/// Where a ball is watched from: the player's own eyes, or behind them.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum Person {
     #[default]
@@ -233,6 +255,8 @@ pub const CENTRE: f32 = 0.75;
 
 /// A breath before the bowler sets off.
 const PAUSE: f64 = 1.5;
+/// And before one the player has told to.
+const SETS_OFF: f32 = 0.3;
 /// The least time the bat takes to follow a pull all the way up, or down.
 const LIFT_TIME: f32 = 0.12;
 /// How long the result shows before the replay.
@@ -244,6 +268,8 @@ const SIGNAL: f32 = 0.9;
 pub struct Session {
     pub difficulty: Difficulty,
     pub players: Players,
+    job: Job,
+    pub spell: Spell,
     pub batting: Batting,
     /// How long a phone's word takes to come, in seconds.
     word: f32,
@@ -320,6 +346,8 @@ impl Session {
         Session {
             difficulty,
             players: Players::One,
+            job: Job::default(),
+            spell: Spell::new(seed),
             batting: Batting::default(),
             hands: [hand; 2],
             format,
@@ -370,6 +398,13 @@ impl Session {
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
         let [hand, _] = self.hands;
+        if self.bowling() {
+            let (level, style) = (self.difficulty, self.spell.style());
+            self.innings = Innings::defending(self.format, level, hand, style, self.seed);
+            self.spell.bot = Bot::new(self.seed);
+            self.next_ball(now);
+            return;
+        }
         self.innings = match self.players {
             Players::One => Innings::of(self.format, self.difficulty, hand, self.seed),
             Players::Two => Innings::setting(self.format, self.difficulty, hand, self.seed),
@@ -379,6 +414,61 @@ impl Session {
             (Batting::Phone, Some(_)) => self.practise(now, None),
             (Batting::Camera, _) if !self.posed => self.phase = Phase::Poses,
             _ => self.next_ball(now),
+        }
+    }
+
+    /// What one player would do, though two now play.
+    pub fn job(&self) -> Job {
+        self.job
+    }
+
+    /// Whether the player bowls, to a batter of the computer's.
+    pub fn bowling(&self) -> bool {
+        self.players == Players::One && self.job == Job::Bowl
+    }
+
+    /// Whether the bowler waits at the end of the run-up.
+    pub fn at_the_mark(&self) -> bool {
+        self.bowling() && self.phase == Phase::Ball && self.spell.stage == Stage::Mark
+    }
+
+    /// Whether the player may choose who bowls the coming over.
+    pub fn choosing(&self) -> bool {
+        self.at_the_mark() && self.innings.new_over()
+    }
+
+    /// Has the bowler wait at `now`, as the choices stand.
+    fn wait(&mut self, now: f64) {
+        self.spell.stage = Stage::Mark;
+        self.delivery = self.spell.stand_in(&self.innings, self.difficulty);
+        self.hold_off(now);
+    }
+
+    /// Puts the run-up off to start in a moment from `now`.
+    fn hold_off(&mut self, now: f64) {
+        let (_, run) = run_up(self.delivery.bowler);
+        self.release = now + f64::from(run + SETS_OFF);
+    }
+
+    /// Lets the ball go `late`, and plays it out: the batter is the computer's.
+    fn let_go(&mut self, late: Option<f32>) {
+        self.delivery = self.spell.bowl(&mut self.innings, self.difficulty, late);
+        let bot = &mut self.spell.bot;
+        let (shot, played) = bot.bat(&mut self.innings, &self.delivery, self.stance);
+        (self.shot, self.played) = (shot, Some(played));
+        self.spell.stage = Stage::LetGo(late);
+    }
+
+    /// `ours` against a rival: in the field, if the player bowls.
+    fn drawn(&self, ours: Nation) -> Sides {
+        let sides = Sides::drawn(ours, self.seed);
+        if self.bowling() {
+            Sides {
+                batting: sides.fielding,
+                fielding: sides.batting,
+            }
+        } else {
+            sides
         }
     }
 
@@ -475,7 +565,7 @@ impl Session {
 
     /// Player 1's side and Player 2's, whoever is batting.
     pub fn match_sides(&self) -> Sides {
-        if self.first.is_some() {
+        if self.first.is_some() || self.bowling() {
             self.swapped()
         } else {
             self.sides
@@ -496,9 +586,13 @@ impl Session {
             }
         }
         self.before = self.innings.clone();
-        self.delivery = self.innings.bowl();
-        let (_, run) = run_up(self.delivery.bowler);
-        self.release = now + PAUSE + f64::from(run);
+        if self.bowling() {
+            self.wait(now);
+        } else {
+            self.delivery = self.innings.bowl();
+            let (_, run) = run_up(self.delivery.bowler);
+            self.release = now + PAUSE + f64::from(run);
+        }
         // A player who steps is still where they stepped to.
         if self.batting != Batting::Camera || self.stance.hand != self.innings.hand {
             self.stance = Stance::new(self.innings.hand);
@@ -525,7 +619,7 @@ impl Session {
                 self.sides = self.match_sides();
                 self.first = None;
                 if self.players == Players::One {
-                    self.sides = Sides::drawn(self.sides.batting, self.seed);
+                    self.sides = self.drawn(self.sides.batting);
                 }
                 self.phase = Phase::Menu;
             }
@@ -559,13 +653,15 @@ impl Session {
             (Phase::Menu, Input::Hand(h)) => self.hands[0] = h,
             (Phase::Menu, Input::Hand2(h)) => self.hands[1] = h,
             (Phase::Menu, Input::Players(p)) => {
+                let ours = self.match_sides().batting;
                 self.players = p;
-                if p == Players::One {
-                    self.sides = Sides::drawn(self.sides.batting, self.seed);
-                }
+                self.sides = match p {
+                    Players::One => self.drawn(ours),
+                    Players::Two => Sides::drawn(ours, self.seed),
+                };
             }
             (Phase::Menu, Input::Nation(n)) => match self.players {
-                Players::One => self.sides = Sides::drawn(n, self.seed),
+                Players::One => self.sides = self.drawn(n),
                 // Picking the other player's side swaps the two over.
                 Players::Two if n == self.sides.fielding => self.sides = self.swapped(),
                 Players::Two => self.sides.batting = n,
@@ -580,6 +676,17 @@ impl Session {
                 self.format.overs = n;
             }
             (Phase::Menu, Input::Running(on)) => self.format.running = on,
+            (Phase::Menu, Input::Job(job)) => {
+                let ours = self.match_sides().batting;
+                self.job = job;
+                if self.players == Players::One {
+                    self.sides = self.drawn(ours);
+                }
+            }
+            (Phase::Menu, Input::Bowler(k)) => self.spell.change(k),
+            (Phase::Menu, Input::Arm(arm)) => self.spell.action.arm = arm,
+            (Phase::Menu, Input::Around(around)) => self.spell.action.around = around,
+            (Phase::Ball, _) if self.bowling() => self.bowl_input(input, now),
             (Phase::Menu, Input::Go) => self.start(now),
             (Phase::Menu, Input::Lag(lag)) => self.lag = lag,
             (Phase::Calibrate { .. }, Input::Go) => self.practise(now, None),
@@ -631,6 +738,40 @@ impl Session {
                 }
                 self.told = Some(told);
                 self.shoot(key, soft, how, shot.pressed, now);
+            }
+            _ => {}
+        }
+    }
+
+    /// The same, for a ball the player bowls.
+    fn bowl_input(&mut self, input: Input, now: f64) {
+        let t = self.ball_time(now);
+        let let_go = matches!(self.spell.stage, Stage::LetGo(_));
+        match input {
+            Input::Nudge(left, up) if !let_go => self.spell.aim(-left, up),
+            Input::Grip(k) if !let_go => self.spell.hold(k),
+            Input::Bowler(k) if self.choosing() => {
+                self.spell.change(k);
+                self.innings.choose(self.spell.style());
+                self.before = self.innings.clone();
+                self.wait(now);
+            }
+            Input::Arm(arm) if self.choosing() => {
+                self.spell.action.arm = arm;
+                self.wait(now);
+            }
+            Input::Around(around) if self.at_the_mark() => {
+                self.spell.action.around = around;
+                self.wait(now);
+            }
+            Input::Bowl if self.at_the_mark() => {
+                self.hold_off(now);
+                self.spell.stage = Stage::RunUp;
+            }
+            Input::Bowl if self.spell.stage == Stage::RunUp => {
+                if let Some(late) = Spell::press(t) {
+                    self.let_go(Some(late));
+                }
             }
             _ => {}
         }
@@ -711,6 +852,9 @@ impl Session {
     /// Whether there is a run to call: from the hit until the ball is caught,
     /// over the rope or back at the stumps.
     pub fn running(&self, now: f64) -> Option<Running> {
+        if self.bowling() {
+            return None;
+        }
         let t = self.ball_time(now);
         let played = self.played.as_ref()?;
         let (hit, live) = (played.bat?, played.callable()?);
@@ -799,6 +943,9 @@ impl Session {
     /// Whether the batter is still most of a step from where they were sent: a
     /// key held down waits for it, to walk and not slide.
     pub fn stepping(&self) -> bool {
+        if self.bowling() {
+            return self.spell.moving();
+        }
         let left = |to: f32, at: f32, step: f32| (to - at).abs() > 0.3 * step;
         left(self.step_to.across, self.stance.across, ACROSS_STEP)
             || left(self.step_to.forward, self.stance.forward, FORWARD_STEP)
@@ -820,13 +967,24 @@ impl Session {
 
     /// Moves the game on to `now`, and says what was heard since.
     pub fn tick(&mut self, now: f64) -> Vec<Sound> {
+        if self.at_the_mark() {
+            self.hold_off(now);
+        }
         let t = self.ball_time(now);
         let dt = ((now - self.ticked) as f32).clamp(0.0, 0.1);
         self.ticked = now;
         self.lift(t, dt);
         match &self.phase {
             Phase::Ball => {
-                if self.played.is_none() {
+                if self.bowling() {
+                    self.spell.tick(dt);
+                    if self.spell.stage == Stage::Mark {
+                        return Vec::new();
+                    }
+                    if self.spell.ran_on(t) {
+                        self.let_go(None);
+                    }
+                } else if self.played.is_none() {
                     self.step(dt);
                     if t > self.unplayed_by() {
                         self.settled(None);
@@ -860,7 +1018,7 @@ impl Session {
                 if let Some(p) = self.played.as_ref().filter(|p| {
                     t > p.dead
                         + BANNER
-                        + if worth_a_replay(p.outcome) {
+                        + if camera::signals(p) || worth_a_replay(p.outcome) {
                             SIGNAL
                         } else {
                             0.0
@@ -960,6 +1118,20 @@ impl Session {
     pub fn result(&self) -> String {
         let i = &self.innings;
         let side = self.sides.batting.name();
+        if self.bowling() {
+            let ours = self.sides.fielding.name();
+            return match i.status() {
+                Status::Won => format!("{side} win! {} off {} balls", i.runs, i.balls),
+                Status::Lost if i.wickets >= i.format.wickets() => {
+                    format!("{ours} win! {side} all out for {}", i.runs)
+                }
+                Status::Lost => {
+                    let short = i.needed().unwrap_or(0);
+                    format!("{ours} win! {side} made {}, {short} short", i.runs)
+                }
+                Status::Batting | Status::Closed => String::new(),
+            };
+        }
         let Some(first) = &self.first else {
             let needed = i.needed().unwrap_or(0);
             let target = i.target.unwrap_or(0);
@@ -1021,7 +1193,13 @@ impl Session {
         if self.ball_time(now) < p.dead && !matches!(self.phase, Phase::Replay { .. }) {
             return None;
         }
-        Some(match p.outcome {
+        let what = match (p.extra, p.outcome) {
+            (Some(Extra::NoBall), Outcome::Dot) => return Some("No ball".to_owned()),
+            (Some(Extra::Wide), _) => return Some("Wide".to_owned()),
+            (Some(Extra::NoBall), _) => "No ball, ",
+            (None, _) => "",
+        };
+        let result = match p.outcome {
             Outcome::Six => "SIX!".to_owned(),
             Outcome::Four => "FOUR!".to_owned(),
             Outcome::Dot => "Dot ball".to_owned(),
@@ -1037,7 +1215,8 @@ impl Session {
                 }
             }
             Outcome::Out(d) => format!("OUT! {}", d.name()),
-        })
+        };
+        Some(format!("{what}{result}"))
     }
 
     /// The one line along the bottom: who is bowling, then what came down,
@@ -1092,6 +1271,15 @@ impl Session {
             return Some(words.to_owned());
         }
         let d = &self.delivery;
+        if self.bowling() {
+            let grip = self.spell.grip().name;
+            let Stage::LetGo(late) = self.spell.stage else {
+                return Some(format!("{grip} · {}", self.spell.words()));
+            };
+            let how = spell::timing_words(late, self.difficulty.release_window());
+            let ball = d.length.name().to_lowercase();
+            return Some(format!("{grip}, {ball}, {:.0} km/h · {how}", d.kmh));
+        }
         if replay || t >= 0.0 {
             return Some(format!("{}, {:.0} km/h", d.length.name(), d.kmh));
         }
@@ -1113,7 +1301,11 @@ impl Session {
     /// The caption for a player reading the scoreboard, which already names
     /// the bowler.
     pub fn caption_by_board(&self, now: f64) -> Option<String> {
-        if self.phase == Phase::Ball && self.ball_time(now) < 0.0 && self.coaching().is_none() {
+        if !self.bowling()
+            && self.phase == Phase::Ball
+            && self.ball_time(now) < 0.0
+            && self.coaching().is_none()
+        {
             return Some(self.turn().to_owned());
         }
         self.caption(now)
@@ -1158,6 +1350,20 @@ impl Session {
         if self.phase != Phase::Ball {
             return None;
         }
+        if self.bowling() {
+            let scale = CENTRE / LEAD_IN;
+            let at = |t: f32| (CENTRE + (t + GREEN) * scale).clamp(0.0, 1.0);
+            let window = self.difficulty.release_window();
+            return Some(Hint {
+                marker: at(self.ball_time(now)),
+                early: window * scale,
+                late: window * scale,
+                pressed: match self.spell.stage {
+                    Stage::LetGo(Some(late)) => Some((at(late - GREEN), late.abs() <= window)),
+                    _ => None,
+                },
+            });
+        }
         let (ideal, stroke) = shot::ideal(&self.delivery.flight, &self.stance)?;
         // The top `LEAD_IN` before the ideal moment, the centre line on it.
         let scale = CENTRE / LEAD_IN;
@@ -1177,7 +1383,12 @@ impl Session {
 
     /// What to do next, for a batter still learning to pull or push.
     pub fn coaching(&self) -> Option<Coach> {
-        if !self.by_hand || self.learned || self.phase != Phase::Ball || self.played.is_some() {
+        if self.bowling()
+            || !self.by_hand
+            || self.learned
+            || self.phase != Phase::Ball
+            || self.played.is_some()
+        {
             return None;
         }
         match self.batting {
@@ -2314,5 +2525,142 @@ mod tests {
                 s.played.as_ref().and_then(|p| p.stroked).map(|t| t.timing)
             );
         }
+    }
+
+    /// A game with the player bowling, as `choices` have it, at its first ball.
+    fn spell(seed: u64, choices: &[Input]) -> Session {
+        let mut s = Session::new(seed);
+        s.input(Input::Job(Job::Bowl), 0.0);
+        for &i in choices {
+            s.input(i, 0.0);
+        }
+        s.input(Input::Go, 0.0);
+        s
+    }
+
+    /// Runs in from `now` and lets go `late`, or never, then plays on until the
+    /// next ball or the end. Returns the ball, and when it was over.
+    fn bowl(s: &mut Session, mut now: f64, late: Option<f32>) -> (Played, f64) {
+        assert!(s.at_the_mark());
+        s.input(Input::Bowl, now);
+        let mut pressed = late.is_none();
+        let mut played = None;
+        while !s.at_the_mark() && s.phase != Phase::Over {
+            now += 1.0 / 60.0;
+            s.tick(now);
+            let at = s.release + f64::from(late.unwrap_or(0.0) - GREEN);
+            if !pressed && now >= at {
+                s.input(Input::Bowl, at);
+                pressed = true;
+            }
+            if matches!(s.phase, Phase::Replay { .. }) {
+                s.input(Input::Go, now);
+            }
+            played = s.played.clone().or(played);
+        }
+        (played.expect("it was bowled"), now)
+    }
+
+    #[test]
+    fn a_player_bowls_a_whole_game_and_defends_or_loses_it() {
+        let mut ends = [0; 2];
+        for seed in 0..12 {
+            let mut s = spell(seed, &[Input::Bowler(seed as usize % 5)]);
+            let ours = s.match_sides().batting;
+            assert_eq!(s.sides.fielding, ours);
+            let mut now = 1.0;
+            let mut n = 0;
+            while s.phase != Phase::Over {
+                s.input(Input::Grip(n % 3), now);
+                s.input(Input::Nudge([1, -1, -1, 1][n % 4], 0), now);
+                (_, now) = bowl(&mut s, now, Some(0.0));
+                n += 1;
+            }
+            let won = s.result().starts_with(ours.name());
+            assert_eq!(won, s.innings.status() == Status::Lost, "{}", s.result());
+            ends[usize::from(won)] += 1;
+            s.input(Input::Go, now);
+            assert_eq!(s.phase, Phase::Menu);
+            assert_eq!(s.match_sides().batting, ours);
+        }
+        assert!(ends[0] > 0 && ends[1] > 0, "{ends:?}");
+    }
+
+    #[test]
+    fn the_bowler_waits_to_be_told_and_the_arrows_move_the_spot_as_it_is_seen() {
+        let mut s = spell(3, &[]);
+        for i in 0..600 {
+            s.tick(f64::from(i) / 60.0);
+        }
+        assert!(s.at_the_mark());
+        let was = s.spell.spot;
+        // The left arrow, to the left as the bowler looks: -x.
+        s.input(Input::Nudge(1, 0), 10.0);
+        assert!(s.spell.spot.x < was.x);
+        s.input(Input::Nudge(0, 1), 10.0);
+        assert!(s.spell.spot.y < was.y, "up is nearer the batter");
+        for _ in 0..100 {
+            s.input(Input::Nudge(-1, -1), 10.0);
+        }
+        assert!(s.spell.spot.x <= 0.8 && s.spell.spot.y <= 11.0);
+        let spot = s.spell.spot;
+        bowl(&mut s, 10.0, Some(0.0));
+        assert_eq!(s.spell.spot, spot, "kept for the next ball");
+    }
+
+    #[test]
+    fn a_press_as_the_bowler_sets_off_does_not_let_go_and_none_at_all_is_a_no_ball() {
+        let mut s = spell(3, &[]);
+        s.input(Input::Bowl, 1.0);
+        s.input(Input::Bowl, 1.1);
+        assert!(s.played.is_none());
+        let mut s = spell(3, &[]);
+        let (p, _) = bowl(&mut s, 1.0, None);
+        assert_eq!(p.extra, Some(Extra::NoBall));
+        assert_eq!(s.innings.balls, 0);
+        assert!(s.innings.runs >= 1);
+    }
+
+    #[test]
+    fn the_bowler_changes_before_an_over_and_only_the_side_within_one() {
+        let mut s = spell(5, &[Input::Bowler(4)]);
+        assert_eq!(s.delivery.style.name, "Leg-spinner");
+        s.input(Input::Bowler(1), 1.0);
+        s.input(Input::Arm(Hand::Left), 1.0);
+        assert_eq!(s.delivery.style.name, "Swing bowler");
+        assert_eq!(s.delivery.action.arm, Hand::Left);
+        let (p, mut now) = bowl(&mut s, 1.0, None);
+        assert_eq!(p.delivery.action.arm, Hand::Left);
+        // One has been bowled, though it does not count.
+        assert!(!s.choosing());
+        s.input(Input::Bowler(0), now);
+        s.input(Input::Arm(Hand::Right), now);
+        s.input(Input::Around(true), now);
+        assert_eq!(s.delivery.style.name, "Swing bowler");
+        assert_eq!(s.delivery.action.arm, Hand::Left);
+        assert!(s.delivery.action.around);
+        while s.innings.balls < 6 && s.phase != Phase::Over {
+            (_, now) = bowl(&mut s, now, Some(0.0));
+            s.innings.wickets = 0;
+            s.innings.runs = 0;
+        }
+        assert!(s.choosing());
+        s.input(Input::Bowler(3), now);
+        assert_eq!(s.delivery.style.name, "Off-spinner");
+    }
+
+    #[test]
+    fn two_players_both_bat_whatever_one_would_do() {
+        let mut s = Session::new(4);
+        s.input(Input::Nation(Nation::India), 0.0);
+        s.input(Input::Job(Job::Bowl), 0.0);
+        assert!(s.bowling());
+        assert_eq!(s.match_sides().batting, Nation::India);
+        s.input(Input::Players(Players::Two), 0.0);
+        assert!(!s.bowling());
+        assert_eq!(s.sides.batting, Nation::India);
+        s.input(Input::Players(Players::One), 0.0);
+        assert!(s.bowling());
+        assert_eq!(s.sides.fielding, Nation::India);
     }
 }
