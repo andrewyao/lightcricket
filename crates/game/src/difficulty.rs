@@ -146,6 +146,30 @@ impl Difficulty {
         }
     }
 
+    /// The level the other side plays at, against a player who bowls.
+    pub fn flipped(self) -> Difficulty {
+        match self {
+            Difficulty::Easy => Difficulty::Hard,
+            Difficulty::Medium => Difficulty::Medium,
+            Difficulty::Hard => Difficulty::Easy,
+        }
+    }
+
+    /// Seconds either side of the right moment to let the ball go that count
+    /// as on time.
+    pub fn release_window(self) -> f32 {
+        match self {
+            Difficulty::Easy => 0.14,
+            Difficulty::Medium => 0.1,
+            Difficulty::Hard => 0.07,
+        }
+    }
+
+    /// The runs a player who bowls has to defend in `format`.
+    pub fn defends(self, format: Format) -> u16 {
+        self.flipped().target(format)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Difficulty::Easy => "Easy",

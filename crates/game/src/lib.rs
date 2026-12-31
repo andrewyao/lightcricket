@@ -2,6 +2,7 @@
 //! Seeded chance comes from `lightmath::Rng`.
 
 pub mod ball;
+pub mod bot;
 pub mod delivery;
 pub mod difficulty;
 pub mod fielding;

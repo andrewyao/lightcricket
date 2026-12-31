@@ -1,9 +1,9 @@
 //! A chase: so many runs to win, off so many balls, with so many wickets.
 
-use crate::delivery::{ATTACK, Bowler, Delivery, Style};
+use crate::delivery::{ATTACK, Bowler, Delivery, Release, Style};
 use crate::difficulty::Difficulty;
-use crate::fielding::{self, Fielder, Plan, Scored};
-use crate::play::{Outcome, Played, play};
+use crate::fielding::{self, Fielder, Plan, Role, Scored};
+use crate::play::{Extra, Outcome, Played, play};
 use crate::rand::Rng;
 use crate::running;
 use crate::shot::Shot;
@@ -79,8 +79,16 @@ pub enum Status {
     Closed,
 }
 
+/// A ball in the scorebook.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub outcome: Outcome,
+    pub extra: Option<Extra>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Innings {
+    /// The level the batter plays at.
     pub difficulty: Difficulty,
     pub format: Format,
     pub hand: Hand,
@@ -88,10 +96,13 @@ pub struct Innings {
     pub target: Option<u16>,
     pub runs: u16,
     pub wickets: u8,
+    /// The balls that count: no-balls and wides do not.
     pub balls: u8,
-    pub log: Vec<Outcome>,
+    pub log: Vec<Entry>,
     /// Where each stroke off the bat went, oldest first: the field follows.
     pub wagon: Vec<Scored>,
+    /// Who bowls this over, when a player chooses.
+    chosen: Option<&'static Style>,
     /// The field for the last ball, its over, and the plan for that.
     last: Option<(u8, Plan, [Fielder; 11])>,
     seed: u64,
@@ -115,6 +126,7 @@ impl Innings {
             balls: 0,
             log: Vec::new(),
             wagon: Vec::new(),
+            chosen: None,
             last: None,
             seed,
             rng: Rng::new(seed),
@@ -129,12 +141,55 @@ impl Innings {
         }
     }
 
+    /// An innings a player bowls at `level`, `style` first, to a computer that
+    /// chases a target. An easy one has a poor batter and a fine field.
+    pub fn defending(
+        format: Format,
+        level: Difficulty,
+        hand: Hand,
+        style: &'static Style,
+        seed: u64,
+    ) -> Innings {
+        Innings {
+            target: Some(level.defends(format)),
+            chosen: Some(style),
+            ..Innings::of(format, level.flipped(), hand, seed)
+        }
+    }
+
+    /// Whether no ball of the over to come has been bowled, fair or not.
+    pub fn new_over(&self) -> bool {
+        self.balls.is_multiple_of(BALLS_PER_OVER)
+            && self.log.last().is_none_or(|e| e.extra.is_none())
+    }
+
+    /// Has `style` bowl the over, if a player chooses and it is not begun.
+    pub fn choose(&mut self, style: &'static Style) {
+        if self.chosen.is_some() && self.new_over() {
+            self.chosen = Some(style);
+        }
+    }
+
+    /// The balls bowled since `balls` that count had been, extras and all.
+    pub fn since(&self, balls: u8) -> &[Entry] {
+        let mut left = balls;
+        let from = self.log.iter().position(|e| {
+            let there = left == 0;
+            left -= u8::from(!there && e.extra.is_none());
+            there
+        });
+        from.map_or(&[], |k| &self.log[k..])
+    }
+
     fn over(&self) -> u8 {
         self.balls / BALLS_PER_OVER
     }
 
     /// Who bowls the next ball.
     pub fn style(&self) -> &'static Style {
+        if let Some(style) = self.chosen {
+            return style;
+        }
         let plan = self.format.plan();
         &ATTACK[plan[usize::from(self.over()).min(plan.len() - 1)]]
     }
@@ -153,16 +208,37 @@ impl Innings {
             over >= self.format.death(),
             self.hand,
         );
+        d.field = self.set_field();
+        d
+    }
+
+    /// The ball a player lets go as `release`, where their level forgives
+    /// `window` seconds either side.
+    pub fn release(&mut self, release: Release, window: f32) -> Delivery {
+        let style = self.style();
+        let mut d = Delivery::released(&mut self.rng, style, release, window, self.hand);
+        d.field = self.set_field();
+        // They follow through to the side they bowl from.
+        for f in d.field.iter_mut().filter(|f| f.role == Role::Bowler) {
+            f.at.x = f.at.x.abs() * release.action.lane();
+            f.from.x = f.from.x.abs() * release.action.lane();
+        }
+        d
+    }
+
+    /// The field for the next ball.
+    fn set_field(&mut self) -> [Fielder; 11] {
+        let (over, kind) = (self.over(), self.bowler());
         // Between balls of an over the field shifts a step; a new over, a
         // new bowler, and a new plan for them, but the strokes so far still
         // tell on it.
         let powerplay = over < self.format.powerplay();
         let same = self.last.filter(|(o, ..)| *o == over);
-        let plan = same.map_or_else(|| self.plan(over, style.kind, powerplay), |(_, p, _)| p);
+        let plan = same.map_or_else(|| self.plan(over, kind, powerplay), |(_, p, _)| p);
         let was = same.map(|(.., f)| f);
-        d.field = fielding::set(&plan, self.hand, powerplay, &self.wagon, was.as_ref());
-        self.last = Some((over, plan, d.field));
-        d
+        let field = fielding::set(&plan, self.hand, powerplay, &self.wagon, was.as_ref());
+        self.last = Some((over, plan, field));
+        field
     }
 
     /// The field for `over`, by chance of its own, so that what is bowled
@@ -176,12 +252,17 @@ impl Innings {
     /// Plays `delivery` and scores it.
     pub fn play(&mut self, delivery: &Delivery, stance: Stance, shot: Option<Shot>) -> Played {
         let played = play(delivery, stance, shot, self.difficulty, &mut self.rng);
-        self.balls += 1;
+        let extra = played.extra;
+        self.balls += u8::from(extra.is_none());
+        self.runs += u16::from(extra.is_some());
         self.runs += played.outcome.runs();
         if matches!(played.outcome, Outcome::Out(_)) {
             self.wickets += 1;
         }
-        self.log.push(played.outcome);
+        self.log.push(Entry {
+            outcome: played.outcome,
+            extra,
+        });
         if let Some(hit) = played.stroked.and_then(|s| s.hit) {
             let runs = played.outcome.runs().min(6) as u8;
             self.wagon.push(Scored::new(hit.vel, self.hand, runs));
@@ -202,7 +283,7 @@ impl Innings {
         self.runs = self.runs - was.runs() + is.runs();
         self.wickets = self.wickets - out(was) + out(is);
         if let Some(last) = self.log.last_mut() {
-            *last = is;
+            last.outcome = is;
         }
         if let Some(last) = self.wagon.last_mut()
             && played.bat.is_some()
@@ -494,5 +575,59 @@ mod tests {
             hard[6]
         );
         assert!(easy[5] < hard[5], "{} vs {} out", easy[5], hard[5]);
+    }
+
+    /// Bowls one ball to a batter who leaves it, let go this late.
+    fn ball(innings: &mut Innings, late: Option<f32>, x: f32) -> Played {
+        let release = Release {
+            spot: glam::Vec2::new(x, 5.0),
+            grip: &innings.style().grips[0],
+            action: Default::default(),
+            late,
+        };
+        let d = innings.release(release, 0.1);
+        innings.play(&d, Stance::new(innings.hand), None)
+    }
+
+    #[test]
+    fn extras_score_a_run_and_never_use_up_a_ball() {
+        let format = Format::default();
+        let mut innings = Innings::defending(format, Difficulty::Easy, Hand::Right, &ATTACK[2], 5);
+        for n in 1..=4 {
+            assert_eq!(ball(&mut innings, None, -0.3).extra, Some(Extra::NoBall));
+            assert_eq!(ball(&mut innings, Some(0.0), -2.0).extra, Some(Extra::Wide));
+            assert_eq!((innings.balls, innings.runs), (0, 2 * n));
+        }
+        assert_eq!(innings.since(0).len(), 8);
+        while innings.balls < 6 {
+            ball(&mut innings, Some(-0.02), -0.4);
+        }
+        let over = innings.since(0);
+        assert_eq!(over.iter().filter(|e| e.extra.is_none()).count(), 6);
+        assert_eq!(innings.since(6), []);
+        ball(&mut innings, None, -0.3);
+        assert_eq!(innings.since(6).len(), 1);
+    }
+
+    #[test]
+    fn a_bowler_is_chosen_for_an_over_and_kept_to_its_end() {
+        let format = Format::default();
+        let mut innings = Innings::defending(format, Difficulty::Easy, Hand::Right, &ATTACK[0], 5);
+        innings.choose(&ATTACK[4]);
+        assert_eq!(innings.style().name, ATTACK[4].name);
+        ball(&mut innings, None, -0.3);
+        innings.choose(&ATTACK[1]);
+        assert_eq!(innings.style().name, ATTACK[4].name, "a no-ball began it");
+        while innings.balls < 6 {
+            innings.choose(&ATTACK[1]);
+            assert_eq!(innings.style().name, ATTACK[4].name);
+            ball(&mut innings, Some(0.0), -0.4);
+            innings.wickets = 0;
+        }
+        innings.choose(&ATTACK[1]);
+        assert_eq!(innings.style().name, ATTACK[1].name);
+        let mut chase = Innings::new(Difficulty::Easy, Hand::Right, 5);
+        chase.choose(&ATTACK[4]);
+        assert_eq!(chase.style().name, ATTACK[0].name, "the game picks its own");
     }
 }

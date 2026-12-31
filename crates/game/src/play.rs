@@ -1,16 +1,17 @@
 //! One ball, start to finish: the stroke, if any, then what the pads, the
 //! stumps, and the field make of it.
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 use crate::ball::{Ball, DT, Flight};
 use crate::delivery::Delivery;
 use crate::difficulty::Difficulty;
 use crate::fielding::{self, Chase, Fate, Role};
+use crate::ground::POPPING;
 use crate::rand::Rng;
 use crate::running::{self, Aim, End, Leg, Throw};
 use crate::shot::{self, Shot, Stroked};
-use crate::stance::Stance;
+use crate::stance::{Hand, Stance};
 use crate::umpire::{self, Dismissal};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -34,6 +35,29 @@ impl Outcome {
     }
 }
 
+/// What makes a ball one more run, and not one of the over's. The game bowls
+/// none itself: only a player who bowls does.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Extra {
+    NoBall,
+    Wide,
+}
+
+/// How far from the middle stump a ball no bat met may pass the crease: on the
+/// off side, and to leg, where it need only miss the pads.
+const WIDE_OFF: f32 = 0.95;
+const WIDE_LEG: f32 = 0.55;
+
+/// Whether `delivery`, left or missed, went by too wide to play.
+fn wide(delivery: &Delivery, hand: Hand) -> bool {
+    let flight = &delivery.flight;
+    delivery.grip.is_some()
+        && flight.crossing(POPPING, 0.0).is_some_and(|t| {
+            let x = flight.at(t).x * hand.side();
+            !(-WIDE_OFF..=WIDE_LEG).contains(&x)
+        })
+}
+
 /// A ball, played out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Played {
@@ -47,6 +71,8 @@ pub struct Played {
     pub pads: Option<f32>,
     pub stumps: Option<f32>,
     pub outcome: Outcome,
+    /// What it is besides, if not a fair ball.
+    pub extra: Option<Extra>,
     /// The fielder who went after it.
     pub chase: Option<Chase>,
     /// Who put a chance down.
@@ -126,6 +152,15 @@ pub fn play(
     } else {
         umpire::hits_pads(flight, &stance, 0.0, f32::INFINITY)
     };
+    let no_ball = delivery.no_ball();
+    // Off a no-ball only a run out counts.
+    let out = |how| {
+        if no_ball {
+            Outcome::Dot
+        } else {
+            Outcome::Out(how)
+        }
+    };
     let mut played = Played {
         delivery: delivery.clone(),
         stance,
@@ -135,6 +170,7 @@ pub fn play(
         pads: None,
         stumps: None,
         outcome: Outcome::Dot,
+        extra: no_ball.then_some(Extra::NoBall),
         chase: None,
         dropped: Vec::new(),
         live: None,
@@ -155,7 +191,7 @@ pub fn play(
                 let rest = deflected(&off, t, rng);
                 played.path = flight.then(hit.at, off.then(t, rest));
                 played.stumps = Some(t);
-                played.outcome = Outcome::Out(Dismissal::Bowled);
+                played.outcome = out(Dismissal::Bowled);
                 played.dead = t + LINGER;
                 return played;
             }
@@ -165,6 +201,14 @@ pub fn play(
                 fielding::field(&off, hit.at, &fielders, difficulty.fielding(), rng, |k| {
                     dropped.push(k)
                 });
+            let fate = match fate {
+                Fate::Caught { by, at } if no_ball => {
+                    let to = off.at(at);
+                    let moved = Vec2::new(to.x, to.z).distance(fielders[by].at);
+                    Fate::Fielded { by, at, moved }
+                }
+                fate => fate,
+            };
             played.dropped = dropped;
             played.chase = chase;
             let (outcome, end) = match fate {
@@ -218,7 +262,7 @@ pub fn play(
             played.pads = Some(t);
             let offered = shot.is_some();
             played.outcome = if umpire::lbw(flight, stance.hand, t, offered) {
-                Outcome::Out(Dismissal::Lbw)
+                out(Dismissal::Lbw)
             } else {
                 Outcome::Dot
             };
@@ -228,9 +272,11 @@ pub fn play(
         (None, None) => {
             if let Some(t) = umpire::hits_stumps(flight, 0.0) {
                 played.stumps = Some(t);
-                played.outcome = Outcome::Out(Dismissal::Bowled);
+                played.outcome = out(Dismissal::Bowled);
                 played.path = flight.then(t, deflected(flight, t, rng));
                 played.dead = t + LINGER + 0.6;
+            } else if !no_ball && wide(delivery, stance.hand) {
+                played.extra = Some(Extra::Wide);
             }
         }
     }
@@ -370,5 +416,56 @@ mod tests {
         let a = play(&d, stance, Some(shot), Difficulty::Hard, &mut Rng::new(9));
         let b = play(&d, stance, Some(shot), Difficulty::Hard, &mut Rng::new(9));
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_no_ball_is_never_bowled_lbw_or_caught_but_may_be_run_out() {
+        let stance = Stance::new(Hand::Right);
+        let (mut wickets, mut thrown, mut run_out) = (0, 0, 0);
+        for seed in 0..300 {
+            let x = [-0.12, 0.05, -0.3][seed as usize % 3];
+            let mut d = ball_at(x, [3.0, 7.5][seed as usize % 2], 132.0);
+            let late = (seed % 11) as f32 * 0.03 - 0.15;
+            let shot = press(&d, &stance, Key::ALL[seed as usize % 2], false, late);
+            let shot = (seed % 5 != 0).then_some(shot);
+            let go = |d: &Delivery| play(d, stance, shot, Difficulty::Hard, &mut Rng::new(seed));
+            let fair = go(&d);
+            d.overstep = 0.2;
+            let mut p = go(&d);
+            assert_eq!(p.extra, Some(Extra::NoBall));
+            assert!(!matches!(p.outcome, Outcome::Out(_)), "{:?}", p.outcome);
+            if matches!(fair.outcome, Outcome::Out(_)) {
+                wickets += 1;
+                assert_eq!(
+                    (p.bat, p.pads, p.stumps),
+                    (fair.bat, fair.pads, fair.stumps)
+                );
+            }
+            if let (Outcome::Out(Dismissal::Caught { .. }), Some(live)) = (fair.outcome, p.live) {
+                assert!(p.throw.is_some());
+                thrown += 1;
+                p.call(&[live - 0.5]);
+                run_out += usize::from(matches!(p.outcome, Outcome::Out(_)));
+            }
+        }
+        assert!(
+            wickets > 20 && thrown > 5 && run_out > 0,
+            "{wickets} {thrown} {run_out}"
+        );
+    }
+
+    #[test]
+    fn a_player_s_ball_out_of_reach_is_wide_unless_it_is_hit_or_hits() {
+        let stance = Stance::new(Hand::Right);
+        let left = |x: f32, theirs: bool| {
+            let mut d = ball_at(x, 5.0, 130.0);
+            d.grip = theirs.then_some(&d.style.grips[0]);
+            play(&d, stance, None, Difficulty::Medium, &mut Rng::new(1)).extra
+        };
+        assert_eq!(left(-1.3, true), Some(Extra::Wide));
+        assert_eq!(left(0.9, true), Some(Extra::Wide));
+        assert_eq!(left(-0.4, true), None);
+        assert_eq!(left(0.05, true), None, "on the pads");
+        assert_eq!(left(-1.3, false), None, "the game's own bowlers bowl none");
     }
 }
