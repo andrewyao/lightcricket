@@ -41,6 +41,8 @@ fn delivery(bowler: Bowler, x: f32, z: f32, kmh: f32) -> Delivery {
         ball,
         flight: Flight::fly(ball, 0.0, 3.0, |_, b| b.pos.z < KEEPER_Z),
         field: placings(bowler, Hand::Right),
+        grip: None,
+        overstep: 0.0,
     }
 }
 

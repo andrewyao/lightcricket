@@ -84,6 +84,8 @@ fn main() {
             ball,
             flight: Flight::fly(ball, 0.0, 3.0, |_, b| b.pos.z < KEEPER_Z),
             field: placings(bowler, hand),
+            grip: None,
+            overstep: 0.0,
         };
         let Some((at, _)) = fit(&d.flight, &stance, stroke) else {
             println!("{stroke:?}: never reaches the bat");

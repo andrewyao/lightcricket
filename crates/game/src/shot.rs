@@ -1199,6 +1199,8 @@ pub(crate) mod tests {
             ball,
             flight: Flight::fly(ball, 0.0, 3.0, |_, b| b.pos.z < KEEPER_Z),
             field: crate::fielding::placings(Bowler::Pace, Hand::Right),
+            grip: None,
+            overstep: 0.0,
         }
     }
 

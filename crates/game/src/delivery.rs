@@ -17,6 +17,8 @@ pub enum Bowler {
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Length {
+    /// It reaches the batter without bouncing.
+    FullToss,
     Yorker,
     Full,
     Good,
@@ -35,6 +37,7 @@ pub enum Line {
 impl Length {
     pub fn name(self) -> &'static str {
         match self {
+            Length::FullToss => "Full toss",
             Length::Yorker => "Yorker",
             Length::Full => "Full",
             Length::Good => "Good length",
@@ -46,6 +49,7 @@ impl Length {
     /// How far from the striker's stumps it pitches.
     fn range(self, bowler: Bowler) -> (f32, f32) {
         match (bowler, self) {
+            (_, Length::FullToss) => (-4.0, 0.0),
             (_, Length::Yorker) => (0.7, 1.5),
             (Bowler::Pace, Length::Full) => (2.0, 3.5),
             (Bowler::Pace, Length::Good) => (4.0, 6.5),
@@ -55,6 +59,21 @@ impl Length {
             (Bowler::Spin, Length::Good) => (3.0, 5.0),
             (Bowler::Spin, Length::Short | Length::Bouncer) => (5.5, 7.0),
         }
+    }
+
+    /// What a ball pitching `z` from the striker's stumps is: the length
+    /// whose range is nearest.
+    fn of(bowler: Bowler, z: f32) -> Length {
+        let off = |l: Length| {
+            let (from, to) = l.range(bowler);
+            (from - z).max(z - to).max(0.0)
+        };
+        // A spinner's bouncer is only short.
+        [Length::FullToss]
+            .into_iter()
+            .chain(LENGTHS)
+            .min_by(|&a, &b| off(a).total_cmp(&off(b)))
+            .unwrap_or(Length::Good)
     }
 }
 
@@ -67,6 +86,18 @@ impl Line {
             Line::Middle => (-0.05, 0.05),
             Line::Leg => (0.08, 0.2),
         }
+    }
+
+    /// The line a ball pitching at a right-hander's `x` is on.
+    fn of(x: f32) -> Line {
+        let off = |l: Line| {
+            let (from, to) = l.range();
+            (from - x).max(x - to).max(0.0)
+        };
+        LINES
+            .into_iter()
+            .min_by(|&a, &b| off(a).total_cmp(&off(b)))
+            .unwrap_or(Line::Middle)
     }
 }
 
@@ -85,6 +116,83 @@ pub struct Delivery {
     pub flight: Flight,
     /// The field set for it, in the world.
     pub field: [Fielder; 11],
+    /// How it was held, if a player bowled it.
+    pub grip: Option<&'static Grip>,
+    /// How far over the popping crease the bowler's front foot came down, in
+    /// metres: 0 for a fair ball, more for a no-ball.
+    pub overstep: f32,
+}
+
+/// A way to hold the ball, for a player bowling: what it does that the
+/// bowler's stock ball does not.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Grip {
+    pub name: &'static str,
+    /// Its pace, as a share of the bowler's own.
+    pub pace: f32,
+    /// How it moves in the air, in m/s²: - away from the batter.
+    pub swing: f32,
+    /// How it turns off the pitch, in m/s: - to a right-hander's off side,
+    /// whichever way the batter stands.
+    pub turn: f32,
+    /// How much more it may move off the pitch, either way.
+    pub seam: f32,
+    /// How high it bounces, least to most, against the usual.
+    pub kick: (f32, f32),
+}
+
+/// A ball as a player lets go of it.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Release {
+    /// Where on the pitch it is meant to land, (x, z).
+    pub spot: Vec2,
+    pub grip: &'static Grip,
+    /// Seconds after the right moment it was let go, - before it. `None` if
+    /// the bowler ran on and never did.
+    pub late: Option<f32>,
+}
+
+/// The latest a ball can be let go, in seconds after the right moment.
+pub const LATEST: f32 = 0.18;
+
+/// Metres a ball let go one window late falls short of its spot; as early, it
+/// goes as much further.
+const SHORT_BY: f32 = 1.1;
+/// The most it goes further, or falls short.
+const MOST_FURTHER: f32 = 6.0;
+const MOST_SHORT: f32 = 4.0;
+/// How far a ball strays from where it was sent, across and along, as a
+/// standard deviation: at the right moment, and more for each window off it.
+const STRAY: Vec2 = Vec2::new(0.05, 0.2);
+const STRAY_MORE: Vec2 = Vec2::new(0.07, 0.2);
+/// The most windows off that count toward that.
+const STRAY_MOST: f32 = 3.0;
+/// The full toss that goes furthest would land this far behind the stumps.
+const FURTHEST: f32 = -2.5;
+/// The shortest ball pitches here.
+const SHORTEST: f32 = 13.0;
+
+/// How often the bowler oversteps, at the right moment and at the latest.
+const OVERSTEPS: (f32, f32) = (0.02, 0.3);
+
+impl Release {
+    /// The chance of overstepping.
+    pub fn no_ball(&self) -> f32 {
+        let (least, most) = OVERSTEPS;
+        self.late.map_or(1.0, |late| {
+            least + (most - least) * (late / LATEST).clamp(0.0, 1.0)
+        })
+    }
+
+    /// Where it lands, for a bowler whose level forgives `window` seconds.
+    fn lands(&self, rng: &mut Rng, window: f32) -> Vec2 {
+        let miss = self.late.unwrap_or(LATEST).min(LATEST) / window;
+        let short = (miss * SHORT_BY).clamp(-MOST_FURTHER, MOST_SHORT);
+        let stray = STRAY + STRAY_MORE * miss.abs().min(STRAY_MOST);
+        let off = Vec2::new(normal(rng), normal(rng)) * stray;
+        let at = self.spot + Vec2::Y * short + off;
+        Vec2::new(at.x, at.y.clamp(FURTHEST, SHORTEST))
+    }
 }
 
 /// Where the bowler lets go: right-arm over the wicket.
@@ -123,6 +231,9 @@ pub struct Style {
     pub lines: [f32; 4],
     /// The share of slower balls.
     pub slower: f32,
+    /// The ways a player bowling as them may hold the ball, the stock one
+    /// first.
+    pub grips: &'static [Grip],
 }
 
 /// The attack, five bowlers of two overs each.
@@ -139,6 +250,32 @@ pub const ATTACK: [Style; 5] = [
         lengths: [0.1, 0.2, 0.4, 0.2, 0.1],
         lines: [0.18, 0.42, 0.28, 0.12],
         slower: 0.05,
+        grips: &[
+            Grip {
+                name: "Fast",
+                pace: 1.0,
+                swing: -0.6,
+                turn: 0.0,
+                seam: 0.15,
+                kick: (1.0, 1.0),
+            },
+            Grip {
+                name: "Cross-seam",
+                pace: 0.97,
+                swing: 0.0,
+                turn: 0.0,
+                seam: 0.1,
+                kick: (0.75, 1.3),
+            },
+            Grip {
+                name: "Slower",
+                pace: 0.78,
+                swing: 0.0,
+                turn: 0.0,
+                seam: 0.1,
+                kick: (1.0, 1.0),
+            },
+        ],
     },
     Style {
         name: "Swing bowler",
@@ -152,6 +289,32 @@ pub const ATTACK: [Style; 5] = [
         lengths: [0.12, 0.35, 0.34, 0.16, 0.03],
         lines: [0.14, 0.41, 0.29, 0.16],
         slower: 0.1,
+        grips: &[
+            Grip {
+                name: "Outswing",
+                pace: 1.0,
+                swing: -2.4,
+                turn: 0.0,
+                seam: 0.1,
+                kick: (1.0, 1.0),
+            },
+            Grip {
+                name: "Inswing",
+                pace: 1.0,
+                swing: 2.4,
+                turn: 0.0,
+                seam: 0.1,
+                kick: (1.0, 1.0),
+            },
+            Grip {
+                name: "Slower",
+                pace: 0.78,
+                swing: -0.8,
+                turn: 0.0,
+                seam: 0.1,
+                kick: (1.0, 1.0),
+            },
+        ],
     },
     Style {
         name: "Seamer",
@@ -165,6 +328,32 @@ pub const ATTACK: [Style; 5] = [
         lengths: [0.08, 0.15, 0.5, 0.22, 0.05],
         lines: [0.12, 0.43, 0.3, 0.15],
         slower: 0.1,
+        grips: &[
+            Grip {
+                name: "Leg cutter",
+                pace: 0.94,
+                swing: 0.0,
+                turn: -0.8,
+                seam: 0.1,
+                kick: (1.0, 1.0),
+            },
+            Grip {
+                name: "Off cutter",
+                pace: 0.94,
+                swing: 0.0,
+                turn: 0.8,
+                seam: 0.1,
+                kick: (1.0, 1.0),
+            },
+            Grip {
+                name: "Upright seam",
+                pace: 1.0,
+                swing: -0.3,
+                turn: 0.0,
+                seam: 0.5,
+                kick: (1.0, 1.15),
+            },
+        ],
     },
     Style {
         name: "Off-spinner",
@@ -178,6 +367,40 @@ pub const ATTACK: [Style; 5] = [
         lengths: [0.03, 0.35, 0.5, 0.12, 0.0],
         lines: [0.22, 0.52, 0.19, 0.07],
         slower: 0.0,
+        grips: &[
+            Grip {
+                name: "Off break",
+                pace: 1.0,
+                swing: -0.3,
+                turn: 0.9,
+                seam: 0.1,
+                kick: (1.0, 1.0),
+            },
+            Grip {
+                name: "Doosra",
+                pace: 0.97,
+                swing: 0.3,
+                turn: -0.7,
+                seam: 0.1,
+                kick: (1.0, 1.0),
+            },
+            Grip {
+                name: "Top spinner",
+                pace: 0.96,
+                swing: 0.0,
+                turn: 0.0,
+                seam: 0.1,
+                kick: (1.2, 1.3),
+            },
+            Grip {
+                name: "Arm ball",
+                pace: 1.08,
+                swing: -1.2,
+                turn: 0.0,
+                seam: 0.1,
+                kick: (0.9, 1.0),
+            },
+        ],
     },
     Style {
         name: "Leg-spinner",
@@ -191,6 +414,40 @@ pub const ATTACK: [Style; 5] = [
         lengths: [0.05, 0.3, 0.4, 0.25, 0.0],
         lines: [0.25, 0.44, 0.22, 0.09],
         slower: 0.0,
+        grips: &[
+            Grip {
+                name: "Leg break",
+                pace: 1.0,
+                swing: 0.3,
+                turn: -1.2,
+                seam: 0.15,
+                kick: (1.0, 1.0),
+            },
+            Grip {
+                name: "Googly",
+                pace: 0.97,
+                swing: -0.3,
+                turn: 1.0,
+                seam: 0.15,
+                kick: (1.0, 1.1),
+            },
+            Grip {
+                name: "Top spinner",
+                pace: 0.96,
+                swing: 0.0,
+                turn: 0.0,
+                seam: 0.1,
+                kick: (1.2, 1.35),
+            },
+            Grip {
+                name: "Flipper",
+                pace: 1.18,
+                swing: 0.0,
+                turn: 0.0,
+                seam: 0.1,
+                kick: (0.6, 0.7),
+            },
+        ],
     },
 ];
 
@@ -295,7 +552,54 @@ impl Delivery {
             ball,
             flight,
             field: placings(bowler, hand),
+            grip: None,
+            overstep: 0.0,
         }
+    }
+
+    /// The ball `style`'s bowler lets go as `release` to a `hand`ed batter,
+    /// where the level forgives `window` seconds either side.
+    pub fn released(
+        rng: &mut Rng,
+        style: &'static Style,
+        release: Release,
+        window: f32,
+        hand: Hand,
+    ) -> Delivery {
+        let Release { grip, .. } = release;
+        let bowler = style.kind;
+        let bounce = release.lands(rng, window);
+        let kmh = rng.range(style.kmh.0, style.kmh.1) * grip.pace;
+        let swing = rng.range(0.8, 1.2) * grip.swing * hand.side();
+        let turn = rng.range(0.8, 1.2) * grip.turn + normal(rng) * grip.seam;
+        let kick = rng.range(grip.kick.0, grip.kick.1);
+        let overstep = if rng.chance(release.no_ball()) {
+            rng.range(0.1, 0.3)
+        } else {
+            0.0
+        };
+        let from = self::release(bowler) - Vec3::Z * overstep;
+        let ball = Ball {
+            kick,
+            ..aim(from, bounce, kmh / 3.6, swing, turn)
+        };
+        let flight = Flight::fly(ball, 0.0, 3.0, |_, b| b.pos.z < KEEPER_Z);
+        Delivery {
+            bowler,
+            style,
+            length: Length::of(bowler, bounce.y),
+            line: Line::of(bounce.x * hand.side()),
+            kmh,
+            ball,
+            flight,
+            field: placings(bowler, hand),
+            grip: Some(grip),
+            overstep,
+        }
+    }
+
+    pub fn no_ball(&self) -> bool {
+        self.overstep > 0.0
     }
 }
 
@@ -359,6 +663,10 @@ mod tests {
             (40.0, 0.0, Vec2::new(0.0, 5.0)),
             (42.0, 2.0, Vec2::new(-0.2, 1.0)),
             (38.0, -1.5, Vec2::new(0.15, 10.5)),
+            (38.0, 0.5, Vec2::new(0.1, 13.0)),
+            // Full tosses, which would land behind the stumps.
+            (40.0, 1.0, Vec2::new(-0.2, -4.0)),
+            (20.0, 0.3, Vec2::new(0.2, -4.0)),
             (23.0, 0.3, Vec2::new(-0.1, 3.0)),
         ] {
             let ball = aim(release(Bowler::Pace), bounce, speed, drift, 0.0);
@@ -393,5 +701,103 @@ mod tests {
                 d.kmh
             );
         }
+    }
+
+    const WINDOW: f32 = 0.11;
+
+    /// Where 400 balls aimed at (-0.1, 5) and let go `late` landed, and how
+    /// many were no-balls.
+    fn let_go(style: &'static Style, late: Option<f32>) -> (Vec<Vec2>, usize) {
+        let release = Release {
+            spot: Vec2::new(-0.1, 5.0),
+            grip: &style.grips[0],
+            late,
+        };
+        let mut rng = Rng::new(3);
+        let balls: Vec<Delivery> = (0..400)
+            .map(|_| Delivery::released(&mut rng, style, release, WINDOW, Hand::Right))
+            .collect();
+        let landed = balls.iter().filter_map(|d| d.flight.first_bounce(0.0));
+        let landed = landed.map(|(_, at)| Vec2::new(at.x, at.z)).collect();
+        (landed, balls.iter().filter(|d| d.no_ball()).count())
+    }
+
+    fn mean_and_spread(at: &[Vec2]) -> (Vec2, Vec2) {
+        let n = at.len() as f32;
+        let mean = at.iter().sum::<Vec2>() / n;
+        let var = at.iter().map(|p| (*p - mean) * (*p - mean)).sum::<Vec2>() / n;
+        (mean, Vec2::new(var.x.sqrt(), var.y.sqrt()))
+    }
+
+    #[test]
+    fn early_goes_further_late_falls_short_and_a_miss_strays() {
+        for style in &ATTACK {
+            let on = |late| mean_and_spread(&let_go(style, Some(late)).0);
+            let (right, tight) = on(0.0);
+            assert!(right.distance(Vec2::new(-0.1, 5.0)) < 0.1, "{right}");
+            let (early, loose) = on(-0.15);
+            assert!(early.y < right.y - 1.0, "{early}");
+            assert!(loose.x > tight.x * 1.5 && loose.y > tight.y * 1.5);
+            let (late, loose) = on(0.15);
+            assert!(late.y > right.y + 1.0, "{late}");
+            assert!(loose.x > tight.x * 1.5 && loose.y > tight.y * 1.5);
+        }
+    }
+
+    #[test]
+    fn oversteps_are_rare_on_time_commoner_late_and_certain_if_never_let_go() {
+        let n = |late| let_go(&ATTACK[0], late).1;
+        let (on, late) = (n(Some(0.0)), n(Some(LATEST)));
+        assert!((1..=20).contains(&on), "{on} of 400");
+        assert!((80..=160).contains(&late), "{late} of 400");
+        assert_eq!(n(None), 400);
+    }
+
+    #[test]
+    fn a_ball_let_go_far_too_soon_is_a_full_toss_the_batter_can_reach() {
+        let mut rng = Rng::new(5);
+        for style in &ATTACK {
+            let release = Release {
+                spot: Vec2::new(0.0, 3.0),
+                grip: &style.grips[0],
+                late: Some(-0.6),
+            };
+            let d = Delivery::released(&mut rng, style, release, WINDOW, Hand::Right);
+            assert_eq!(d.length, Length::FullToss);
+            let y = d.flight.at(d.flight.crossing(1.2, 0.0).unwrap()).y;
+            assert!((0.2..1.2).contains(&y), "{}: {y} high", style.name);
+        }
+    }
+
+    #[test]
+    fn each_grip_does_what_it_says() {
+        let grip = |style: usize, name: &str| {
+            let style = &ATTACK[style];
+            let grip = style.grips.iter().find(|g| g.name == name).expect(name);
+            let release = Release {
+                spot: Vec2::new(0.0, 4.0),
+                grip,
+                late: Some(0.0),
+            };
+            let mut rng = Rng::new(8);
+            let mut sum = Vec3::ZERO;
+            for _ in 0..200 {
+                let d = Delivery::released(&mut rng, style, release, WINDOW, Hand::Right);
+                let (_, pitched) = d.flight.first_bounce(0.0).unwrap();
+                let at = d.flight.crossing(0.0, 0.0).unwrap();
+                let past = d.flight.at(at);
+                // How it left the pitch, how high it passed, how soon.
+                sum += Vec3::new((past.x - pitched.x) / pitched.z, past.y, at) / 200.0;
+            }
+            sum
+        };
+        assert!(grip(4, "Leg break").x < grip(4, "Googly").x);
+        assert!(grip(3, "Off break").x > grip(3, "Doosra").x);
+        assert!(grip(2, "Leg cutter").x < grip(2, "Off cutter").x);
+        assert!(grip(1, "Outswing").x < grip(1, "Inswing").x);
+        assert!(grip(4, "Top spinner").y > grip(4, "Leg break").y);
+        assert!(grip(4, "Flipper").y < grip(4, "Leg break").y);
+        assert!(grip(4, "Flipper").z < grip(4, "Leg break").z);
+        assert!(grip(0, "Slower").z > grip(0, "Fast").z);
     }
 }

@@ -78,6 +78,8 @@ pub struct Ball {
     /// Sideways speed (+X) it gains off the pitch at its first bounce:
     /// spin, or the seam. m/s.
     pub turn: f32,
+    /// How high it comes up off its first bounce, against the usual.
+    pub kick: f32,
     /// How many times it has bounced.
     pub bounces: u32,
     /// Rolling along the ground.
@@ -92,6 +94,7 @@ impl Ball {
             vel,
             drift: 0.0,
             turn: 0.0,
+            kick: 1.0,
             bounces: 0,
             rolling: false,
         }
@@ -128,7 +131,8 @@ impl Ball {
         let over = (RADIUS - self.pos.y) / -self.vel.y;
         self.pos -= self.vel * over;
         let g = give(self.pos);
-        let up = -self.vel.y * g.restitution;
+        let kick = if self.bounces == 0 { self.kick } else { 1.0 };
+        let up = -self.vel.y * g.restitution * kick;
         let keeps = g.drag.keeps(self.vel.x.hypot(self.vel.z), -self.vel.y, up);
         self.vel.x *= keeps;
         self.vel.z *= keeps;
