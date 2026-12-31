@@ -1054,19 +1054,11 @@ fn choices(s: &Session) -> String {
     out + &row("Grip", &grips.collect::<String>())
 }
 
-/// How to run, at `level`, on the button to.
-fn run_how(level: Difficulty) -> String {
-    let keys = match level {
-        Difficulty::Easy => "<kbd>Space</kbd>",
-        _ => "<kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd>",
-    };
-    format!(
-        "<span><span class=\"desktop-only\">{keys} or click</span>\
-         <span class=\"touch-only\">Tap</span></span><b>Run if possible</b>\
-         <span><span class=\"desktop-only\">Twice</span>\
-         <span class=\"touch-only\">2 taps</span></span><b>Run</b>"
-    )
-}
+/// How to run, on the button to. Space and a click run at every level.
+const RUN_HOW: &str = "<span><span class=\"desktop-only\"><kbd>Space</kbd> / Click</span>\
+     <span class=\"touch-only\">Tap</span></span><b>Run if appropriate</b>\
+     <span><span class=\"desktop-only\">Double <kbd>Space</kbd> / Click</span>\
+     <span class=\"touch-only\">Double tap</span></span><b>Run regardless</b>";
 
 /// What the button to run says while the batters are between the wickets.
 /// Before that it says how to run.
@@ -1961,7 +1953,8 @@ fn hud(app: &mut App, now: f64) {
     } else {
         hit.is_none_or(|since| since < 0.9) && s.banner(now).is_none()
     };
-    let aiming = bowling && phase == Phase::Ball && !paused;
+    // Out of the way of a ball that has been hit.
+    let aiming = bowling && phase == Phase::Ball && !paused && hit.is_none();
     let choosing = aiming && !let_go;
     let choices = if choosing { choices(s) } else { String::new() };
     let plan = if aiming {
@@ -2051,7 +2044,7 @@ fn hud(app: &mut App, now: f64) {
     show("run", runs.is_some() && !paused);
     if let Some(r) = running {
         put_html(app, "run-words", run_words(r));
-        put_html(app, "run-how", run_how(difficulty));
+        put_html(app, "run-how", RUN_HOW.to_owned());
         if let Some(e) = element("run") {
             let list = e.class_list();
             let _ = list.toggle_with_force("goes", !r.ready);

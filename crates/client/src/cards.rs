@@ -379,7 +379,10 @@ pub fn how_to(bowling: bool, level: Difficulty, batting: Batting) -> String {
             ["Move", arrows],
             ["Hit", &hit],
             time,
-            ["Run", "Hit again: run if it is safe. Twice: run anyway"],
+            [
+                "Run",
+                "<kbd>Space</kbd> / Click: if appropriate. Double: regardless",
+            ],
         ],
     ) + &rows(
         "touch-only",
@@ -387,7 +390,7 @@ pub fn how_to(bowling: bool, level: Difficulty, batting: Batting) -> String {
             ["Move", pads],
             ["Hit", touch],
             time,
-            ["Run", "Tap again: run if it is safe. 2 taps: run anyway"],
+            ["Run", "Tap: if appropriate. Double tap: regardless"],
         ],
     )
 }
