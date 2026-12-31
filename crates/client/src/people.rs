@@ -2020,6 +2020,74 @@ mod tests {
         }
     }
 
+    /// Degrees each of `f`'s knees is bent from a straight leg, the left's
+    /// then the right's.
+    fn bends(f: &Figure) -> [f32; 2] {
+        let at = |j: Joint| Vec3::from(figure::joint(f, j).unwrap().translation);
+        let pelvis = figure::joint(f, Joint::Hips).unwrap();
+        let across = Vec3::from(pelvis.matrix3.x_axis).normalize() * 0.09;
+        [
+            (Joint::LeftKnee, Joint::LeftFoot),
+            (Joint::RightKnee, Joint::RightFoot),
+        ]
+        .map(|(knee, foot)| {
+            let (knee, foot) = (at(knee), at(foot));
+            // The hip on the knee's side.
+            let hips = [at(Joint::Hips) + across, at(Joint::Hips) - across];
+            let hip = if knee.distance(hips[0]) < knee.distance(hips[1]) {
+                hips[0]
+            } else {
+                hips[1]
+            };
+            (knee - hip).angle_between(foot - knee).to_degrees()
+        })
+    }
+
+    #[test]
+    fn the_legs_are_never_bent_far_waiting_or_driving() {
+        art::installed();
+        let stance = Stance::new(Hand::Right);
+        for t in [-2.0, -0.2, 0.2] {
+            let (pose, body) = swing::play(&stance, None, None, swing::Backlift::Timed, t);
+            for bent in bends(&batter(&stance, &pose, &body)) {
+                assert!((10.0..40.0).contains(&bent), "waiting at {t}: {bent}");
+            }
+        }
+        use shot::Stroke::{CoverDrive, OffDrive, OnDrive, StraightDrive};
+        for stroke in [StraightDrive, OffDrive, CoverDrive, OnDrive] {
+            for y in [0.1, 0.25, 0.4, 0.6] {
+                let at = 0.6;
+                let shot = Shot {
+                    how: shot::Manner::FULL,
+                    key: Key::Any,
+                    soft: false,
+                    pressed: at - shot::lead(stroke),
+                };
+                let met = Some((stance.place(swing::sweet(stroke).with_y(y)), at));
+                let play = |t| {
+                    let timed = swing::Backlift::Timed;
+                    let (pose, body) = swing::play(&stance, Some((shot, stroke)), met, timed, t);
+                    (batter(&stance, &pose, &body), pose)
+                };
+                let (f, pose) = play(at);
+                let [front, back] = bends(&f);
+                assert!(
+                    front < 78.0 && back < 50.0,
+                    "{stroke:?} at {y}: {front} {back}"
+                );
+                for (j, hold) in [Joint::LeftHand, Joint::RightHand]
+                    .into_iter()
+                    .zip(pose.held(Hand::Right))
+                {
+                    let gap = hold.distance(figure::joint(&f, j).unwrap().translation.into());
+                    assert!(gap < 0.15, "{stroke:?} at {y}: {j:?} {gap} off the bat");
+                }
+                let [_, back] = bends(&play(at + 0.42).0);
+                assert!(back < 25.0, "{stroke:?} finishes with it bent {back}");
+            }
+        }
+    }
+
     #[test]
     fn the_batter_waits_with_the_bat_beside_them_and_the_knees_slightly_bent() {
         art::installed();

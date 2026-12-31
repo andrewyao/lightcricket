@@ -28,7 +28,7 @@ const fn key(grip: [f32; 3], along: [f32; 3]) -> Key {
 
 /// Waiting for the ball: the hands at the waist, the bat already up and
 /// back, its blade over middle stump.
-pub const GUARD_GRIP: Vec3 = Vec3::new(-0.098, 0.928, 0.841);
+pub const GUARD_GRIP: Vec3 = Vec3::new(-0.098, 1.02, 0.841);
 pub const GUARD_ALONG: Vec3 = Vec3::new(0.1, 0.53, -0.84);
 const GUARD: Key = Key {
     grip: GUARD_GRIP,
@@ -46,7 +46,7 @@ const MIDDLE: f32 = 0.6;
 
 /// Ready to strike: the bat lifted behind, as the bowler gathers to
 /// bowl, so a press only brings it down.
-const READY: Key = key([-0.09, 1.11, 0.95], [0.1, 0.68, -0.73]);
+const READY: Key = key([-0.09, 1.19, 0.95], [0.1, 0.68, -0.73]);
 /// Seconds before the release the lift begins, and ends.
 const LIFT: (f32, f32) = (-0.9, -0.3);
 
@@ -199,7 +199,7 @@ pub const STANCE: Body = Body::new(
     [0.0, 0.0, -0.007],
     [-0.218, 0.0, -0.031],
     [0.037, 0.0, -0.018],
-    [-0.051, 0.539, 0.66, 0.11],
+    [-0.051, 0.539, 0.66, 0.005],
 );
 /// As the ball is bowled: a small step back and across, weight on the
 /// balls of the feet.
@@ -207,7 +207,7 @@ const TRIGGER: Body = Body::new(
     [-0.04, 0.0, 0.0],
     [-0.27, 0.0, -0.05],
     [-0.04, 0.0, -0.02],
-    [0.04, 0.63, 0.56, 0.13],
+    [0.04, 0.63, 0.56, 0.01],
 );
 /// The stance in first person, whose eyes are at `Stance::eyes`: the
 /// chest opened to the bowler, to keep the sleeves out of sight.
@@ -227,6 +227,11 @@ struct Waits {
     /// The body, and the way the bat points, as it meets the ball.
     contact: fn(Stroke) -> Body,
     through: fn(Stroke) -> Vec3,
+    /// How much more a drive's knees bend, and its chest leans, for a ball at
+    /// the feet than for one at the waist.
+    low: [f32; 2],
+    /// The same off the back foot, for each metre below the best height.
+    lower: [f32; 2],
 }
 
 /// Seen from outside.
@@ -237,6 +242,8 @@ const OUTSIDE: Waits = Waits {
     trigger: TRIGGER,
     contact: at_contact,
     through,
+    low: [0.05, 0.35],
+    lower: [0.3, 1.0],
 };
 /// Seen by the batter, with the bat held forward.
 const WITHIN: Waits = Waits {
@@ -250,6 +257,9 @@ const WITHIN: Waits = Waits {
     },
     contact: at_contact_within,
     through: through_within,
+    // The chest and the eyes go together: these stay as they are.
+    low: [0.1, 0.0],
+    lower: [0.0, 0.0],
 };
 
 impl Waits {
@@ -282,7 +292,7 @@ fn at_contact(stroke: Stroke) -> Body {
             [across, 0.0, reach],
             [-0.17, 0.0, 0.1],
             [across * 0.7 + 0.03, 0.0, reach * 0.84],
-            [hips, twist, 0.5, 0.36],
+            [hips, twist, 0.5, 0.2],
         )
     };
     match stroke {
@@ -298,7 +308,7 @@ fn at_contact(stroke: Stroke) -> Body {
             [0.02, 0.0, -0.02],
             [-0.52, 0.0, -0.2],
             [-0.23, 0.0, -0.22],
-            [0.95, 1.35, 0.36, 0.16],
+            [0.95, 1.35, 0.36, 0.14],
         ),
         Stroke::Hook => Body::new(
             [0.0, 0.0, -0.06],
@@ -355,7 +365,7 @@ fn at_contact_within(stroke: Stroke) -> Body {
             [-0.1, 0.0, 0.03],
             [-0.38, 0.0, -0.12],
             [-0.2, 0.0, -0.05],
-            [0.05, 1.2, 0.3, 0.15],
+            [0.05, 1.2, 0.3, 0.08],
         ),
         // Back and across, then pivoting, the front leg swung round to leg.
         Stroke::Pull => Body::new(
@@ -396,7 +406,7 @@ fn at_finish(stroke: Stroke, c: Body) -> Body {
         crouch: if stroke == Stroke::Sweep {
             c.crouch
         } else {
-            c.crouch.min(0.24)
+            c.crouch.min(0.12)
         },
         ..c
     }
@@ -577,10 +587,17 @@ fn played(
                 along: through,
             };
             let mut hit = (waits.contact)(stroke);
-            // Stay taller on a rising ball. Keep the legs loaded for
-            // a low drive and the back knee down through a sweep.
-            if hit.crouch > 0.3 && stroke != Stroke::Sweep {
-                hit.crouch -= 0.10 * smooth((point.y - 0.16) / 0.65);
+            // Over a low ball the chest leans, more than the knees bend, and
+            // the batter stays taller on a rising one. The back knee stays
+            // down through a sweep.
+            if stroke != Stroke::Sweep && hit.front.z > 0.2 {
+                let low = 1.0 - smooth((point.y - 0.16) / 0.65);
+                hit.crouch -= waits.low[0] * (1.0 - low);
+                hit.lean += waits.low[1] * low;
+            } else if stroke != Stroke::Sweep {
+                let low = (sweet(stroke).y - point.y).max(0.0);
+                hit.crouch += waits.lower[0] * low;
+                hit.lean += waits.lower[1] * low;
             }
             let done = if shot.soft {
                 hit
