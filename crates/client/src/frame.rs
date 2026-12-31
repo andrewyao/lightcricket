@@ -451,7 +451,11 @@ fn loose(m: &Moment) -> f32 {
 
 /// The end the striker is running to at `m`, if they are between the wickets.
 fn running_to(m: &Moment) -> Option<End> {
-    let legs = &m.played?.legs;
+    let played = m.played?;
+    if people::over_the_rope(played).is_some_and(|over| m.t > over) {
+        return None;
+    }
+    let legs = &played.legs;
     let k = legs.iter().position(|l| (l.start..l.end).contains(&m.t))?;
     Some([End::Bowler, End::Striker][k % 2])
 }
@@ -1209,6 +1213,10 @@ mod tests {
                 let t = s.ball_time(now);
                 now += 1.0 / 60.0;
                 s.tick(now);
+                // They pull up as it goes for a boundary.
+                if people::over_the_rope(&p).is_some_and(|over| t > over) {
+                    continue;
+                }
                 let Some(k) = p.legs.iter().position(|l| (l.start..l.end).contains(&t)) else {
                     continue;
                 };

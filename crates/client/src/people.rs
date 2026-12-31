@@ -868,9 +868,73 @@ pub fn striker_running(look: Look, played: &Played, t: f32, was: &Figure) -> Opt
     (t > start).then(|| setting_off(was, &run(start), run(t), t - start))
 }
 
+/// When `played` goes over the rope, if it does: no run counts then, and the
+/// batters who are running stop.
+pub fn over_the_rope(played: &Played) -> Option<f32> {
+    let boundary = matches!(played.outcome, Outcome::Four | Outcome::Six);
+    played.live.filter(|_| boundary)
+}
+
+/// Metres a running batter takes to pull up, and seconds before they walk back.
+const PULLS_UP: f32 = 1.2;
+const PULLED_UP: f32 = 0.6;
+/// How fast they walk back.
+const WALKS_BACK: f32 = 2.0;
+
+/// The batter `look` between the wickets for `played`, from `from`, `across`
+/// from the pitch's middle. Once it is a boundary they go back to `from`.
+fn between_the_wickets(look: Look, played: &Played, from: Vec3, across: f32, t: f32) -> Figure {
+    let Some(over) = over_the_rope(played).filter(|&over| t > over) else {
+        return on_the_run(look, played, from, across, t);
+    };
+    let was = on_the_run(look, played, from, across, over);
+    let ahead = Quat::from_rotation_y(was.yaw) * Vec3::Z;
+    let pace = was.pose.speed;
+    let slowing = |since: f32| PULLS_UP * (1.0 - (-pace * since / PULLS_UP).exp());
+    let since = t - over;
+    let stop = was.feet + ahead * slowing(PULLED_UP);
+    let back = (from - stop).with_y(0.0);
+    let far = back.length();
+    let walked = (since - PULLED_UP).max(0.0);
+    let time = far / WALKS_BACK + BATTER_GETS_GOING / 2.0;
+    let slowed = slowing(PULLED_UP.min(since));
+    let steps = slowed * strides(pace.max(1.0));
+    let (feet, speed, steps) = if since < PULLED_UP {
+        let left = pace * (1.0 - slowed / PULLS_UP);
+        (was.feet + ahead * slowed, left, steps)
+    } else {
+        let (gone, speed, _) = dash(far, time, BATTER_GETS_GOING, walked);
+        let speed = if walked < time { speed } else { 0.0 };
+        let on = back.normalize_or_zero() * gone;
+        (stop + on, speed, steps + gone * strides(WALKS_BACK))
+    };
+    // Round to walk back, and round again once there.
+    let turned =
+        |yaw: f32, to: f32, u: f32| yaw + ((to - yaw + PI).rem_euclid(2.0 * PI) - PI) * smooth(u);
+    let home = if far > 0.1 {
+        facing_to(stop, from)
+    } else {
+        was.yaw
+    };
+    let looks = facing_to(from, from.with_z(PITCH / 2.0));
+    let yaw = turned(was.yaw, home, walked / (2.0 * TURNING));
+    let yaw = turned(yaw, looks, (walked - time) / (2.0 * TURNING));
+    padded(
+        look,
+        feet,
+        yaw,
+        Pose {
+            phase: (was.pose.phase + steps).rem_euclid(1.0),
+            speed,
+            clock: t,
+            ..Pose::default()
+        },
+    )
+}
+
 /// The batter `look`, running the runs of `played`, or waiting between them: from
 /// `from`, then up and down the pitch `across` from its middle.
-fn between_the_wickets(look: Look, played: &Played, from: Vec3, across: f32, t: f32) -> Figure {
+fn on_the_run(look: Look, played: &Played, from: Vec3, across: f32, t: f32) -> Figure {
     let ends = [
         Vec3::new(across, 0.0, POPPING + BAT_AHEAD),
         Vec3::new(across, 0.0, PITCH - POPPING - BAT_AHEAD),
@@ -2052,6 +2116,55 @@ mod tests {
             End::Striker => POPPING - (at - BAT_AHEAD),
             End::Bowler => at + BAT_AHEAD - (PITCH - POPPING),
         }
+    }
+
+    #[test]
+    fn batters_running_as_it_goes_for_a_boundary_go_back_to_their_own_ends() {
+        art::installed();
+        let mut turned_back = 0;
+        for seed in 0..200 {
+            let mut innings = Innings::new(Default::default(), Hand::Right, seed);
+            let d = innings.bowl();
+            let stance = Stance::new(Hand::Right);
+            let Some((pressed, _)) = shot::ideal(&d.flight, &stance) else {
+                continue;
+            };
+            let shot = Shot {
+                how: game::shot::Manner::FULL,
+                key: Key::ALL[seed as usize % 2],
+                soft: false,
+                pressed,
+            };
+            let mut p = innings.play(&d, stance, Some(shot));
+            if !matches!(p.outcome, Outcome::Four | Outcome::Six) {
+                continue;
+            }
+            let bat = p.bat.expect("hit");
+            innings.call(&mut p, &[bat + 0.2, bat + 2.0]);
+            assert_eq!(innings.crease().facing, 0, "{seed}: the same batter faces");
+            let over = p.live.expect("a boundary");
+            if p.legs.is_empty() {
+                continue;
+            }
+            for (look, z) in [
+                (Look::OPENERS[0], 1.17),
+                (Look::OPENERS[1], NON_STRIKER_AT.z),
+            ] {
+                let from = Vec3::new(1.0, 0.0, z);
+                let at = |t: f32| between_the_wickets(look, &p, from, 1.0, t).feet;
+                let home = at(over + 15.0).distance(from);
+                assert!(home < 0.1, "{seed}: ends {home} from where they began");
+                let mut was = at(over - 0.02);
+                for k in 0..700 {
+                    let now = at(over + 0.02 * k as f32);
+                    let far = was.distance(now);
+                    assert!(far < 0.2, "{seed}: jumps {far} at {k}");
+                    was = now;
+                }
+            }
+            turned_back += 1;
+        }
+        assert!(turned_back > 10, "{turned_back}");
     }
 
     #[test]
