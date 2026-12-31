@@ -200,8 +200,8 @@ impl Innings {
         }
     }
 
-    /// Draws the hands and builds of a computer's side.
-    pub fn draw_order(&mut self) {
+    /// Draws the hands of a computer's side, all built like this.
+    pub fn draw_order(&mut self, build: Build) {
         let mut rng = Rng::new(self.seed ^ ORDER);
         for g in &mut self.order {
             g.hand = if rng.chance(0.35) {
@@ -209,11 +209,9 @@ impl Innings {
             } else {
                 Hand::Right
             };
-            g.build = if rng.chance(0.5) {
-                Build::Woman
-            } else {
-                Build::Man
-            };
+            // Drawn when a side was mixed: the hands after it hang on it.
+            rng.unit();
+            g.build = build;
         }
     }
 

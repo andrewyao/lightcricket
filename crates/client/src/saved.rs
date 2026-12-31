@@ -49,8 +49,9 @@ pub fn save(s: &Session, bests: &Bests) -> String {
         Person::Third => "third",
     };
     let mut line = format!(
-        "players={players} nation={} play={} open={} open2={} level={} overs={} view={view}",
+        "players={players} nation={} side={} play={} open={} open2={} level={} overs={} view={view}",
         s.teams[0].slug(),
+        side(s.build),
         play(s.play),
         openers(s.openers[0]),
         openers(s.openers[1]),
@@ -108,6 +109,8 @@ fn choice(key: &str, value: &str) -> Option<Input> {
         // As it was saved before a player could do both.
         ("job", "bowl") | ("play", "bowl") => Input::Play(Play::Bowl),
         ("play", "both") => Input::Play(Play::Both),
+        ("side", "male") => Input::Side(Build::Man),
+        ("side", "female") => Input::Side(Build::Woman),
         ("bowler", _) => Input::Bowler(BOWLERS.iter().position(|b| b.0 == value)?),
         ("around", "yes") => Input::Around(true),
         ("arm", "left") => Input::Arm(Hand::Left),
@@ -133,15 +136,17 @@ fn play(p: Play) -> &'static str {
     }
 }
 
-/// Two openers as a word: `rm/lw` is a right-handed man and a left-handed
-/// woman.
+fn side(build: Build) -> &'static str {
+    match build {
+        Build::Man => "male",
+        Build::Woman => "female",
+    }
+}
+
+/// Two openers' hands as a word: `r/l` is a right-hander and a left-hander.
 fn openers(two: [Guard; 2]) -> String {
-    let word = |g: Guard| {
-        let hand = if g.hand == Hand::Left { 'l' } else { 'r' };
-        let build = if g.build == Build::Woman { 'w' } else { 'm' };
-        format!("{hand}{build}")
-    };
-    two.map(word).join("/")
+    let hand = |g: Guard| if g.hand == Hand::Left { "l" } else { "r" };
+    two.map(hand).join("/")
 }
 
 fn pair(word: &str) -> Option<[Guard; 2]> {
@@ -151,14 +156,9 @@ fn pair(word: &str) -> Option<[Guard; 2]> {
             "r" => Hand::Right,
             _ => return None,
         };
-        let build = match w.get(1..)? {
-            "w" => Build::Woman,
-            "m" => Build::Man,
-            _ => return None,
-        };
-        Some(Guard {
+        // A second letter was how each was built, when a side was mixed.
+        matches!(w.get(1..)?, "" | "m" | "w").then(|| Guard {
             hand,
-            build,
             ..Guard::default()
         })
     };
@@ -202,7 +202,7 @@ mod tests {
         ] {
             s.input(i, 0.0);
         }
-        s.openers[0][1].build = Build::Man;
+        s.input(Input::Side(Build::Woman), 0.0);
         s.openers[1][0].hand = Hand::Left;
         let mut bests = Bests::default();
         bests.add(Difficulty::Easy, 2, 31);
@@ -214,6 +214,7 @@ mod tests {
         assert_eq!(back.players, Players::Two);
         assert_eq!(back.teams[0], Nation::India);
         assert_eq!(back.openers, s.openers);
+        assert_eq!(back.build, Build::Woman);
         assert_eq!(back.difficulty, Difficulty::Hard);
         assert_eq!(back.format.overs, 5);
         assert_eq!(back.person, Person::Third);
@@ -245,6 +246,14 @@ mod tests {
         restore("players=1 job=bowl", &mut s);
         assert_eq!(s.play, Play::Bowl);
         assert!(s.bowling());
+    }
+
+    #[test]
+    fn openers_saved_when_a_side_was_mixed_keep_their_hands() {
+        let mut s = Session::new(1);
+        restore("open=lm/rw", &mut s);
+        assert_eq!(s.openers[0].map(|g| g.hand), [Hand::Left, Hand::Right]);
+        assert_eq!(s.build, Build::Man);
     }
 
     #[test]

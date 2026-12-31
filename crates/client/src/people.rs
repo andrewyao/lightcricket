@@ -163,6 +163,20 @@ pub fn tied_hair(out: &mut Vec<Instance>, f: &Figure) {
     }
 }
 
+/// The hairdo of a woman in the field: the man's body has long hair of its own.
+const LONG: u8 = 2;
+
+/// `f`, one of those in the field, as a man or a woman. She is slimmer, and as
+/// tall as he is, so that her hands are where his are.
+fn built(mut f: Figure, build: Build) -> Figure {
+    if build == Build::Woman {
+        f.paint.girth = f.paint.girth.map(|g| g * 0.88);
+        f.paint.shoulders *= 0.94;
+        f.paint.hairdo = LONG;
+    }
+    f
+}
+
 fn person(n: usize, feet: Vec3, yaw: f32, pose: Pose) -> Figure {
     Figure {
         character: Character::Man,
@@ -812,7 +826,7 @@ pub fn others(
                 _ => waiting(t),
             },
         };
-        let fig = dressed(fig, fielding);
+        let fig = built(dressed(fig, fielding), partner.build);
         // The bowler pulls up first.
         let celebrate = celebrate.map(|c| match f.role {
             Role::Bowler => c.max(FOLLOW),
@@ -825,7 +839,7 @@ pub fn others(
         });
     }
     let clear = clear_of(delivery);
-    out.push(umpire(clear, played, t));
+    out.push(built(umpire(clear, played, t), partner.build));
     let waits = non_striker(partner, clear, t);
     let ns = match played.and_then(|p| Some((p, p.legs.first()?.start))) {
         Some((p, start)) if t > start => {
@@ -1874,12 +1888,14 @@ fn cap(out: &mut Vec<Instance>, f: &Figure) {
     let turn = tilt * Quat::from_rotation_x(-0.25);
     let origin = neck + turn * Vec3::new(0., 0.004, 0.035);
     let axes = [turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z];
-    let mut piece = |shape, y, z, size, color| {
+    // Over long hair it is a looser fit.
+    let fit = if f.paint.hairdo == LONG { 1.07 } else { 1.0 };
+    let mut piece = |shape, y, z, size: Vec3, color| {
         out.push(oriented(
             shape,
             origin + turn * Vec3::new(0., y, z),
             axes,
-            size,
+            size * fit,
             color,
             Material::Fabric,
         ));

@@ -2,7 +2,7 @@
 //! most, who is batting, the scorecard, the cards between balls, and how to
 //! play. All of it is HTML.
 
-use game::batter::{Batter, Build, Guard};
+use game::batter::{Batter, Guard};
 use game::difficulty::Difficulty;
 use game::innings::{Innings, Status};
 use game::scorecard::{self, Batted, Fell};
@@ -182,22 +182,17 @@ pub fn choice(what: &str, value: &str, name: &str, on: bool, key: &str) -> Strin
     format!("<button data-{what}=\"{value}\"{on}>{name}{key}</button>")
 }
 
-/// The buttons for how the batter at `place` stands and is built.
+/// The buttons for how the batter at `place` stands.
 fn guard(place: usize, g: Guard, keys: bool) -> String {
     let hand = |h: Hand, value: &str, key: &str| {
         let on = g.hand == h;
         let key = if keys { key } else { "" };
         choice("hand", &format!("{place}{value}"), h.name(), on, key)
     };
-    let build = |b: Build, value: &str, name: &str| {
-        choice("build", &format!("{place}{value}"), name, g.build == b, "")
-    };
     format!(
-        "<span class=\"choices\">{}{}</span><span class=\"choices\">{}{}</span>",
+        "<span class=\"choices\">{}{}</span>",
         hand(Hand::Right, "right", "R"),
         hand(Hand::Left, "left", "L"),
-        build(Build::Man, "man", "Man"),
-        build(Build::Woman, "woman", "Woman")
     )
 }
 

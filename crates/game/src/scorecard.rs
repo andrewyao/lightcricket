@@ -332,7 +332,7 @@ mod tests {
             running: true,
         };
         let mut i = Innings::setting(format, Difficulty::Medium, Hand::Right, seed);
-        i.draw_order();
+        i.draw_order(Build::Man);
         while i.status() == Status::Batting {
             let hand = i.hand();
             let stance = Stance::new(hand);
@@ -410,17 +410,17 @@ mod tests {
     }
 
     #[test]
-    fn a_computer_s_side_is_mixed_and_its_draw_changes_no_ball() {
+    fn a_computer_s_side_bats_with_either_hand_and_its_draw_changes_no_ball() {
         let side = |seed| {
             let mut i = Innings::new(Difficulty::Easy, Hand::Right, seed);
-            i.draw_order();
+            i.draw_order(Build::Woman);
             i
         };
         let all: Vec<Guard> = (0..40).flat_map(|n| side(n).order().to_vec()).collect();
         let share =
             |f: fn(&Guard) -> bool| all.iter().filter(|g| f(g)).count() as f32 / all.len() as f32;
         assert!((0.25..0.45).contains(&share(|g| g.hand == Hand::Left)));
-        assert!((0.4..0.6).contains(&share(|g| g.build == Build::Woman)));
+        assert!(all.iter().all(|g| g.build == Build::Woman));
         let seed = (0..).find(|&n| side(n).hand() == Hand::Right).expect("one");
         let plain = Innings::new(Difficulty::Easy, Hand::Right, seed).bowl();
         assert_eq!(side(seed).bowl(), plain);

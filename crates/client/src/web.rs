@@ -1421,15 +1421,12 @@ fn listen(app: &Rc<RefCell<App>>) {
                 .map(|&b| Input::Batter(b)),
             placed("data-hand")
                 .map(|(k, h)| Input::Hand(k, if h == "left" { Hand::Left } else { Hand::Right })),
-            placed("data-build").map(|(k, b)| {
-                Input::Build(
-                    k,
-                    if b == "woman" {
-                        Build::Woman
-                    } else {
-                        Build::Man
-                    },
-                )
+            chosen("data-side-of").map(|who| {
+                Input::Side(if who == "female" {
+                    Build::Woman
+                } else {
+                    Build::Man
+                })
             }),
             chosen("data-side").map(|side| Input::Around(side == "around")),
         ];
@@ -1965,7 +1962,7 @@ fn hud(app: &mut App, now: f64) {
     } else {
         String::new()
     };
-    let play = s.play;
+    let (play, build) = (s.play, s.build);
     let press = match (bowling && phase == Phase::Ball, s.at_the_mark()) {
         (false, _) => "Hit",
         (true, true) => "Run in",
@@ -1986,6 +1983,8 @@ fn hud(app: &mut App, now: f64) {
     show("aim", aiming);
     put_html(app, "choose", choices);
     put_html(app, "aim", plan);
+    mark("data-side-of", "male", build == Build::Man);
+    mark("data-side-of", "female", build == Build::Woman);
     mark("data-play", "bat", play == Play::Bat);
     mark("data-play", "bowl", play == Play::Bowl);
     mark("data-play", "both", play == Play::Both);

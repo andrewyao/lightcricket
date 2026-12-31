@@ -64,10 +64,10 @@ pub enum Input {
     /// The hand the batter this far down the order bats with: an opener, or
     /// whoever comes in next.
     Hand(usize, Hand),
-    /// And how they are built.
-    Build(usize, Build),
     /// Having won the toss, whether to bat first.
     BatFirst(bool),
+    /// Whether the match is played by men or by women, both sides alike.
+    Side(Build),
     /// The side you bat for: Player 1's, in a two-player match.
     Nation(Nation),
     /// Player 2's side.
@@ -285,24 +285,17 @@ const OPENERS: [Guard; 2] = [
     Guard {
         hand: Hand::Left,
         batter: Batter::AllRounder,
-        build: Build::Woman,
+        build: Build::Man,
     },
 ];
-
-/// How whoever is `place` in a player's order bats until they say.
-fn usual(place: usize) -> Guard {
-    let build = OPENERS[place % 2].build;
-    Guard {
-        build,
-        ..Guard::default()
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct Session {
     pub difficulty: Difficulty,
     pub players: Players,
     pub play: Play,
+    /// Whether men or women play, on both sides.
+    pub build: Build,
     /// The innings of this match, and which it is up to.
     pub turns: Vec<Turn>,
     pub turn: usize,
@@ -386,6 +379,7 @@ impl Session {
             difficulty,
             players: Players::One,
             play: Play::default(),
+            build: Build::default(),
             turns: fixture::turns(Players::One, Play::Bat, Team::First),
             turn: 0,
             done: Vec::new(),
@@ -512,13 +506,17 @@ impl Session {
         if self.bowling() {
             let style = self.spell.style();
             self.innings = Innings::defending(format, level, Hand::Right, style, seed);
-            self.innings.draw_order();
+            self.innings.draw_order(self.build);
             self.spell.bot = Bot::new(seed);
         } else {
             self.innings = Innings::of(format, level, Hand::Right, seed);
             for k in 0..self.innings.order().len() {
                 let opener = self.openers[self.player() as usize].get(k).copied();
-                self.innings.take_guard(k, opener.unwrap_or(usual(k)));
+                let guard = Guard {
+                    build: self.build,
+                    ..opener.unwrap_or_default()
+                };
+                self.innings.take_guard(k, guard);
             }
         }
         if self.turns.len() > 1 {
@@ -789,10 +787,6 @@ impl Session {
                 let guard = self.innings.guard(k);
                 self.name(k, Guard { hand, ..guard });
             }
-            (_, Input::Build(k, build)) if self.may_name(k) => {
-                let guard = self.innings.guard(k);
-                self.name(k, Guard { build, ..guard });
-            }
             (&Phase::Toss { won, .. }, Input::BatFirst(bat)) if self.computer_bats().is_none() => {
                 self.tossed(won, bat, now);
             }
@@ -812,6 +806,14 @@ impl Session {
                     self.teams[1] = self.teams[0].rival(self.seed);
                 }
                 self.set_up();
+            }
+            (Phase::Menu, Input::Side(build)) => {
+                self.build = build;
+                // And whoever stands behind the menu.
+                for k in 0..self.innings.order().len() {
+                    let guard = self.innings.guard(k);
+                    self.innings.take_guard(k, Guard { build, ..guard });
+                }
             }
             (Phase::Menu, Input::Nation(n)) => {
                 // Picking the other player's side swaps the two over.
@@ -3006,7 +3008,7 @@ mod tests {
         s.input(Input::Go, 0.0);
         assert!(matches!(s.phase, Phase::Openers { .. }));
         s.input(Input::Hand(0, Hand::Left), 0.1);
-        s.input(Input::Build(0, Build::Woman), 0.1);
+        s.input(Input::Side(Build::Woman), 0.1);
         s.input(Input::Hand(1, Hand::Right), 0.1);
         // Only the two who open.
         s.input(Input::Hand(2, Hand::Left), 0.1);
@@ -3016,12 +3018,31 @@ mod tests {
         assert_eq!(s.phase, Phase::Ball);
         let [(a, facing), (b, other)] = s.in_now();
         assert_eq!((a, b), (0, 1));
-        assert_eq!((facing.hand, facing.build), (Hand::Left, Build::Woman));
+        assert_eq!((facing.hand, facing.build), (Hand::Left, Build::Man));
         assert_eq!((other.hand, s.stance.hand), (Hand::Right, Hand::Left));
         assert_eq!(s.innings.guard(2).hand, Hand::Right);
         s.input(Input::Back, 2.0);
         s.open(3.0);
         assert_eq!(s.stance.hand, Hand::Left);
+    }
+
+    #[test]
+    fn everyone_in_a_match_is_built_as_the_menu_says() {
+        for build in [Build::Man, Build::Woman] {
+            for players in [Players::One, Players::Two] {
+                let mut s = Session::new(9);
+                s.input(Input::Players(players), 0.0);
+                s.input(Input::Play(Play::Both), 0.0);
+                s.input(Input::Side(build), 0.0);
+                s.open(0.0);
+                for turn in 0..s.turns.len() {
+                    s.begin(turn, 1.0);
+                    s.past_the_cards(1.0);
+                    let all = s.innings.order();
+                    assert!(all.iter().all(|g| g.build == build), "{players:?} {turn}");
+                }
+            }
+        }
     }
 
     #[test]
