@@ -11,7 +11,7 @@ use lightrender::{Offscreen, write_png};
 use client::camera::{self, Angle, Eyes, lens};
 use client::frame::{Moment, Scene, from_the_bowler, ground, head_moved, scene, track};
 use client::nation::{Nation, Sides};
-use client::people::run_up;
+use client::people::{Look, run_up};
 use client::spell::{BOWLERS, Spell};
 use client::stadium;
 use client::swing::Backlift;
@@ -85,6 +85,7 @@ fn main() {
         t,
         first_person: fp,
         sides: SIDES,
+        batters: Look::OPENERS,
         still: false,
     };
 
@@ -185,6 +186,7 @@ fn main() {
             t: ts + 0.15,
             first_person: false,
             sides: SIDES,
+            batters: Look::OPENERS,
             still: false,
         };
         shoot(
@@ -264,6 +266,7 @@ fn main() {
                 t,
                 first_person: false,
                 sides: SIDES,
+                batters: Look::OPENERS,
                 still: false,
             };
             let view = lens(

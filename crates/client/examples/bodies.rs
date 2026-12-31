@@ -9,8 +9,9 @@ use lightrender::{Offscreen, write_png};
 use client::camera::lens;
 use client::frame::{Moment, ground, scene};
 use client::nation::{Nation, Sides};
-use client::people;
+use client::people::{self, Look};
 use client::swing::Backlift;
+use game::batter::Build;
 use game::difficulty::Difficulty;
 use game::innings::Innings;
 use game::stance::{Hand, Stance};
@@ -40,9 +41,13 @@ fn main() {
             batting: Nation::Australia,
             fielding: Nation::England,
         },
+        batters: [1, 5].map(|place| Look {
+            place,
+            build: Build::Woman,
+        }),
         still: false,
     };
-    let field = people::others(&d, None, m.sides, m.t);
+    let field = people::others(&d, None, m.sides, m.batters[1], m.t);
     let n = field.len();
     let bowler = people::bowler(&d, m.t).feet;
     let who = [

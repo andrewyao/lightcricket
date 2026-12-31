@@ -126,7 +126,7 @@ pub fn plan(kind: Bowler, hand: Hand, spot: Vec2, landed: Option<Vec2>) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::{Input, Session};
+    use crate::session::Session;
     use game::stance::Hand;
 
     /// The dots of a `class` on `svg`: where each is.
@@ -147,8 +147,8 @@ mod tests {
         art::installed();
         for hand in [Hand::Right, Hand::Left] {
             let mut s = Session::new(5);
-            s.input(Input::Hand(hand), 0.0);
-            s.input(Input::Go, 0.0);
+            s.openers[0][0].hand = hand;
+            s.open(0.0);
             let now = s.release;
             let field = s.delivery.field;
             let (view, scene) = crate::frame::build(&mut s, &[], now, 0.0, 1.6);
@@ -185,7 +185,7 @@ mod tests {
     fn the_map_is_turned_round_for_a_bowler() {
         art::installed();
         let mut s = Session::new(5);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         let now = s.release;
         let (_, scene) = crate::frame::build(&mut s, &[], now, 0.0, 1.6);
         let [batter, bowler] = [false, true].map(|b| dots(&svg(&scene, false, b), "fielder"));

@@ -145,6 +145,11 @@ fn strokes(c: char) -> Option<Vec<S>> {
         '/' => &[&[FromTopRight, ToFootLeft]],
         '-' => &[&[Bar]],
         '.' => &[&[Stop]],
+        '>' => &[&[FromTopLeft, ToFootLeft]],
+        '*' => &[
+            &[FromTopLeft, FromTopRight, ToFootLeft, ToFootRight],
+            &CROSS,
+        ],
         _ => return None,
     };
     Some(parts.concat())
@@ -154,7 +159,7 @@ fn strokes(c: char) -> Option<Vec<S>> {
 pub fn advance(c: char) -> f32 {
     match c {
         ' ' | '.' => 0.36,
-        'I' => 0.42,
+        '*' | 'I' => 0.42,
         '1' | '-' => 0.56,
         'M' | 'W' => 0.8,
         _ => 0.76,
@@ -195,7 +200,7 @@ pub fn to_srgb(v: f32) -> f32 {
 mod tests {
     use super::*;
 
-    const ALL: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-.";
+    const ALL: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-.>*";
 
     /// The strokes and the ink the shader reads back out of `colour`.
     fn read(colour: [f32; 3]) -> (u64, u8) {

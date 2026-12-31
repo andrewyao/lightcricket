@@ -12,6 +12,7 @@ pub mod innings;
 pub mod play;
 pub mod rand;
 pub mod running;
+pub mod scorecard;
 pub mod shot;
 pub mod stance;
 pub mod umpire;

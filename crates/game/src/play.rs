@@ -43,6 +43,14 @@ pub enum Extra {
     Wide,
 }
 
+/// Who was run out, and where.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RunOut {
+    /// Whether it was the batter who had faced the ball.
+    pub striker: bool,
+    pub end: End,
+}
+
 /// How far from the middle stump a ball no bat met may pass the crease: on the
 /// off side, and to leg, where it need only miss the pads.
 const WIDE_OFF: f32 = 0.95;
@@ -140,6 +148,22 @@ impl Played {
             throw.aim = Aim::Taken;
         }
         Some(throw)
+    }
+
+    /// Who was run out. Once they have crossed it is the one running to the
+    /// broken wicket, and before that the one who left it.
+    pub fn run_out(&self) -> Option<RunOut> {
+        let Outcome::Out(Dismissal::RunOut { runs }) = self.outcome else {
+            return None;
+        };
+        let (throw, leg) = (self.throw?, self.legs.last()?);
+        let crossed = throw.done() >= leg.halfway();
+        // The striker sets out for the bowler's end, and turns after each run.
+        let to = [End::Bowler, End::Striker][usize::from(runs % 2)];
+        Some(RunOut {
+            striker: (to == throw.end) == crossed,
+            end: throw.end,
+        })
     }
 
     /// When a throw puts a wicket down, and at which end: one that hits, or

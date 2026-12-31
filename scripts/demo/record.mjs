@@ -68,9 +68,9 @@ function bot() {
   const target = () => 75 + (OFF_MS[ball % OFF_MS.length] / 1000) * PER_SECOND;
   const press = () =>
     window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true }));
-  const next = document.getElementById("next-batter");
+  const cards = ["openers", "next-batter"].map((id) => document.getElementById(id));
   const look = () => {
-    if (!next.classList.contains("hidden")) press();
+    if (cards.some((c) => !c.classList.contains("hidden"))) press();
     const shown = !meter.classList.contains("hidden");
     const at = parseFloat(mark.style.top);
     // A new ball starts the marker near the top.

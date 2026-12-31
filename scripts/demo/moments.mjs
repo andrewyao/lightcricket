@@ -166,6 +166,9 @@ async function shoot(run) {
   const seconds = () => page.evaluate(() => window.puppet.seconds());
 
   await page.evaluate(() => (window.puppet.listen(), document.getElementById("play").click()));
+  // The openers go out as saved, once the card has been up long enough.
+  await wait(0.6);
+  await page.evaluate(() => document.getElementById("open").click());
   await wait(1.2);
   if (!STRIP) await snap("1-stance");
   // In small steps from just before the ball is let go, to know when it was.

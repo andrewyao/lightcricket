@@ -1,6 +1,23 @@
 //! The kinds of batter a side can send in, and how each bats.
 
 use crate::difficulty::{Difficulty, Tolerance};
+use crate::stance::Hand;
+
+/// How a batter is built. It changes how they look, and nothing they do.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Build {
+    #[default]
+    Man,
+    Woman,
+}
+
+/// Someone in the batting order.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Guard {
+    pub hand: Hand,
+    pub batter: Batter,
+    pub build: Build,
+}
 
 /// Who bats. Sent in when a batter is out.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -63,7 +80,7 @@ mod tests {
     use crate::play::Outcome;
     use crate::rand::{Rng, normal};
     use crate::shot::{Key, Manner, Shot, ideal};
-    use crate::stance::{Hand, Stance};
+    use crate::stance::Stance;
 
     /// Runs and wickets a hundred balls for `batter`, timed as a good club
     /// player does.
@@ -76,7 +93,15 @@ mod tests {
         for n in 0..BALLS {
             if n % 60 == 0 {
                 innings = Innings::new(level, Hand::Right, n as u64);
-                innings.take_guard(batter, Hand::Right);
+                for k in 0..innings.order().len() {
+                    innings.take_guard(
+                        k,
+                        Guard {
+                            batter,
+                            ..Guard::default()
+                        },
+                    );
+                }
             }
             let d = innings.bowl();
             let shot = ideal(&d.flight, &stance).map(|(at, stroke)| Shot {

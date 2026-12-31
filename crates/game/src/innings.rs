@@ -1,19 +1,22 @@
 //! A chase: so many runs to win, off so many balls, with so many wickets.
 
-use crate::batter::Batter;
+use crate::batter::{Build, Guard};
 use crate::delivery::{ATTACK, Bowler, Delivery, Release, Style};
 use crate::difficulty::{Difficulty, Tolerance};
 use crate::fielding::{self, Fielder, Plan, Role, Scored};
-use crate::play::{Extra, Outcome, Played, play_with};
+use crate::play::{Extra, Outcome, Played, RunOut, play_with};
 use crate::rand::Rng;
 use crate::running;
+use crate::scorecard::{self, Batted, Bowled};
 use crate::shot::Shot;
 use crate::stance::{Hand, Stance};
+use crate::umpire::Dismissal;
 
 pub const BALLS_PER_OVER: u8 = 6;
 
-/// Sets the captain's chance apart from the bowler's.
+/// Sets the captain's chance apart from the bowler's, and the batting order's.
 const FIELD: u64 = 0x9e37_79b9_7f4a_7c15;
+const ORDER: u64 = 0xc2b2_ae3d_27d4_eb4f;
 
 /// What kind of match: how long, and whether the batters run.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -81,10 +84,35 @@ pub enum Status {
 }
 
 /// A ball in the scorebook.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Entry {
     pub outcome: Outcome,
     pub extra: Option<Extra>,
+    /// Who bowled it.
+    pub by: &'static Style,
+    /// Where the fielder who caught it stood.
+    pub catcher: Option<&'static str>,
+    /// Who was run out off it.
+    pub run_out: Option<RunOut>,
+}
+
+/// Who is in, by their places in the order. One past its end is nobody: the
+/// side is out.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Crease {
+    /// Who faces the next ball.
+    pub facing: usize,
+    pub other: usize,
+}
+
+/// The field as it stood for a ball.
+#[derive(Copy, Clone, Debug)]
+struct Field {
+    over: u8,
+    /// The hand it was set to.
+    hand: Hand,
+    plan: Plan,
+    at: [Fielder; 11],
 }
 
 #[derive(Clone, Debug)]
@@ -92,9 +120,8 @@ pub struct Innings {
     /// The level the batter plays at.
     pub difficulty: Difficulty,
     pub format: Format,
-    pub hand: Hand,
-    /// Who is in.
-    pub batter: Batter,
+    /// Who bats, in the order they come in: one more than can be out.
+    order: Vec<Guard>,
     /// What wins; `None` while setting the target for the other side.
     pub target: Option<u16>,
     pub runs: u16,
@@ -107,7 +134,7 @@ pub struct Innings {
     /// Who bowls this over, when a player chooses.
     chosen: Option<&'static Style>,
     /// The field for the last ball, its over, and the plan for that.
-    last: Option<(u8, Plan, [Fielder; 11])>,
+    last: Option<Field>,
     seed: u64,
     rng: Rng,
 }
@@ -122,8 +149,13 @@ impl Innings {
         Innings {
             difficulty,
             format,
-            hand,
-            batter: Batter::default(),
+            order: vec![
+                Guard {
+                    hand,
+                    ..Guard::default()
+                };
+                usize::from(format.wickets()) + 1
+            ],
             target: Some(difficulty.target(format)),
             runs: 0,
             wickets: 0,
@@ -161,19 +193,56 @@ impl Innings {
         }
     }
 
-    /// Has `batter` come in, to bat with this `hand`.
-    pub fn take_guard(&mut self, batter: Batter, hand: Hand) {
-        self.batter = batter;
-        if hand != self.hand {
-            self.hand = hand;
-            // The field changes over for them.
-            self.last = None;
+    /// Has whoever is `place` in the order bat like this.
+    pub fn take_guard(&mut self, place: usize, guard: Guard) {
+        if let Some(g) = self.order.get_mut(place) {
+            *g = guard;
         }
+    }
+
+    /// Draws the hands and builds of a computer's side.
+    pub fn draw_order(&mut self) {
+        let mut rng = Rng::new(self.seed ^ ORDER);
+        for g in &mut self.order {
+            g.hand = if rng.chance(0.35) {
+                Hand::Left
+            } else {
+                Hand::Right
+            };
+            g.build = if rng.chance(0.5) {
+                Build::Woman
+            } else {
+                Build::Man
+            };
+        }
+    }
+
+    pub fn order(&self) -> &[Guard] {
+        &self.order
+    }
+
+    /// How whoever is `place` in the order bats.
+    pub fn guard(&self, place: usize) -> Guard {
+        self.order[place.min(self.order.len() - 1)]
+    }
+
+    /// Who is in for the next ball.
+    pub fn crease(&self) -> Crease {
+        scorecard::crease(&self.log)
+    }
+
+    /// Whoever faces the next ball.
+    pub fn facing(&self) -> Guard {
+        self.guard(self.crease().facing)
+    }
+
+    pub fn hand(&self) -> Hand {
+        self.facing().hand
     }
 
     /// The room the batter who is in gets.
     pub fn tolerance(&self) -> Tolerance {
-        self.batter.tolerance(self.difficulty)
+        self.facing().batter.tolerance(self.difficulty)
     }
 
     /// Whether no ball of the over to come has been bowled, fair or not.
@@ -219,13 +288,13 @@ impl Innings {
 
     pub fn bowl(&mut self) -> Delivery {
         let style = self.style();
-        let over = self.over();
+        let (over, hand) = (self.over(), self.hand());
         let mut d = Delivery::bowled_by(
             &mut self.rng,
             self.difficulty,
             style,
             over >= self.format.death(),
-            self.hand,
+            hand,
         );
         d.field = self.set_field();
         d
@@ -234,8 +303,8 @@ impl Innings {
     /// The ball a player lets go as `release`, where their level forgives
     /// `window` seconds either side.
     pub fn release(&mut self, release: Release, window: f32) -> Delivery {
-        let style = self.style();
-        let mut d = Delivery::released(&mut self.rng, style, release, window, self.hand);
+        let (style, hand) = (self.style(), self.hand());
+        let mut d = Delivery::released(&mut self.rng, style, release, window, hand);
         d.field = self.set_field();
         // They follow through to the side they bowl from.
         for f in d.field.iter_mut().filter(|f| f.role == Role::Bowler) {
@@ -252,12 +321,19 @@ impl Innings {
         // new bowler, and a new plan for them, but the strokes so far still
         // tell on it.
         let powerplay = over < self.format.powerplay();
-        let same = self.last.filter(|(o, ..)| *o == over);
-        let plan = same.map_or_else(|| self.plan(over, kind, powerplay), |(_, p, _)| p);
-        let was = same.map(|(.., f)| f);
-        let field = fielding::set(&plan, self.hand, powerplay, &self.wagon, was.as_ref());
-        self.last = Some((over, plan, field));
-        field
+        let hand = self.hand();
+        let same = self.last.filter(|f| f.over == over);
+        let plan = same.map_or_else(|| self.plan(over, kind, powerplay), |f| f.plan);
+        // It changes over whole for a batter of the other hand.
+        let was = same.filter(|f| f.hand == hand).map(|f| f.at);
+        let at = fielding::set(&plan, hand, powerplay, &self.wagon, was.as_ref());
+        self.last = Some(Field {
+            over,
+            hand,
+            plan,
+            at,
+        });
+        at
     }
 
     /// The field for `over`, by chance of its own, so that what is bowled
@@ -271,6 +347,7 @@ impl Innings {
     /// Plays `delivery` and scores it.
     pub fn play(&mut self, delivery: &Delivery, stance: Stance, shot: Option<Shot>) -> Played {
         let level = (self.tolerance(), self.difficulty.fielding());
+        let (by, hand) = (delivery.style, self.hand());
         let played = play_with(delivery, stance, shot, level, &mut self.rng);
         let extra = played.extra;
         self.balls += u8::from(extra.is_none());
@@ -279,13 +356,20 @@ impl Innings {
         if matches!(played.outcome, Outcome::Out(_)) {
             self.wickets += 1;
         }
+        let catcher = match played.outcome {
+            Outcome::Out(Dismissal::Caught { by }) => Some(delivery.field[by].name),
+            _ => None,
+        };
         self.log.push(Entry {
             outcome: played.outcome,
             extra,
+            by,
+            catcher,
+            run_out: played.run_out(),
         });
         if let Some(hit) = played.stroked.and_then(|s| s.hit) {
             let runs = played.outcome.runs().min(6) as u8;
-            self.wagon.push(Scored::new(hit.vel, self.hand, runs));
+            self.wagon.push(Scored::new(hit.vel, hand, runs));
         }
         played
     }
@@ -304,6 +388,7 @@ impl Innings {
         self.wickets = self.wickets - out(was) + out(is);
         if let Some(last) = self.log.last_mut() {
             last.outcome = is;
+            last.run_out = played.run_out();
         }
         if let Some(last) = self.wagon.last_mut()
             && played.bat.is_some()
@@ -341,6 +426,21 @@ impl Innings {
 
     pub fn balls_left(&self) -> u8 {
         self.format.balls().saturating_sub(self.balls)
+    }
+
+    /// How each batter who has come in has done, in order.
+    pub fn batting_card(&self) -> Vec<Batted> {
+        scorecard::batting(&self.log, self.order.len())
+    }
+
+    /// How each bowler has done, in the order they came on.
+    pub fn bowling_card(&self) -> Vec<Bowled> {
+        scorecard::bowling(&self.log)
+    }
+
+    /// Runs no batter made: a no-ball and a wide are one each.
+    pub fn extras(&self) -> u16 {
+        self.log.iter().filter(|e| e.extra.is_some()).count() as u16
     }
 
     /// Runs still wanted, when there is a target.
@@ -606,7 +706,7 @@ mod tests {
             late,
         };
         let d = innings.release(release, 0.1);
-        innings.play(&d, Stance::new(innings.hand), None)
+        innings.play(&d, Stance::new(innings.hand()), None)
     }
 
     #[test]

@@ -11,7 +11,8 @@ use game::ground::{MID, SCREEN_SIZE, SCREENS};
 use game::innings::{Entry, Innings, Status};
 use game::play::{Extra, Outcome};
 
-use crate::session::{Person, Phase, Players, Session};
+use crate::cards;
+use crate::session::{Person, Phase, Session};
 
 /// The screens stand this far from the middle of the ground, one behind each
 /// end, and are this big.
@@ -32,6 +33,9 @@ pub struct Words {
     pub target: String,
     /// What it will take, or how it ended.
     pub need: String,
+    /// The two who are in, the one facing marked.
+    pub batters: Vec<String>,
+    /// Who bowls, their wickets and their runs.
     pub bowler: String,
     /// What came of each ball of this over.
     pub balls: Vec<String>,
@@ -42,7 +46,11 @@ impl Words {
         let (batting, fielding) = (s.sides.batting, s.sides.fielding);
         if matches!(
             s.phase,
-            Phase::Menu | Phase::Poses | Phase::Calibrate { .. } | Phase::Practice { .. }
+            Phase::Menu
+                | Phase::Toss { .. }
+                | Phase::Poses
+                | Phase::Calibrate { .. }
+                | Phase::Practice { .. }
         ) {
             return Words {
                 score: format!("{} V {}", batting.code(), fielding.code()),
@@ -54,17 +62,19 @@ impl Words {
         let need = match i.status() {
             Status::Batting => need(i),
             Status::Won => format!("{} WIN", batting.name()),
-            Status::Closed => "INNINGS OVER".to_owned(),
-            Status::Lost if s.bowling() => format!("{} WIN", fielding.name()),
-            Status::Lost => match (s.players, i.needed()) {
-                (Players::Two, Some(1)) => "MATCH TIED".to_owned(),
-                (Players::Two, _) => format!("{} WIN", fielding.name()),
-                (Players::One, Some(1)) => "1 RUN SHORT".to_owned(),
-                (Players::One, n) => format!("{} RUNS SHORT", n.unwrap_or(0)),
+            Status::Closed => match s.won().and_then(|w| w.team()) {
+                Some(team) => format!("{} WIN", s.side(team).name()),
+                None => "INNINGS OVER".to_owned(),
+            },
+            Status::Lost => match (s.innings_to_play(), i.needed()) {
+                (2.., Some(1)) => "MATCH TIED".to_owned(),
+                (1, Some(1)) if !s.bowling() => "1 RUN SHORT".to_owned(),
+                (1, n) if !s.bowling() => format!("{} RUNS SHORT", n.unwrap_or(0)),
+                _ => format!("{} WIN", fielding.name()),
             },
         };
         let target = match i.status() {
-            Status::Closed => Some(i.runs + 1),
+            Status::Closed => s.to_chase().filter(|&t| t > 0),
             _ => i.target,
         };
         Words {
@@ -72,7 +82,8 @@ impl Words {
             overs: overs(i).to_uppercase(),
             target: target.map_or_else(String::new, |t| format!("TARGET {t}")),
             need: need.to_uppercase(),
-            bowler: s.delivery.style.name.to_uppercase(),
+            batters: batters(s, i),
+            bowler: format!("{} {}", s.delivery.style.name.to_uppercase(), figures(s, i)),
             balls: s.this_over(now).iter().map(|&o| ball(o)).collect(),
         }
     }
@@ -81,6 +92,29 @@ impl Words {
     pub fn spoken(&self) -> String {
         format!("{}. {}. {}", self.score, self.overs, self.need)
     }
+}
+
+/// Those in, in the order they came: each keeps their place on the board, and
+/// the mark goes to whoever faces.
+fn batters(s: &Session, i: &Innings) -> Vec<String> {
+    let [(facing, _), (other, _)] = s.in_now();
+    let card = i.batting_card();
+    [facing.min(other), facing.max(other)]
+        .into_iter()
+        .filter_map(|k| {
+            let mark = if k == facing { ">" } else { " " };
+            let score = card.get(k)?.score();
+            Some(format!("{mark} {} {score}", cards::letter(k)))
+        })
+        .collect()
+}
+
+/// What the bowler has taken for what: 2-8.
+fn figures(s: &Session, i: &Innings) -> String {
+    i.bowling_card()
+        .iter()
+        .find(|b| b.style.name == s.delivery.style.name)
+        .map_or_else(|| "0-0".to_owned(), |b| format!("{}-{}", b.wickets, b.runs))
 }
 
 fn score(i: &Innings) -> String {
@@ -92,7 +126,7 @@ fn overs(i: &Innings) -> String {
 }
 
 /// What the side batting still has to do, or how long it has left.
-fn need(i: &Innings) -> String {
+pub fn need(i: &Innings) -> String {
     let left = i.balls_left();
     let balls = if left == 1 { "ball" } else { "balls" };
     match i.needed() {
@@ -152,8 +186,8 @@ impl Line {
 }
 
 /// How tall the words are, in metres: the score, what is needed, the rest.
-const BIG: f32 = 2.4;
-const MIDDLE: f32 = 1.5;
+const BIG: f32 = 2.2;
+const MIDDLE: f32 = 1.2;
 const SMALL: f32 = 1.05;
 
 fn lines(w: &Words) -> Vec<Line> {
@@ -168,9 +202,12 @@ fn lines(w: &Words) -> Vec<Line> {
         Line::left(&w.score, -edge, WORDS_TO - BIG / 2.0, BIG),
         Line::right(&w.overs, edge, WORDS_TO - SMALL / 2.0, SMALL),
         Line::right(&w.target, edge, WORDS_TO - BIG + SMALL / 2.0, SMALL),
-        Line::centred(&w.need, 8.4, MIDDLE),
+        Line::centred(&w.need, 9.05, MIDDLE),
         Line::left(&w.bowler, -edge, WORDS_FROM + SMALL / 2.0, SMALL),
     ];
+    for (batter, x) in w.batters.iter().zip([-edge, 1.0]) {
+        out.push(Line::left(batter, x, 7.85, SMALL));
+    }
     // Each ball in its own place, so that the over fills up from the left.
     let step = 1.5;
     // Of an over with extras, the last six.
@@ -235,8 +272,10 @@ pub fn letters(s: &Session, now: f64, covered: bool) -> Vec<Instance> {
             for c in line.text.chars() {
                 let wide = letters::advance(c) * line.size;
                 if let Some(colour) = letters::colour(c, ink) {
-                    let at = Vec3::new(-end * (x + wide / 2.0), line.y, z);
-                    let size = Vec3::new(wide, line.size, TILE);
+                    // A star is small, and up beside its figure.
+                    let (tall, up) = if c == '*' { (0.5, 0.22) } else { (1.0, 0.0) };
+                    let at = Vec3::new(-end * (x + wide / 2.0), line.y + up * line.size, z);
+                    let size = Vec3::new(wide, tall * line.size, TILE);
                     out.push(
                         Instance::new(Shape::Box, at, size, yaw, colour)
                             .with_surface(surface::LETTER),
@@ -255,7 +294,7 @@ mod tests {
     use crate::camera::{self, Eyes};
     use crate::nation::{Nation, Sides};
     use crate::people;
-    use crate::session::Input;
+    use crate::session::{Input, Players};
     use game::delivery::{Bowler, Delivery};
     use game::difficulty::Difficulty;
     use game::shot::{self, Key};
@@ -265,7 +304,7 @@ mod tests {
         let mut s = Session::new(seed);
         s.input(Input::Players(players), 0.0);
         s.input(Input::Nation(Nation::Australia), 0.0);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         s
     }
 
@@ -307,7 +346,8 @@ mod tests {
             overs: "0.0/2 OV".to_owned(),
             target: format!("TARGET {target}"),
             need: format!("NEED {target} FROM 12 BALLS"),
-            bowler: "OPENING QUICK".to_owned(),
+            batters: vec!["> A 0*".to_owned(), "  B 0*".to_owned()],
+            bowler: "OPENING QUICK 0-0".to_owned(),
             balls: vec![],
         };
         assert_eq!(Words::of(&s, 0.1), want);
@@ -345,7 +385,7 @@ mod tests {
             let w = Words::of(&s, now);
             assert_eq!(w.need, "INNINGS OVER");
             assert_eq!(w.target, format!("TARGET {}", first.runs + 1));
-            s.input(Input::Go, now);
+            s.open(now);
             let w = Words::of(&s, now);
             assert_eq!(w.score, format!("{} 0/0", s.sides.batting.code()));
             assert_eq!(w.need, format!("NEED {} FROM 12 BALLS", first.runs + 1));
@@ -361,8 +401,8 @@ mod tests {
             if well {
                 // A whole over stands until the next bowler runs in.
                 let whole = said.iter().position(|w| w.balls.len() == 6).unwrap();
-                assert_eq!(said[whole].bowler, "OPENING QUICK");
-                assert_eq!(said[whole + 1].bowler, "OFF-SPINNER");
+                assert!(said[whole].bowler.starts_with("OPENING QUICK 0-"));
+                assert_eq!(said[whole + 1].bowler, "OFF-SPINNER 0-0");
                 assert!(said[whole + 1].balls.is_empty());
             } else {
                 assert!(said.iter().any(|w| w.balls.contains(&"W".to_owned())));
@@ -395,7 +435,8 @@ mod tests {
                     overs: "10.0/10 OV".to_owned(),
                     target: "TARGET 200".to_owned(),
                     need,
-                    bowler: "OPENING QUICK".to_owned(),
+                    batters: vec!["> A 100*".to_owned(), "  K 100*".to_owned()],
+                    bowler: "OPENING QUICK 4-36".to_owned(),
                     balls: vec!["W".to_owned(); 6],
                 };
                 let boxes: Vec<_> =

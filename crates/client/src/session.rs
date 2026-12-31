@@ -4,18 +4,21 @@
 
 use glam::Vec2;
 
-use game::batter::Batter;
+use game::batter::{Batter, Build, Guard};
 use game::bot::Bot;
 use game::delivery::Delivery;
 use game::difficulty::Difficulty;
 use game::innings::{BALLS_PER_OVER, Entry, Format, Innings, Status};
 use game::play::{Extra, Outcome, Played};
+use game::rand::Rng;
 use game::running::{self, Judgement};
 use game::shot::{self, Contact, Key, Manner, Shot, Stroke};
 use game::stance::{ACROSS_STEP, FORWARD_STEP, Hand, Stance};
 use game::umpire::{self, Dismissal};
 
 use crate::camera::{self, Cut, Eyes};
+pub use crate::fixture::Players;
+use crate::fixture::{self, Play, Team, Turn, Who, Won};
 use crate::nation::{Nation, Sides};
 use crate::people::run_up;
 use crate::spell::{self, GREEN, Spell, Stage};
@@ -58,10 +61,13 @@ pub enum Input {
     /// Quit to the menu.
     Back,
     Difficulty(Difficulty),
-    /// How Player 1 (or the one player) bats.
-    Hand(Hand),
-    /// How Player 2 bats.
-    Hand2(Hand),
+    /// The hand the batter this far down the order bats with: an opener, or
+    /// whoever comes in next.
+    Hand(usize, Hand),
+    /// And how they are built.
+    Build(usize, Build),
+    /// Having won the toss, whether to bat first.
+    BatFirst(bool),
     /// The side you bat for: Player 1's, in a two-player match.
     Nation(Nation),
     /// Player 2's side.
@@ -73,9 +79,9 @@ pub enum Input {
     Overs(u8),
     /// Whether the batters run between the wickets next game.
     Running(bool),
-    /// Whether the one player bats or bowls.
-    Job(Job),
-    /// Who bowls, of `spell::BOWLERS`: on the menu, and before an over.
+    /// Whether to bat, bowl or both.
+    Play(Play),
+    /// Who bowls, of `spell::BOWLERS`, before an over.
     Bowler(usize),
     /// The arm they bowl with, chosen with them.
     Arm(Hand),
@@ -86,14 +92,6 @@ pub enum Input {
     /// How the ball is held, of the bowler's grips.
     Grip(usize),
     /// Come in to bowl, then let go of the ball.
-    Bowl,
-}
-
-/// What one player does. Two both bat.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-pub enum Job {
-    #[default]
-    Bat,
     Bowl,
 }
 
@@ -108,6 +106,16 @@ pub enum Person {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
     Menu,
+    /// The coin has come down for this side, since then. A player whose side it
+    /// is chooses; the computer has chosen.
+    Toss {
+        since: f64,
+        won: Team,
+    },
+    /// Before a player's side bats, since then: who opens, and how.
+    Openers {
+        since: f64,
+    },
     /// Before a game played to a camera: the player copies poses, for it to
     /// have the measure of them (see `crate::eye`).
     Poses,
@@ -138,18 +146,9 @@ pub enum Phase {
     NextBatter {
         since: f64,
     },
-    /// Between the two innings of a two-player match.
+    /// Between two innings.
     Break,
     Over,
-}
-
-/// One player chasing a target the game sets, or two: the first sets it,
-/// the second chases it.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-pub enum Players {
-    #[default]
-    One,
-    Two,
 }
 
 /// How a finger or the mouse plays a stroke: the moment it goes down, by
@@ -264,9 +263,11 @@ pub const CENTRE: f32 = 0.75;
 const PAUSE: f64 = 1.5;
 /// And before one the player has told to.
 const SETS_OFF: f32 = 0.3;
-/// Seconds before a press takes the next batter as they are: one meant for the
-/// replay is not.
+/// Seconds before a press takes a card as it stands: one meant for what came
+/// before it is not.
 const WALKS_OUT: f64 = 0.5;
+/// Sets the toss apart from the other draws.
+const COIN: u64 = 0x5851_f42d_4c95_7f2d;
 /// The least time the bat takes to follow a pull all the way up, or down.
 const LIFT_TIME: f32 = 0.12;
 /// How long the result shows before the replay.
@@ -274,11 +275,41 @@ const BANNER: f32 = 1.6;
 /// And longer when the umpire has something to signal.
 const SIGNAL: f32 = 0.9;
 
+/// Who opens until a player says otherwise.
+const OPENERS: [Guard; 2] = [
+    Guard {
+        hand: Hand::Right,
+        batter: Batter::AllRounder,
+        build: Build::Man,
+    },
+    Guard {
+        hand: Hand::Left,
+        batter: Batter::AllRounder,
+        build: Build::Woman,
+    },
+];
+
+/// How whoever is `place` in a player's order bats until they say.
+fn usual(place: usize) -> Guard {
+    let build = OPENERS[place % 2].build;
+    Guard {
+        build,
+        ..Guard::default()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Session {
     pub difficulty: Difficulty,
     pub players: Players,
-    job: Job,
+    pub play: Play,
+    /// The innings of this match, and which it is up to.
+    pub turns: Vec<Turn>,
+    pub turn: usize,
+    /// The innings that are over.
+    pub done: Vec<Innings>,
+    /// Player 1's side, and the other.
+    pub teams: [Nation; 2],
     pub spell: Spell,
     pub batting: Batting,
     /// How long a phone's word takes to come, in seconds.
@@ -291,17 +322,14 @@ pub struct Session {
     swung: Option<f64>,
     /// Whether the camera has the measure of whoever bats.
     posed: bool,
-    /// How Player 1 and Player 2 bat. One player bats the first way.
-    pub hands: [Hand; 2],
+    /// Who opens for Player 1 and for Player 2, kept from game to game.
+    pub openers: [[Guard; 2]; 2],
     pub format: Format,
-    /// Who bats now and who bowls. With one player, you bat and a rival
-    /// drawn each game bowls; with two, the sides swap at the break.
+    /// Who bats now and who bowls.
     pub sides: Sides,
     pub innings: Innings,
     /// The innings as it stood before this ball.
-    before: Innings,
-    /// Player 1's innings, once it is over.
-    pub first: Option<Innings>,
+    pub before: Innings,
     pub stance: Stance,
     step_to: Stance,
     step_velocity: Vec2,
@@ -353,18 +381,22 @@ impl Session {
         };
         let mut innings = Innings::of(format, difficulty, hand, seed);
         let delivery = innings.bowl();
+        let sides = Sides::drawn(Nation::default(), seed);
         Session {
             difficulty,
             players: Players::One,
-            job: Job::default(),
+            play: Play::default(),
+            turns: fixture::turns(Players::One, Play::Bat, Team::First),
+            turn: 0,
+            done: Vec::new(),
+            teams: [sides.batting, sides.fielding],
             spell: Spell::new(seed),
             batting: Batting::default(),
-            hands: [hand; 2],
+            openers: [OPENERS; 2],
             format,
-            sides: Sides::drawn(Nation::default(), seed),
+            sides,
             before: innings.clone(),
             innings,
-            first: None,
             stance: Stance::new(hand),
             step_to: Stance::new(hand),
             step_velocity: Vec2::ZERO,
@@ -407,34 +439,141 @@ impl Session {
             .seed
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
-        let [hand, _] = self.hands;
-        if self.bowling() {
-            let (level, style) = (self.difficulty, self.spell.style());
-            self.innings = Innings::defending(self.format, level, hand, style, self.seed);
-            self.spell.bot = Bot::new(self.seed);
-            self.next_ball(now);
+        self.done.clear();
+        if self.play == Play::Both {
+            let heads = Rng::new(self.seed ^ COIN).chance(0.5);
+            let won = if heads { Team::First } else { Team::Second };
+            self.phase = Phase::Toss { since: now, won };
             return;
         }
-        self.innings = match self.players {
-            Players::One => Innings::of(self.format, self.difficulty, hand, self.seed),
-            Players::Two => Innings::setting(self.format, self.difficulty, hand, self.seed),
+        self.line_up(Team::First);
+        self.begin(0, now);
+    }
+
+    /// Whether the computer won this toss, and if so whether it bats first.
+    pub fn computer_bats(&self) -> Option<bool> {
+        match self.phase {
+            Phase::Toss {
+                won: Team::Second, ..
+            } if self.players == Players::One => {
+                Some(Rng::new(self.seed ^ COIN.rotate_left(17)).chance(0.5))
+            }
+            _ => None,
+        }
+    }
+
+    /// Settles the toss that `won` won, to bat first or not.
+    fn tossed(&mut self, won: Team, bat: bool, now: f64) {
+        self.line_up(if bat { won } else { won.other() });
+        self.begin(0, now);
+    }
+
+    /// Sets out the innings of a match with `first` batting first.
+    fn line_up(&mut self, first: Team) {
+        self.turns = fixture::turns(self.players, self.play, first);
+        self.take_sides(0);
+    }
+
+    fn take_sides(&mut self, turn: usize) {
+        self.turn = turn;
+        let [first, second] = self.teams;
+        self.sides = match self.turn().side {
+            Team::First => Sides {
+                batting: first,
+                fielding: second,
+            },
+            Team::Second => Sides {
+                batting: second,
+                fielding: first,
+            },
         };
+    }
+
+    /// The innings being played, or on the menu the first to be.
+    pub fn turn(&self) -> Turn {
+        self.turns[self.turn]
+    }
+
+    /// How many innings the match has.
+    pub fn innings_to_play(&self) -> usize {
+        self.turns.len()
+    }
+
+    /// Which side's player is playing.
+    pub fn player(&self) -> Team {
+        self.turn().player()
+    }
+
+    /// Starts the innings that is `turn` in the match.
+    fn begin(&mut self, turn: usize, now: f64) {
+        self.take_sides(turn);
+        let target = fixture::chase(&self.turns, &self.done);
+        let (format, level, seed) = (self.format, self.difficulty, self.seed);
+        if self.bowling() {
+            let style = self.spell.style();
+            self.innings = Innings::defending(format, level, Hand::Right, style, seed);
+            self.innings.draw_order();
+            self.spell.bot = Bot::new(seed);
+        } else {
+            self.innings = Innings::of(format, level, Hand::Right, seed);
+            for k in 0..self.innings.order().len() {
+                let opener = self.openers[self.player() as usize].get(k).copied();
+                self.innings.take_guard(k, opener.unwrap_or(usual(k)));
+            }
+        }
+        if self.turns.len() > 1 {
+            self.innings.target = target;
+        }
+        self.before = self.innings.clone();
+        if self.bowling() {
+            self.next_ball(now);
+        } else {
+            self.phase = Phase::Openers { since: now };
+        }
+    }
+
+    /// The openers go out, a player's: to the first ball, or to whatever their
+    /// way of batting needs before it.
+    fn open_the_batting(&mut self, now: f64) {
+        self.before = self.innings.clone();
+        let again = self.turns[..self.turn]
+            .iter()
+            .any(|t| t.bat != Who::Computer);
+        if again {
+            // Someone else, of another size.
+            self.learned = false;
+            self.posed = false;
+        }
         match (self.batting, self.lag) {
-            (Batting::Phone, None) => self.calibrate(now, Vec::new(), 1),
-            (Batting::Phone, Some(_)) => self.practise(now, None),
+            (Batting::Phone, None) if !again => self.calibrate(now, Vec::new(), 1),
+            (Batting::Phone, Some(_)) if !again => self.practise(now, None),
             (Batting::Camera, _) if !self.posed => self.phase = Phase::Poses,
             _ => self.next_ball(now),
         }
     }
 
-    /// What one player would do, though two now play.
-    pub fn job(&self) -> Job {
-        self.job
+    /// Presses play at `now`, and goes past the toss, batting, and the openers.
+    #[cfg(test)]
+    pub fn open(&mut self, now: f64) {
+        self.input(Input::Go, now);
+        self.past_the_cards(now);
+    }
+
+    /// Takes every card shown before a ball as it stands.
+    #[cfg(test)]
+    fn past_the_cards(&mut self, now: f64) {
+        while let Phase::Toss { since, .. }
+        | Phase::Openers { since }
+        | Phase::NextBatter { since } = &mut self.phase
+        {
+            *since = f64::NEG_INFINITY;
+            self.input(Input::Go, now);
+        }
     }
 
     /// Whether the player bowls, to a batter of the computer's.
     pub fn bowling(&self) -> bool {
-        self.players == Players::One && self.job == Job::Bowl
+        self.turn().bowl != Who::Computer
     }
 
     /// Whether the bowler waits at the end of the run-up.
@@ -469,19 +608,6 @@ impl Session {
         self.spell.stage = Stage::LetGo(late);
     }
 
-    /// `ours` against a rival: in the field, if the player bowls.
-    fn drawn(&self, ours: Nation) -> Sides {
-        let sides = Sides::drawn(ours, self.seed);
-        if self.bowling() {
-            Sides {
-                batting: sides.fielding,
-                fielding: sides.batting,
-            }
-        } else {
-            sides
-        }
-    }
-
     /// Bowls the player a ball to tap to, from `now`. It is no part of the
     /// match, whose own balls are not touched.
     fn calibrate(&mut self, now: f64, taps: Vec<f32>, balls: u8) {
@@ -490,7 +616,7 @@ impl Session {
         // Not quite even, so that it is the bowler who is watched.
         let pause = [0.8, 0.4, 0.6][usize::from(balls) % 3];
         self.release = now + pause + f64::from(run);
-        self.stance = Stance::new(self.innings.hand);
+        self.stance = Stance::new(self.innings.hand());
         self.step_to = self.stance;
         self.step_velocity = Vec2::ZERO;
         self.shot = None;
@@ -509,7 +635,7 @@ impl Session {
     /// `did` first.
     fn practise(&mut self, now: f64, did: Option<String>) {
         let until = now + PRACTICE;
-        self.stance = Stance::new(self.innings.hand);
+        self.stance = Stance::new(self.innings.hand());
         self.shot = None;
         self.told = None;
         self.played = None;
@@ -548,50 +674,44 @@ impl Session {
         }
     }
 
-    /// Player 2 takes guard, chasing one more than Player 1 made, off the
-    /// same balls.
-    fn second_innings(&mut self, now: f64) {
-        let Some(first) = &self.first else { return };
-        let target = first.runs + 1;
-        self.sides = self.swapped();
-        self.innings = Innings::of(self.format, self.difficulty, self.hands[1], self.seed);
-        self.innings.target = Some(target);
-        self.learned = false;
-        if self.batting == Batting::Camera {
-            // Someone else, of another size.
-            self.posed = false;
-            self.phase = Phase::Poses;
-        } else {
-            self.next_ball(now);
+    /// Sets what the menu has chosen: who plays whom, and who is in first.
+    fn set_up(&mut self) {
+        if self.players == Players::One {
+            self.teams[1] = self.teams[0].rival(self.seed);
         }
+        self.done.clear();
+        self.line_up(Team::First);
     }
 
-    fn swapped(&self) -> Sides {
-        Sides {
-            batting: self.sides.fielding,
-            fielding: self.sides.batting,
-        }
+    /// Player 1's side, then the other.
+    pub fn side(&self, team: Team) -> Nation {
+        self.teams[team as usize]
     }
 
-    /// Player 1's side and Player 2's, whoever is batting.
-    pub fn match_sides(&self) -> Sides {
-        if self.first.is_some() || self.bowling() {
-            self.swapped()
-        } else {
-            self.sides
-        }
+    /// Who is in for this ball, by their places in the order, and how each
+    /// bats: whoever faces it, then the other.
+    pub fn in_now(&self) -> [(usize, Guard); 2] {
+        let i = match self.phase {
+            Phase::Ball | Phase::Replay { .. } => &self.before,
+            _ => &self.innings,
+        };
+        let c = i.crease();
+        [c.facing, c.other].map(|k| (k, i.guard(k)))
+    }
+
+    /// Whoever came in last, by their place in the order.
+    pub fn newest(&self) -> usize {
+        let c = self.innings.crease();
+        c.facing.max(c.other)
     }
 
     fn next_ball(&mut self, now: f64) {
         match self.innings.status() {
             Status::Batting => {}
-            Status::Closed if self.first.is_none() => {
-                self.first = Some(self.innings.clone());
-                self.phase = Phase::Break;
-                return;
-            }
             _ => {
-                self.phase = Phase::Over;
+                self.done.push(self.innings.clone());
+                let over = self.done.len() == self.turns.len() || self.won().is_some();
+                self.phase = if over { Phase::Over } else { Phase::Break };
                 return;
             }
         }
@@ -608,8 +728,8 @@ impl Session {
             self.release = now + PAUSE + f64::from(run);
         }
         // A player who steps is still where they stepped to.
-        if self.batting != Batting::Camera || self.stance.hand != self.innings.hand {
-            self.stance = Stance::new(self.innings.hand);
+        if self.batting != Batting::Camera || self.stance.hand != self.innings.hand() {
+            self.stance = Stance::new(self.innings.hand());
         }
         self.step_to = self.stance;
         self.step_velocity = Vec2::ZERO;
@@ -630,11 +750,7 @@ impl Session {
         let t = self.ball_time(now);
         match (&self.phase, input) {
             (_, Input::Back) | (Phase::Over, Input::Go) => {
-                self.sides = self.match_sides();
-                self.first = None;
-                if self.players == Players::One {
-                    self.sides = self.drawn(self.sides.batting);
-                }
+                self.set_up();
                 self.phase = Phase::Menu;
             }
             // From the paused card, too.
@@ -664,48 +780,61 @@ impl Session {
                 self.posed = false;
                 self.phase = Phase::Poses;
             }
-            (Phase::NextBatter { .. }, Input::Batter(b)) => {
-                self.innings.take_guard(b, self.innings.hand);
+            (Phase::NextBatter { .. }, Input::Batter(batter)) => {
+                let k = self.newest();
+                let guard = self.innings.guard(k);
+                self.innings.take_guard(k, Guard { batter, ..guard });
             }
-            (Phase::NextBatter { .. }, Input::Hand(h)) => {
-                self.innings.take_guard(self.innings.batter, h);
+            (_, Input::Hand(k, hand)) if self.may_name(k) => {
+                let guard = self.innings.guard(k);
+                self.name(k, Guard { hand, ..guard });
+            }
+            (_, Input::Build(k, build)) if self.may_name(k) => {
+                let guard = self.innings.guard(k);
+                self.name(k, Guard { build, ..guard });
+            }
+            (&Phase::Toss { won, .. }, Input::BatFirst(bat)) if self.computer_bats().is_none() => {
+                self.tossed(won, bat, now);
+            }
+            (&Phase::Toss { since, won }, Input::Go) if now - since >= WALKS_OUT => {
+                self.tossed(won, self.computer_bats().unwrap_or(true), now);
+            }
+            (Phase::Openers { since }, Input::Go) if now - since >= WALKS_OUT => {
+                self.open_the_batting(now);
             }
             (Phase::NextBatter { since }, Input::Go) if now - since >= WALKS_OUT => {
                 self.before = self.innings.clone();
                 self.next_ball(now);
             }
-            (Phase::Menu, Input::Hand(h)) => self.hands[0] = h,
-            (Phase::Menu, Input::Hand2(h)) => self.hands[1] = h,
             (Phase::Menu, Input::Players(p)) => {
-                let ours = self.match_sides().batting;
                 self.players = p;
-                self.sides = match p {
-                    Players::One => self.drawn(ours),
-                    Players::Two => Sides::drawn(ours, self.seed),
-                };
-            }
-            (Phase::Menu, Input::Nation(n)) => match self.players {
-                Players::One => self.sides = self.drawn(n),
-                // Picking the other player's side swaps the two over.
-                Players::Two if n == self.sides.fielding => self.sides = self.swapped(),
-                Players::Two => self.sides.batting = n,
-            },
-            (Phase::Menu, Input::Rival(n)) if self.players == Players::Two => {
-                if n != self.sides.batting {
-                    self.sides.fielding = n;
+                if self.teams[0] == self.teams[1] {
+                    self.teams[1] = self.teams[0].rival(self.seed);
                 }
+                self.set_up();
             }
-            (Phase::Break, Input::Go) => self.second_innings(now),
+            (Phase::Menu, Input::Nation(n)) => {
+                // Picking the other player's side swaps the two over.
+                if n == self.teams[1] {
+                    self.teams[1] = self.teams[0];
+                }
+                self.teams[0] = n;
+                self.set_up();
+            }
+            (Phase::Menu, Input::Rival(n))
+                if self.players == Players::Two && n != self.teams[0] =>
+            {
+                self.teams[1] = n;
+                self.set_up();
+            }
+            (Phase::Break, Input::Go) => self.begin(self.turn + 1, now),
             (Phase::Menu, Input::Overs(n)) if Format::OVERS.contains(&n) => {
                 self.format.overs = n;
             }
             (Phase::Menu, Input::Running(on)) => self.format.running = on,
-            (Phase::Menu, Input::Job(job)) => {
-                let ours = self.match_sides().batting;
-                self.job = job;
-                if self.players == Players::One {
-                    self.sides = self.drawn(ours);
-                }
+            (Phase::Menu, Input::Play(play)) => {
+                self.play = play;
+                self.set_up();
             }
             (Phase::Menu, Input::Bowler(k)) => self.spell.change(k),
             (Phase::Menu, Input::Arm(arm)) => self.spell.action.arm = arm,
@@ -764,6 +893,23 @@ impl Session {
                 self.shoot(key, soft, how, shot.pressed, now);
             }
             _ => {}
+        }
+    }
+
+    /// Whether whoever is `place` in the order is the player's to choose now.
+    fn may_name(&self, place: usize) -> bool {
+        match self.phase {
+            Phase::Openers { .. } => place < 2,
+            Phase::NextBatter { .. } => place == self.newest(),
+            _ => false,
+        }
+    }
+
+    fn name(&mut self, place: usize, guard: Guard) {
+        self.innings.take_guard(place, guard);
+        if let Phase::Openers { .. } = self.phase {
+            let player = self.player() as usize;
+            self.openers[player][place] = guard;
         }
     }
 
@@ -993,9 +1139,13 @@ impl Session {
     #[cfg(test)]
     pub fn tick_on(&mut self, now: f64) {
         self.tick(now);
-        if matches!(self.phase, Phase::NextBatter { .. }) {
-            self.input(Input::Go, now);
-        }
+        self.past_the_cards(now);
+    }
+
+    /// `next_ball` for tests elsewhere.
+    #[cfg(test)]
+    pub fn next(&mut self) {
+        self.next_ball(self.ticked);
     }
 
     /// Moves the game on to `now`, and says what was heard since.
@@ -1097,9 +1247,13 @@ impl Session {
                 }
                 Vec::new()
             }
-            Phase::Menu | Phase::Poses | Phase::NextBatter { .. } | Phase::Break | Phase::Over => {
-                Vec::new()
-            }
+            Phase::Menu
+            | Phase::Toss { .. }
+            | Phase::Openers { .. }
+            | Phase::Poses
+            | Phase::NextBatter { .. }
+            | Phase::Break
+            | Phase::Over => Vec::new(),
         }
     }
 
@@ -1149,53 +1303,82 @@ impl Session {
         out
     }
 
+    /// How a match of more than one innings has come out, once it has.
+    pub fn won(&self) -> Option<Won> {
+        fixture::won(&self.turns, &self.done)
+    }
+
+    /// What the side to bat next will need, if that is known at this break.
+    pub fn to_chase(&self) -> Option<u16> {
+        fixture::chase(&self.turns, &self.done)
+    }
+
+    /// What `team` has made so far in the match.
+    pub fn total(&self, team: Team) -> u16 {
+        fixture::total(&self.turns, &self.done, team)
+    }
+
+    /// The innings that comes after this break.
+    pub fn next_turn(&self) -> Option<Turn> {
+        self.turns.get(self.turn + 1).copied()
+    }
+
+    /// The player of `team`, by name.
+    pub fn called(&self, team: Team) -> &'static str {
+        match (self.players, team) {
+            (Players::One, Team::First) => "You",
+            (Players::One, Team::Second) => "The computer",
+            (Players::Two, Team::First) => "Player 1",
+            (Players::Two, Team::Second) => "Player 2",
+        }
+    }
+
     /// How the game ended, naming the side that won.
     pub fn result(&self) -> String {
+        if self.phase != Phase::Over {
+            return String::new();
+        }
+        if let Some(won) = self.won() {
+            let Some(team) = won.team() else {
+                let [a, b] = self.teams.map(Nation::name);
+                return format!("A tie! {a} and {b} both made {}", self.total(Team::First));
+            };
+            let by = match won {
+                Won::Tie => String::new(),
+                Won::Runs(_, n) => format!("{n} run{}", plural(n)),
+                Won::Innings(_, n) => format!("an innings and {n} run{}", plural(n)),
+                Won::Wickets(_, n) => {
+                    let balls = self.innings.balls_left();
+                    format!(
+                        "{n} wicket{} with {balls} ball{} left",
+                        plural(u16::from(n)),
+                        plural(u16::from(balls))
+                    )
+                }
+            };
+            return format!(
+                "{} win! {} won by {by}",
+                self.side(team).name(),
+                self.called(team)
+            );
+        }
         let i = &self.innings;
         let side = self.sides.batting.name();
-        if self.bowling() {
-            let ours = self.sides.fielding.name();
-            return match i.status() {
-                Status::Won => format!("{side} win! {} off {} balls", i.runs, i.balls),
-                Status::Lost if i.wickets >= i.format.wickets() => {
-                    format!("{ours} win! {side} all out for {}", i.runs)
-                }
-                Status::Lost => {
-                    let short = i.needed().unwrap_or(0);
-                    format!("{ours} win! {side} made {}, {short} short", i.runs)
-                }
-                Status::Batting | Status::Closed => String::new(),
-            };
-        }
-        let Some(first) = &self.first else {
-            let needed = i.needed().unwrap_or(0);
-            let target = i.target.unwrap_or(0);
-            return match i.status() {
-                Status::Won => format!("{side} win! {} off {} balls", i.runs, i.balls),
-                Status::Lost if i.wickets >= i.format.wickets() => {
-                    format!("All out for {}, {needed} short", i.runs)
-                }
-                Status::Lost => format!("{needed} short of {target}: out of balls"),
-                Status::Batting | Status::Closed => String::new(),
-            };
-        };
-        let other = self.sides.fielding.name();
+        let ours = self.sides.fielding.name();
+        let needed = i.needed().unwrap_or(0);
+        let out = i.wickets >= i.format.wickets();
         match i.status() {
-            Status::Won => {
-                let wickets = i.format.wickets() - i.wickets;
-                let balls = i.balls_left();
-                format!(
-                    "{side} win! Player 2 won by {wickets} wicket{} with {balls} ball{} left",
-                    plural(u16::from(wickets)),
-                    plural(u16::from(balls)),
-                )
+            Status::Won => format!("{side} win! {} off {} balls", i.runs, i.balls),
+            Status::Lost if self.bowling() && out => {
+                format!("{ours} win! {side} all out for {}", i.runs)
             }
-            Status::Lost if i.runs == first.runs => {
-                format!("A tie! {side} and {other} both made {}", i.runs)
+            Status::Lost if self.bowling() => {
+                format!("{ours} win! {side} made {}, {needed} short", i.runs)
             }
+            Status::Lost if out => format!("All out for {}, {needed} short", i.runs),
             Status::Lost => {
-                let by = first.runs - i.runs;
-                format!("{other} win! Player 1 won by {by} run{}", plural(by))
+                let target = i.target.unwrap_or(0);
+                format!("{needed} short of {target}: out of balls")
             }
             Status::Batting | Status::Closed => String::new(),
         }
@@ -1320,18 +1503,17 @@ impl Session {
         if replay || t >= 0.0 {
             return Some(format!("{}, {:.0} km/h", d.length.name(), d.kmh));
         }
-        Some(match self.turn() {
+        Some(match self.whose() {
             "" => d.style.name.to_owned(),
             turn => format!("{turn} · {}", d.style.name),
         })
     }
 
-    /// Whose turn it is to bat, in a two-player match.
-    fn turn(&self) -> &'static str {
-        match (self.players, &self.first) {
-            (Players::One, _) => "",
-            (Players::Two, None) => "Player 1",
-            (Players::Two, Some(_)) => "Player 2",
+    /// Whose turn it is, in a two-player match.
+    fn whose(&self) -> &'static str {
+        match self.players {
+            Players::One => "",
+            Players::Two => self.called(self.player()),
         }
     }
 
@@ -1343,7 +1525,7 @@ impl Session {
             && self.ball_time(now) < 0.0
             && self.coaching().is_none()
         {
-            return Some(self.turn().to_owned());
+            return Some(self.whose().to_owned());
         }
         self.caption(now)
     }
@@ -1510,7 +1692,7 @@ mod tests {
     /// A ball the field stops, hit and ready to be run on, and when it was hit.
     fn hit_into_the_field(seed: u64) -> Option<(Session, f64)> {
         let mut s = Session::new(seed);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         let (at, _) = game::shot::ideal(&s.delivery.flight, &s.stance)?;
         let now = s.release + f64::from(at) + 0.05;
         s.tick(now);
@@ -1702,7 +1884,7 @@ mod tests {
     #[test]
     fn steps_ease_into_position_and_stop_when_a_shot_is_played() {
         let mut s = Session::new(3);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         s.input(Input::Nudge(1, 1), 0.0);
         let target = s.step_to;
         assert_eq!(s.stance, Stance::default());
@@ -1746,7 +1928,7 @@ mod tests {
     #[test]
     fn a_ball_left_alone_runs_from_run_up_to_the_next_ball() {
         let mut s = Session::new(3);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         assert_eq!(s.phase, Phase::Ball);
         let first = s.delivery.clone();
         let mut now = 0.0;
@@ -1765,7 +1947,7 @@ mod tests {
         let (mut replayed, mut not) = (0, 0);
         for seed in 0..60 {
             let mut s = Session::new(seed);
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
             let first = s.delivery.clone();
             let mut now = 0.0;
             while s.phase == Phase::Ball && s.delivery == first {
@@ -1800,7 +1982,7 @@ mod tests {
     fn the_caption_names_the_bowler_then_the_ball_then_the_shot() {
         let mut s = Session::new(7);
         assert_eq!(s.caption(0.0), None, "nothing in the menu");
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         let bowler = s.delivery.style.name;
         assert_eq!(s.caption(0.0).as_deref(), Some(bowler));
 
@@ -1830,7 +2012,7 @@ mod tests {
     fn two_players_are_told_whose_turn_it_is() {
         let mut s = Session::new(7);
         s.input(Input::Players(Players::Two), 0.0);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         assert!(s.caption(0.0).unwrap().starts_with("Player 1 · "));
     }
 
@@ -1839,7 +2021,7 @@ mod tests {
         let (mut sixes, mut fours, mut others) = (0, 0, 0);
         for seed in 0..80 {
             let mut s = Session::new(seed);
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
             let Some((ideal, _)) = shot::ideal(&s.delivery.flight, &s.stance) else {
                 continue;
             };
@@ -1879,7 +2061,7 @@ mod tests {
         let (mut scored, mut out) = (0, 0);
         for seed in 0..60 {
             let mut s = Session::new(seed);
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
             let mut now = s.release + 0.5;
             // Every third ball is left alone.
             if seed % 3 != 0 {
@@ -1909,7 +2091,7 @@ mod tests {
         let mut late = 0;
         for seed in 0..300 {
             let mut s = Session::new(seed);
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
             let mut now = s.release;
             while s.played.is_none() && s.passing.is_none() {
                 now += 1.0 / 60.0;
@@ -1942,7 +2124,7 @@ mod tests {
     #[test]
     fn go_skips_the_replay() {
         let mut s = Session::new(0);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         s.played = Some(s.innings.play(&s.delivery, s.stance, None));
         s.phase = Phase::Replay {
             start: 10.0,
@@ -1958,7 +2140,7 @@ mod tests {
     #[test]
     fn a_shot_is_played_once_and_only_after_the_run_up() {
         let mut s = Session::new(5);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         let release = s.release;
         s.input(
             Input::Shot {
@@ -2007,8 +2189,8 @@ mod tests {
             s.hears_after(word);
             s.input(Input::Batting(Batting::Phone), 0.0);
             s.input(Input::Lag(Some(0.0)), 0.0);
-            s.input(Input::Go, 0.0);
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
+            s.open(0.0);
             let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
             let start = ideal - s.ahead() + late;
             let mut now = s.release;
@@ -2036,8 +2218,8 @@ mod tests {
         let mut s = Session::new(seed);
         s.input(Input::Batting(Batting::Phone), 0.0);
         s.input(Input::Lag(Some(lag)), 0.0);
-        s.input(Input::Go, 0.0);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
+        s.open(0.0);
         s
     }
 
@@ -2081,7 +2263,7 @@ mod tests {
     fn calibrated(late: impl Fn(u8) -> Option<f64>) -> (Session, u8) {
         let mut s = Session::new(5);
         s.input(Input::Batting(Batting::Phone), 0.0);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         let (mut now, mut last) = (0.0, 0);
         while let Phase::Calibrate { balls, .. } = s.phase {
             now += 1.0 / 60.0;
@@ -2131,12 +2313,12 @@ mod tests {
     fn calibrating_can_be_skipped_and_is_not_asked_of_a_mouse() {
         let mut s = Session::new(5);
         s.input(Input::Batting(Batting::Phone), 0.0);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         assert!(matches!(s.phase, Phase::Calibrate { .. }));
         s.input(Input::Go, 1.0);
         assert!(matches!(s.phase, Phase::Practice { .. }) && s.lag.is_none());
         let mut s = Session::new(5);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         assert_eq!(s.phase, Phase::Ball);
     }
 
@@ -2146,8 +2328,8 @@ mod tests {
             let mut s = Session::new(4);
             s.input(Input::Batting(Batting::Phone), 0.0);
             s.input(Input::Lag(Some(0.0)), 0.0);
-            s.input(Input::Go, 0.0);
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
+            s.open(0.0);
             let (ideal, _) = shot::ideal(&s.delivery.flight, &s.stance).unwrap();
             let start = ideal - s.ahead();
             let swung = |long| Input::Swung {
@@ -2176,7 +2358,7 @@ mod tests {
         let mut s = Session::new(5);
         s.input(Input::Batting(Batting::Phone), 0.0);
         s.input(Input::Lag(Some(0.0)), 0.0);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         let swung = Input::Swung {
             key: Key::Toward {
                 left: 90,
@@ -2220,7 +2402,7 @@ mod tests {
         let mut s = Session::new(5);
         s.input(Input::Batting(Batting::Camera), 0.0);
         s.input(Input::Players(players), 0.0);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         assert_eq!(s.phase, Phase::Poses);
         s.tick(5.0);
         s.input(Input::Go, 5.0);
@@ -2266,7 +2448,7 @@ mod tests {
             (before.balls, before.log.len())
         );
         s.input(Input::Back, now + 9.5);
-        s.input(Input::Go, now + 10.0);
+        s.open(now + 10.0);
         assert_eq!(s.phase, Phase::Ball, "measured already");
     }
 
@@ -2277,19 +2459,19 @@ mod tests {
             now += 0.05;
             s.tick_on(now);
         }
-        s.input(Input::Go, now);
+        s.open(now);
         assert_eq!(s.phase, Phase::Poses);
     }
 
     #[test]
     fn only_a_phone_batter_practises_and_may_stop_at_once() {
         let mut s = Session::new(5);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         assert_eq!(s.phase, Phase::Ball);
         let mut s = Session::new(5);
         s.input(Input::Batting(Batting::Phone), 0.0);
         s.input(Input::Lag(Some(0.0)), 0.0);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         s.input(Input::Go, 1.0);
         assert_eq!(s.phase, Phase::Ball);
     }
@@ -2301,8 +2483,8 @@ mod tests {
             let mut s = Session::new(seed);
             s.input(Input::Batting(Batting::Phone), 0.0);
             s.input(Input::Lag(Some(0.0)), 0.0);
-            s.input(Input::Go, 0.0);
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
+            s.open(0.0);
             let mut now = s.release;
             let mut heard = Vec::new();
             while s.played.is_none() {
@@ -2325,7 +2507,7 @@ mod tests {
     #[test]
     fn the_bat_follows_the_pull_and_is_swung_from_there() {
         let mut s = Session::new(5);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         let mut now = s.release - 0.5;
         s.tick(now);
         s.pull(Some(0.5));
@@ -2367,7 +2549,7 @@ mod tests {
         let begin = || {
             let mut s = Session::new(5);
             s.input(Input::Batting(Batting::Pull), 0.0);
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
             s
         };
         let mut s = begin();
@@ -2409,7 +2591,7 @@ mod tests {
             let mut s = Session::new(5);
             let bowler = s.delivery.style.name;
             s.input(Input::Batting(Batting::Push), 0.0);
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
             assert_eq!(
                 s.caption(0.0).as_deref(),
                 Some("Flick the mouse up on the green")
@@ -2435,7 +2617,7 @@ mod tests {
     #[test]
     fn the_batter_takes_the_bat_back_without_a_jump() {
         let mut s = Session::new(5);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         let mut now = s.release - 0.2;
         s.pull(Some(0.0));
         for _ in 0..10 {
@@ -2457,7 +2639,7 @@ mod tests {
             let mut s = Session::new(seed);
             s.input(Input::Nation(Nation::WestIndies), 0.0);
             let shown = s.sides;
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
             assert_eq!(s.sides, shown, "seed {seed}");
         }
     }
@@ -2477,24 +2659,24 @@ mod tests {
         s.input(Input::Players(Players::Two), 0.0);
         s.input(Input::Nation(Nation::India), 0.0);
         s.input(Input::Rival(Nation::England), 0.0);
-        s.input(Input::Hand2(Hand::Left), 0.0);
+        s.openers[1][0].hand = Hand::Left;
         s.input(Input::Difficulty(Difficulty::Hard), 0.0);
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         assert_eq!(s.innings.target, None, "Player 1 sets the target");
         assert_eq!(s.sides.batting, Nation::India);
         let mut now = 0.0;
         leave_the_innings(&mut s, &mut now);
         assert_eq!(s.phase, Phase::Break);
-        let made = s.first.as_ref().expect("Player 1's innings is kept").runs;
+        let made = s.done[0].runs;
         assert_eq!(made, 0, "every ball left alone");
-        s.first.as_mut().unwrap().runs = 12;
-        let first = s.first.clone().unwrap();
-        s.input(Input::Go, now);
+        s.done[0].runs = 12;
+        let first = s.done[0].clone();
+        s.open(now);
         assert_eq!(s.phase, Phase::Ball);
         assert_eq!(s.innings.target, Some(first.runs + 1));
         assert_eq!(s.innings.format, first.format);
         assert_eq!(s.innings.difficulty, Difficulty::Hard);
-        assert_eq!(s.innings.hand, Hand::Left);
+        assert_eq!(s.innings.hand(), Hand::Left);
         assert_eq!(s.stance.hand, Hand::Left);
         assert_eq!(s.sides.batting, Nation::England);
         assert_eq!(s.sides.fielding, Nation::India);
@@ -2503,7 +2685,6 @@ mod tests {
         assert_eq!(s.result(), "India win! Player 1 won by 12 runs");
         s.input(Input::Go, now);
         assert_eq!(s.phase, Phase::Menu);
-        assert!(s.first.is_none());
         // Starting from the menu puts Player 1 back on strike.
         s.input(Input::Go, now);
         assert_eq!(s.sides.batting, Nation::India);
@@ -2531,7 +2712,7 @@ mod tests {
         for seed in 0..12 {
             let mut s = Session::new(seed);
             s.difficulty = Difficulty::Easy;
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
             let release = s.release;
             let Some((ideal, stroke)) = shot::ideal(&s.delivery.flight, &s.stance) else {
                 continue;
@@ -2578,11 +2759,11 @@ mod tests {
     /// A game with the player bowling, as `choices` have it, at its first ball.
     fn spell(seed: u64, choices: &[Input]) -> Session {
         let mut s = Session::new(seed);
-        s.input(Input::Job(Job::Bowl), 0.0);
+        s.input(Input::Play(Play::Bowl), 0.0);
         for &i in choices {
             s.input(i, 0.0);
         }
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         s
     }
 
@@ -2614,7 +2795,7 @@ mod tests {
         let mut ends = [0; 2];
         for seed in 0..12 {
             let mut s = spell(seed, &[Input::Bowler(seed as usize % 5)]);
-            let ours = s.match_sides().batting;
+            let ours = s.teams[0];
             assert_eq!(s.sides.fielding, ours);
             let mut now = 1.0;
             let mut n = 0;
@@ -2629,7 +2810,7 @@ mod tests {
             ends[usize::from(won)] += 1;
             s.input(Input::Go, now);
             assert_eq!(s.phase, Phase::Menu);
-            assert_eq!(s.match_sides().batting, ours);
+            assert_eq!(s.teams[0], ours);
         }
         assert!(ends[0] > 0 && ends[1] > 0, "{ends:?}");
     }
@@ -2697,19 +2878,177 @@ mod tests {
         assert_eq!(s.delivery.style.name, "Off-spinner");
     }
 
+    /// Plays a whole match, batting by leaving or hitting every ball and
+    /// bowling on the green, `see`ing each tick.
+    fn whole_match(
+        seed: u64,
+        players: Players,
+        play: Play,
+        well: bool,
+        mut see: impl FnMut(&Session),
+    ) -> (Session, f64) {
+        let mut s = Session::new(seed);
+        s.input(Input::Players(players), 0.0);
+        s.input(Input::Play(play), 0.0);
+        s.open(0.0);
+        let mut now = 0.0;
+        while s.phase != Phase::Over {
+            now += 1.0 / 20.0;
+            s.tick_on(now);
+            see(&s);
+            if matches!(s.phase, Phase::Replay { .. } | Phase::Break) {
+                s.input(Input::Go, now);
+            } else if s.bowling() && s.phase == Phase::Ball {
+                let green = s.release - f64::from(GREEN);
+                match s.spell.stage {
+                    Stage::Mark => s.input(Input::Bowl, now),
+                    Stage::RunUp if now >= green => s.input(Input::Bowl, green),
+                    _ => {}
+                }
+            } else if well
+                && s.played.is_none()
+                && let Some((at, _)) = shot::ideal(&s.delivery.flight, &s.stance)
+                && s.ball_time(now) >= at
+            {
+                let key = Key::Any;
+                s.input(Input::Shot { key, soft: false }, s.release + f64::from(at));
+            }
+            assert!(now < 6000.0, "it ends");
+        }
+        (s, now)
+    }
+
     #[test]
-    fn two_players_both_bat_whatever_one_would_do() {
-        let mut s = Session::new(4);
-        s.input(Input::Nation(Nation::India), 0.0);
-        s.input(Input::Job(Job::Bowl), 0.0);
-        assert!(s.bowling());
-        assert_eq!(s.match_sides().batting, Nation::India);
-        s.input(Input::Players(Players::Two), 0.0);
-        assert!(!s.bowling());
-        assert_eq!(s.sides.batting, Nation::India);
-        s.input(Input::Players(Players::One), 0.0);
-        assert!(s.bowling());
-        assert_eq!(s.sides.fielding, Nation::India);
+    fn every_kind_of_match_is_played_to_a_result() {
+        for (players, play, most) in [
+            (Players::One, Play::Bat, 1),
+            (Players::One, Play::Bowl, 1),
+            (Players::One, Play::Both, 2),
+            (Players::Two, Play::Bat, 2),
+            (Players::Two, Play::Bowl, 2),
+            (Players::Two, Play::Both, 4),
+        ] {
+            for (seed, well) in [(1, true), (2, false), (3, true)] {
+                let mut out_of_step = 0;
+                let (mut s, now) = whole_match(seed, players, play, well, |s| {
+                    if s.phase == Phase::Ball {
+                        let [(_, facing), _] = s.in_now();
+                        out_of_step += usize::from(facing.hand != s.stance.hand);
+                    }
+                });
+                let what = format!("{players:?} {play:?} {seed}: {}", s.result());
+                assert_eq!(out_of_step, 0, "{what}");
+                assert_eq!(s.innings_to_play(), most, "{what}");
+                assert!(s.result().contains(['w', 's']), "{what}");
+                if most > 1 {
+                    let [a, b] = [Team::First, Team::Second].map(|t| s.total(t));
+                    let ahead = match a.cmp(&b) {
+                        std::cmp::Ordering::Greater => Some(Team::First),
+                        std::cmp::Ordering::Less => Some(Team::Second),
+                        std::cmp::Ordering::Equal => None,
+                    };
+                    assert_eq!(s.won().expect("a result").team(), ahead, "{what}");
+                    assert!(s.done.len() == most || s.done.len() == most - 1);
+                }
+                // The menu is as it was, for another.
+                let teams = s.teams;
+                s.input(Input::Go, now);
+                assert_eq!(s.phase, Phase::Menu);
+                assert_eq!((s.teams[0], s.play, s.players), (teams[0], play, players));
+                assert!(s.done.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn the_winner_of_the_toss_chooses_and_a_computer_says_what_it_chose() {
+        let toss = |seed, players| {
+            let mut s = Session::new(seed);
+            s.input(Input::Players(players), 0.0);
+            s.input(Input::Play(Play::Both), 0.0);
+            s.input(Input::Go, 0.0);
+            s
+        };
+        let mut computer = [0; 2];
+        for seed in 0..40 {
+            for players in [Players::One, Players::Two] {
+                for bat in [true, false] {
+                    let mut s = toss(seed, players);
+                    let Phase::Toss { won, .. } = s.phase else {
+                        panic!("no toss")
+                    };
+                    let theirs = s.computer_bats();
+                    assert_eq!(
+                        theirs.is_some(),
+                        players == Players::One && won == Team::Second
+                    );
+                    s.input(Input::BatFirst(bat), 0.0);
+                    let bats = match theirs {
+                        Some(bats) => {
+                            assert!(matches!(s.phase, Phase::Toss { .. }), "not theirs to say");
+                            s.input(Input::Go, 1.0);
+                            computer[usize::from(bats)] += 1;
+                            bats
+                        }
+                        None => bat,
+                    };
+                    assert_eq!(s.turn().side, if bats { won } else { won.other() });
+                    assert_eq!(s.innings.target, None);
+                }
+            }
+        }
+        assert!(computer.iter().all(|&n| n > 4), "{computer:?}");
+    }
+
+    #[test]
+    fn the_openers_are_chosen_go_out_together_and_are_remembered() {
+        let mut s = Session::new(3);
+        s.input(Input::Go, 0.0);
+        assert!(matches!(s.phase, Phase::Openers { .. }));
+        s.input(Input::Hand(0, Hand::Left), 0.1);
+        s.input(Input::Build(0, Build::Woman), 0.1);
+        s.input(Input::Hand(1, Hand::Right), 0.1);
+        // Only the two who open.
+        s.input(Input::Hand(2, Hand::Left), 0.1);
+        s.input(Input::Go, 0.2);
+        assert!(matches!(s.phase, Phase::Openers { .. }), "too soon");
+        s.input(Input::Go, 1.0);
+        assert_eq!(s.phase, Phase::Ball);
+        let [(a, facing), (b, other)] = s.in_now();
+        assert_eq!((a, b), (0, 1));
+        assert_eq!((facing.hand, facing.build), (Hand::Left, Build::Woman));
+        assert_eq!((other.hand, s.stance.hand), (Hand::Right, Hand::Left));
+        assert_eq!(s.innings.guard(2).hand, Hand::Right);
+        s.input(Input::Back, 2.0);
+        s.open(3.0);
+        assert_eq!(s.stance.hand, Hand::Left);
+    }
+
+    #[test]
+    fn a_single_brings_the_other_batter_and_their_hand_to_face() {
+        let mut met = 0;
+        for seed in 0..240 {
+            let Some((mut s, hit)) = hit_into_the_field(seed) else {
+                continue;
+            };
+            let was = s.in_now();
+            assert_eq!(was.map(|(k, _)| k), [0, 1]);
+            let mut now = hit;
+            while matches!(s.phase, Phase::Ball | Phase::Replay { .. }) {
+                now += 0.05;
+                s.tick(now);
+                if s.played.is_none() && s.phase == Phase::Ball {
+                    break;
+                }
+            }
+            let first = s.before.log.first().map(|e| e.outcome);
+            if matches!(first, Some(Outcome::Runs(1 | 3))) {
+                assert_eq!(s.in_now(), [was[1], was[0]], "{seed}");
+                assert_eq!(s.stance.hand, was[1].1.hand);
+                met += 1;
+            }
+        }
+        assert!(met > 3, "{met}");
     }
 
     /// A game of two overs whose batter has just been out, and when.
@@ -2717,7 +3056,7 @@ mod tests {
         for seed in 0..40 {
             let mut s = Session::new(seed);
             s.input(Input::Players(players), 0.0);
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
             let mut now = 0.0;
             while s.innings.balls < 6 && s.phase != Phase::Over {
                 now += 0.05;
@@ -2745,18 +3084,17 @@ mod tests {
             }
             assert!(matches!(s.phase, Phase::NextBatter { .. }));
             s.input(Input::Batter(Batter::Anchor), now);
-            s.input(Input::Hand(Hand::Left), now);
+            s.input(Input::Hand(2, Hand::Left), now);
             s.input(Input::Go, now);
             assert_eq!(s.phase, Phase::Ball);
-            assert_eq!(s.innings.batter, Batter::Anchor);
+            assert_eq!(s.innings.guard(2).batter, Batter::Anchor);
             assert_eq!(s.stance.hand, Hand::Left);
             let now_at = (s.innings.runs, s.innings.wickets, s.innings.balls);
             assert_eq!(now_at, (runs, wickets, balls));
             // The next game opens as the menu has it.
-            assert_eq!(s.hands[0], Hand::Right);
             s.input(Input::Back, now);
-            s.input(Input::Go, now);
-            assert_eq!(s.innings.batter, Batter::AllRounder);
+            s.open(now);
+            assert_eq!(s.innings.facing().batter, Batter::AllRounder);
             assert_eq!(s.stance.hand, Hand::Right);
         }
     }

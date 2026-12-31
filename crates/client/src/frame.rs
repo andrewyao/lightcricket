@@ -16,7 +16,7 @@ use crate::camera::{self, Angle, Eyes, Focus};
 use crate::crowd;
 use crate::kit::{BatPose, ball, bat, wicket};
 use crate::nation::Sides;
-use crate::people;
+use crate::people::{self, Look};
 use crate::session::{Person, Phase, Session};
 use crate::stadium;
 use crate::swing::{self, Backlift, Body};
@@ -67,6 +67,8 @@ pub struct Moment<'a> {
     /// Seen through the batter's eyes: no batter drawn.
     pub first_person: bool,
     pub sides: Sides,
+    /// Whoever faces the ball, and the other batter.
+    pub batters: [Look; 2],
     /// For someone who asks for less motion.
     pub still: bool,
 }
@@ -129,7 +131,7 @@ fn scene_as(ground: &[Instance], m: &Moment, seconds: f32, bowling: bool) -> Sce
     }
     instances.push(leather);
     let (mut pose, body) = swung(m, m.first_person);
-    let mut figures = people::others(m.delivery, m.played, m.sides, m.t);
+    let mut figures = people::others(m.delivery, m.played, m.sides, m.batters[1], m.t);
     if bowling {
         people::bowler_within(&mut figures[bowler_of(m.delivery)], m.delivery, m.t);
     }
@@ -138,9 +140,10 @@ fn scene_as(ground: &[Instance], m: &Moment, seconds: f32, bowling: bool) -> Sce
     let mut models = Vec::new();
     instances.extend(people::carried(&figures, Some(0), &mut models));
     let mut striker = if m.first_person {
-        people::batter_within(&m.stance, &pose, &body)
+        people::batter_within(m.batters[0], &m.stance, &pose, &body)
     } else {
         people::batter(
+            m.batters[0],
             &m.stance,
             &pose,
             &people::stepping(&m.stance, &body, loose(m)),
@@ -170,6 +173,7 @@ fn scene_as(ground: &[Instance], m: &Moment, seconds: f32, bowling: bool) -> Sce
         striker = run;
     }
     let striker = people::dressed(striker, m.sides.batting.strip());
+    people::tied_hair(&mut instances, &striker);
     let gloves = gloves.unwrap_or_else(|| people::grip(&striker, &pose, m.stance.hand));
     instances.extend(bat(&pose));
     people::cuffs(&mut instances, &striker, &gloves);
@@ -305,7 +309,7 @@ const LETS_GO: f32 = 0.3;
 /// how long.
 fn running(m: &Moment, was: &Figure) -> Option<(Figure, f32)> {
     let played = m.played?;
-    let run = people::striker_running(played, m.t, was)?;
+    let run = people::striker_running(m.batters[0], played, m.t, was)?;
     Some((run, m.t - played.legs.first()?.start))
 }
 
@@ -519,7 +523,7 @@ fn swung(m: &Moment, within: bool) -> (BatPose, Body) {
 pub fn head_moved(m: &Moment) -> Vec3 {
     let (pose, body) = swung(m, true);
     let moved = people::head_moved(&m.stance, &pose, &body);
-    let was = people::batter_within(&m.stance, &pose, &body);
+    let was = people::batter_within(m.batters[0], &m.stance, &pose, &body);
     let Some((run, since)) = running(m, &was) else {
         return in_the_swing(m, &pose, moved);
     };
@@ -568,34 +572,40 @@ pub fn build(
             first_person,
         )
     };
+    let batters = session.in_now().map(|(place, g)| Look {
+        place,
+        build: g.build,
+    });
     match session.phase.clone() {
-        Phase::Menu | Phase::Poses | Phase::Break | Phase::Over => {
+        Phase::Menu | Phase::Toss { .. } | Phase::Poses | Phase::Break | Phase::Over => {
             let delivery = &session.delivery;
             let m = Moment {
                 delivery,
                 played: None,
-                stance: Stance::new(session.hands[0]),
+                stance: Stance::new(session.innings.hand()),
                 shot: None,
                 backlift: Backlift::Timed,
                 told: None,
                 t: -3.5 + (seconds % 1.0) * 0.0,
                 first_person: false,
                 sides: session.sides,
+                batters,
                 still: session.still,
             };
             (camera::orbit(seconds, aspect), scene(ground, &m, seconds))
         }
-        Phase::NextBatter { .. } => {
+        Phase::NextBatter { .. } | Phase::Openers { .. } => {
             let m = Moment {
                 delivery: &session.delivery,
                 played: None,
-                stance: Stance::new(session.innings.hand),
+                stance: Stance::new(session.innings.hand()),
                 shot: None,
                 backlift: Backlift::Timed,
                 told: None,
                 t: -3.5,
                 first_person: false,
                 sides: session.sides,
+                batters,
                 still: session.still,
             };
             (camera::behind(aspect), scene(ground, &m, seconds))
@@ -611,6 +621,7 @@ pub fn build(
                 t: session.ball_time(now),
                 first_person: false,
                 sides: session.sides,
+                batters,
                 still: session.still,
             };
             (camera::behind(aspect), scene(ground, &m, seconds))
@@ -631,6 +642,7 @@ pub fn build(
                 t,
                 first_person: fp,
                 sides: session.sides,
+                batters,
                 still: session.still,
             };
             let hit = off_the_bat(&m);
@@ -688,6 +700,7 @@ pub fn build(
                 t,
                 first_person: false,
                 sides: session.sides,
+                batters,
                 still: session.still,
             };
             let mut s = scene(ground, &m, seconds);
@@ -795,6 +808,7 @@ mod tests {
                     &d,
                     Some(&p),
                     Sides::drawn(Default::default(), 0),
+                    Look::OPENERS[1],
                     p.dead + 0.5,
                 )[0];
                 for j in [Joint::LeftHand, Joint::RightHand] {
@@ -846,6 +860,7 @@ mod tests {
                 t: pressed,
                 first_person: true,
                 sides: Sides::drawn(Default::default(), 0),
+                batters: Look::OPENERS,
                 still: false,
             };
             let mut eyes = Eyes::new();
@@ -902,6 +917,7 @@ mod tests {
                 t,
                 first_person: true,
                 sides: Sides::drawn(Default::default(), 0),
+                batters: Look::OPENERS,
                 still: false,
             };
             swung(&m, true).0.grip
@@ -942,6 +958,7 @@ mod tests {
                     t,
                     first_person: true,
                     sides: Sides::drawn(Default::default(), 0),
+                    batters: Look::OPENERS,
                     still: false,
                 };
                 track(&mut eyes, &m, dt);
@@ -1001,19 +1018,21 @@ mod tests {
     ) -> (Vec<(f32, Scene)>, Session, f64) {
         let mut s = Session::new(seed);
         s.person = Person::Third;
-        s.input(Input::Hand(hand), 0.0);
-        s.input(Input::Hand2(hand), 0.0);
+        for g in s.openers.as_flattened_mut() {
+            g.hand = hand;
+        }
         if second {
             // The second of two players bats, in the other side's colours.
             s.input(Input::Players(Players::Two), 0.0);
         }
-        s.input(Input::Go, 0.0);
+        s.open(0.0);
         if second {
-            s.first = Some(s.innings.clone());
-            s.sides = Sides {
-                batting: s.sides.fielding,
-                fielding: s.sides.batting,
-            };
+            let runs = s.innings.runs;
+            s.innings.balls = s.innings.format.balls();
+            s.next();
+            s.input(Input::Go, 0.0);
+            s.tick_on(0.0);
+            assert_eq!(s.innings.target, Some(runs + 1));
         }
         let mut live = Vec::new();
         let (mut now, mut release) = (0.0, f64::NAN);
@@ -1117,7 +1136,7 @@ mod tests {
         for (seed, person) in (0..60).flat_map(|s| [(s, Person::First), (s, Person::Third)]) {
             let mut s = Session::new(seed);
             s.person = person;
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
             let Some((best, _)) = shot::ideal(&s.delivery.flight, &s.stance) else {
                 continue;
             };
@@ -1166,7 +1185,7 @@ mod tests {
         for seed in seeds {
             let mut s = Session::new(seed);
             s.person = Person::First;
-            s.input(Input::Go, 0.0);
+            s.open(0.0);
             let Some((best, _)) = shot::ideal(&s.delivery.flight, &s.stance) else {
                 continue;
             };

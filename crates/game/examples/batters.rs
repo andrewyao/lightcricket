@@ -3,7 +3,7 @@
 //!
 //! cargo run --release -p game --example batters -- [matches]
 
-use game::batter::Batter;
+use game::batter::{Batter, Guard};
 use game::difficulty::Difficulty;
 use game::innings::{Format, Innings, Status};
 use game::rand::{Rng, normal};
@@ -25,7 +25,15 @@ fn chases(batter: Batter, level: Difficulty, overs: u8, jitter: f32, matches: u6
     for seed in 0..matches {
         let mut rng = Rng::new(seed ^ 0x5eed);
         let mut i = Innings::of(format, level, Hand::Right, seed);
-        i.take_guard(batter, Hand::Right);
+        for k in 0..i.order().len() {
+            i.take_guard(
+                k,
+                Guard {
+                    batter,
+                    ..Guard::default()
+                },
+            );
+        }
         while i.status() == Status::Batting {
             let d = i.bowl();
             let shot = ideal(&d.flight, &stance).map(|(at, stroke)| Shot {

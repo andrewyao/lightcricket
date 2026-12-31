@@ -15,7 +15,9 @@ use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEven
 
 use client::board;
 use client::camera;
+use client::cards::{self, choice};
 use client::eye::{Poses, Seen, Stepping, Went};
+use client::fixture::Play;
 use client::frame;
 use client::map;
 use client::nation::Nation;
@@ -26,10 +28,10 @@ use client::push::{Push, Swing};
 use client::record::Recording;
 use client::saved::{self, Bests};
 use client::session::{
-    Batting, CENTRE, Coach, Hint, Input, Job, Person, Phase, Players, Running, Session, Sound,
+    Batting, CENTRE, Coach, Hint, Input, Person, Phase, Players, Running, Session, Sound,
 };
 use client::spell::{self, BOWLERS, Spell, Stage};
-use game::batter::Batter;
+use game::batter::{Batter, Build};
 use game::difficulty::Difficulty;
 use game::innings::Format;
 use game::running::Judgement;
@@ -250,6 +252,8 @@ struct App {
     mapped: f64,
     /// The choices and bests as last written to the browser.
     saved: String,
+    /// Whether how to play is up along the bottom.
+    helped: bool,
     /// Whether the app was last told to keep the screen awake.
     awake: bool,
     /// The phone, when it is the bat.
@@ -350,6 +354,7 @@ impl App {
         matches!(
             self.session.phase,
             Phase::Ball
+                | Phase::Openers { .. }
                 | Phase::NextBatter { .. }
                 | Phase::Poses
                 | Phase::Calibrate { .. }
@@ -761,7 +766,7 @@ impl App {
         if self.session.phase == Phase::Menu
             && let Some(straight) = straight
         {
-            let hand = match self.session.hands[0] {
+            let hand = match self.session.openers[0][0].hand {
                 Hand::Left => "left",
                 Hand::Right => "right",
             };
@@ -884,6 +889,7 @@ async fn run() -> Result<(), String> {
         mapped: f64::NEG_INFINITY,
         bests,
         saved,
+        helped: false,
         awake: false,
         paired: None,
         eye: None,
@@ -937,16 +943,21 @@ fn hit_or_run(phase: &Phase, hit: Option<f32>, key: Key, soft: bool) -> Input {
     }
 }
 
-/// The input a key means while the session is in `phase` at `level`, `hit`
+/// The input a key means to `s`, `hit`
 /// seconds after the ball was hit, if it has been.
-fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase, hit: Option<f32>) -> Option<Input> {
-    let code = e.code();
+fn input(e: &KeyboardEvent, s: &Session, hit: Option<f32>) -> Option<Input> {
+    let (code, level, phase) = (e.code(), s.difficulty, &s.phase);
     if matches!(phase, Phase::NextBatter { .. }) {
         let place = ["Digit1", "Digit2", "Digit3"]
             .iter()
             .position(|k| *k == code);
         if let Some(k) = place {
             return Some(Input::Batter(Batter::ALL[k]));
+        }
+        match code.as_str() {
+            "KeyL" => return Some(Input::Hand(s.newest(), Hand::Left)),
+            "KeyR" => return Some(Input::Hand(s.newest(), Hand::Right)),
+            _ => {}
         }
     }
     if *phase == Phase::Ball {
@@ -965,11 +976,6 @@ fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase, hit: Option<f32>) 
         "ArrowDown" => Some(Input::Nudge(0, -1)),
         "Space" | "Enter" => Some(Input::Go),
         "Escape" => Some(Input::Back),
-        "Digit1" => Some(Input::Difficulty(Difficulty::Easy)),
-        "Digit2" => Some(Input::Difficulty(Difficulty::Medium)),
-        "Digit3" => Some(Input::Difficulty(Difficulty::Hard)),
-        "KeyL" => Some(Input::Hand(Hand::Left)),
-        "KeyR" => Some(Input::Hand(Hand::Right)),
         _ => None,
     }
 }
@@ -999,30 +1005,11 @@ fn bowl_key(code: &str, spell: &Spell) -> Option<Input> {
     })
 }
 
-/// A button for one of a few things, `on` if it is the one, with its `key`.
-fn choice(what: &str, value: &str, name: &str, on: bool, key: &str) -> String {
-    let on = if on { " class=\"on\"" } else { "" };
-    let key = match key {
-        "" => String::new(),
-        key => format!(" <kbd>{key}</kbd>"),
-    };
-    format!("<button data-{what}=\"{value}\"{on}>{name}{key}</button>")
-}
-
-/// The buttons to choose who bowls, with which arm and from which side; `keys`
-/// if there are keys for them.
-fn bowler_choices(s: &Spell, keys: bool) -> [String; 2] {
-    let key = |k: &'static str| if keys { k } else { "" };
+/// The buttons to choose who bowls, and with which arm.
+fn bowler_choices(s: &Spell) -> [String; 2] {
     let bowlers = spell::SHOWN.iter().zip(["Q", "W", "E", "R", "T"]);
-    let bowlers = bowlers.map(|(&k, on)| {
-        choice(
-            "bowler",
-            &k.to_string(),
-            BOWLERS[k].1,
-            k == s.bowler,
-            key(on),
-        )
-    });
+    let bowlers =
+        bowlers.map(|(&k, on)| choice("bowler", &k.to_string(), BOWLERS[k].1, k == s.bowler, on));
     let left = s.action.arm == Hand::Left;
     let arms = [
         choice(
@@ -1030,23 +1017,17 @@ fn bowler_choices(s: &Spell, keys: bool) -> [String; 2] {
             "right",
             "Right arm",
             !left,
-            if left { key("A") } else { "" },
+            if left { "A" } else { "" },
         ),
-        choice(
-            "arm",
-            "left",
-            "Left arm",
-            left,
-            if left { "" } else { key("A") },
-        ),
+        choice("arm", "left", "Left arm", left, if left { "" } else { "A" }),
     ];
     [bowlers.collect(), arms.concat()]
 }
 
 /// The buttons to choose the side of the wicket to bowl from.
-fn side_choices(s: &Spell, keys: bool) -> String {
+fn side_choices(s: &Spell) -> String {
     let around = s.action.around;
-    let key = |on: bool| if keys && !on { "S" } else { "" };
+    let key = |on: bool| if !on { "S" } else { "" };
     choice("side", "over", "Over the wicket", !around, key(!around))
         + &choice("side", "around", "Around", around, key(around))
 }
@@ -1059,11 +1040,11 @@ fn choices(s: &Session) -> String {
     };
     let mut out = String::new();
     if s.choosing() {
-        let [bowlers, arms] = bowler_choices(spell, true);
+        let [bowlers, arms] = bowler_choices(spell);
         out += &row("New over", &bowlers);
-        out += &row("", &format!("{arms}<i></i>{}", side_choices(spell, true)));
+        out += &row("", &format!("{arms}<i></i>{}", side_choices(spell)));
     } else if s.at_the_mark() {
-        out += &row("Side", &side_choices(spell, true));
+        out += &row("Side", &side_choices(spell));
     }
     let grips = spell.style().grips.iter().enumerate();
     let grips = grips.map(|(k, g)| {
@@ -1071,101 +1052,6 @@ fn choices(s: &Session) -> String {
         choice("grip", &k.to_string(), g.name, k == spell.held(), &k1)
     });
     out + &row("Grip", &grips.collect::<String>())
-}
-
-/// The batters to choose from, the one who is next lit up.
-fn batters(next: Batter) -> String {
-    let choice = |(k, b): (usize, &Batter)| {
-        let on = if *b == next { " class=\"on\"" } else { "" };
-        let (n, name, about) = (k + 1, b.name(), b.about());
-        format!("<button data-batter=\"{k}\"{on}><b>{name}</b> <kbd>{n}</kbd><br>{about}</button>")
-    };
-    Batter::ALL.iter().enumerate().map(choice).collect()
-}
-
-/// How to bowl, on the menu.
-fn bowling_ways() -> String {
-    let rows = |rows: [[&str; 2]; 4]| {
-        rows.map(|[what, how]| format!("<dt>{what}</dt><dd>{how}</dd>"))
-            .concat()
-    };
-    let bar = "On the green: on the spot<br>Early: fuller, at the batter<br>Late: short";
-    format!(
-        "<section class=\"desktop-only wide\"><h2>How to bowl</h2><dl>{}</dl></section>\
-         <section class=\"touch-only wide\"><h2>How to bowl</h2><dl>{}</dl></section>",
-        rows([
-            ["Aim", "<kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd>"],
-            ["Grip", "<kbd>1</kbd> to <kbd>4</kbd>, or click one"],
-            [
-                "Bowl",
-                "<kbd>Space</kbd> or click to run in, and again to let go"
-            ],
-            ["Let go", bar],
-        ]),
-        rows([
-            ["Aim", "◀ ▲ ▼ ▶"],
-            ["Grip", "Tap one"],
-            ["Bowl", "Tap <b>Run in</b>, then <b>Let go</b>"],
-            ["Let go", bar],
-        ]),
-    )
-}
-
-/// The menu's ways to play at `level`, each with how to move, hit and run:
-/// with a mouse, with the keyboard alone, or on a touch screen.
-fn ways(level: Difficulty) -> String {
-    let easy = level == Difficulty::Easy;
-    let arrows = "<kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd>";
-    let way = |on: &str, name: &str, rows: [[&str; 2]; 3]| {
-        let rows = rows.map(|[what, how]| format!("<dt>{what}</dt><dd>{how}</dd>"));
-        let rows = rows.concat();
-        format!("<section class=\"{on}\"><h2>{name}</h2><dl>{rows}</dl></section>")
-    };
-    let mouse = if easy {
-        "Left or right click"
-    } else {
-        "Left click: left<br>Right click: right"
-    };
-    let keys = if easy {
-        "<kbd>Space</kbd>"
-    } else {
-        "<kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd><br>left, straight, right"
-    };
-    let touch = if easy {
-        "Tap <b>Hit</b>, or anywhere"
-    } else {
-        "Tap <b>Hit</b>: its left, middle or right aims"
-    };
-    [
-        way(
-            "desktop-only",
-            "Arrow keys + mouse",
-            [
-                ["Move", arrows],
-                ["Hit", mouse],
-                ["Run", "Click: run if possible<br>2 clicks: run"],
-            ],
-        ),
-        way(
-            "desktop-only",
-            "Keyboard only",
-            [
-                ["Move", arrows],
-                ["Hit", keys],
-                ["Run", "Same key: run if possible<br>Twice: run"],
-            ],
-        ),
-        way(
-            "touch-only wide",
-            "How to play",
-            [
-                ["Move", "◀ ▲ ▼ ▶"],
-                ["Hit", touch],
-                ["Run", "Tap: run if possible<br>2 taps: run"],
-            ],
-        ),
-    ]
-    .concat()
 }
 
 /// How to run, at `level`, on the button to.
@@ -1180,93 +1066,6 @@ fn run_how(level: Difficulty) -> String {
          <span><span class=\"desktop-only\">Twice</span>\
          <span class=\"touch-only\">2 taps</span></span><b>Run</b>"
     )
-}
-
-/// The menu's table of how to hit at `level`, for the other ways to bat.
-fn controls(level: Difficulty, batting: Batting) -> String {
-    let rows: &[[&str; 4]] = match (level, batting) {
-        (Difficulty::Easy, Batting::Pull) => &[
-            ["Keyboard", "<kbd>Space</kbd>", "", ""],
-            ["Mouse, touch", "Pull down, let go", "", ""],
-        ],
-        (_, Batting::Pull) => &[
-            ["", "Hit towards left", "Straight", "Hit towards right"],
-            [
-                "Keyboard",
-                "<kbd>Q</kbd>",
-                "<kbd>W</kbd> or <kbd>Space</kbd>",
-                "<kbd>E</kbd>",
-            ],
-            [
-                "Mouse, touch",
-                "Pull down and right",
-                "Pull down",
-                "Pull down and left",
-            ],
-        ],
-        (Difficulty::Easy, Batting::Push) => &[
-            ["Keyboard", "<kbd>Space</kbd>", "", ""],
-            ["Mouse, touch", "Flick up", "", ""],
-        ],
-        (_, Batting::Push) => &[
-            ["", "Hit towards left", "Straight", "Hit towards right"],
-            [
-                "Keyboard",
-                "<kbd>Q</kbd>",
-                "<kbd>W</kbd> or <kbd>Space</kbd>",
-                "<kbd>E</kbd>",
-            ],
-            ["Mouse, touch", "Flick left", "Flick up", "Flick right"],
-        ],
-        (_, Batting::Phone) => &[
-            ["Phone", "Flick your wrist, gripping it tight", "", ""],
-            ["Drive", "Down through the line", "", ""],
-            ["Pull, cut", "Flat, to leg or to the off side", "", ""],
-            ["Loft", "Finish with the phone high", "", ""],
-            ["Power", "A flick is full power: never swing hard", "", ""],
-            ["Face", "Roll your wrist (Medium, Hard)", "", ""],
-            ["Keyboard", "<kbd>Space</kbd>", "", ""],
-        ],
-        // `ways` tells of these.
-        (_, Batting::Click | Batting::Camera) => &[],
-    };
-    // Easy has one way to hit, so no header row naming the ways.
-    let (cols, head) = if level == Difficulty::Easy || batting == Batting::Phone {
-        (2, false)
-    } else {
-        (4, true)
-    };
-    let mut html = String::new();
-    for (i, row) in rows.iter().enumerate() {
-        for (j, cell) in row[..cols].iter().enumerate() {
-            let class = match (i, j) {
-                (0, _) if head => "head",
-                (_, 0) => "what",
-                _ => "",
-            };
-            html.push_str(&format!("<span class=\"{class}\">{cell}</span>"));
-        }
-    }
-    html
-}
-
-/// The reminder of how to hit, under the play.
-fn keys_hint(level: Difficulty, batting: Batting) -> &'static str {
-    match (level, batting) {
-        (_, Batting::Phone) => "Flick the phone on the green · <kbd>Space</kbd> to hit",
-        (Difficulty::Easy, Batting::Click | Batting::Camera) => "<kbd>Space</kbd> or click to hit",
-        (Difficulty::Easy, Batting::Pull) => "<kbd>Space</kbd>, or pull down and let go",
-        (Difficulty::Easy, Batting::Push) => "<kbd>Space</kbd>, or flick the mouse up",
-        (_, Batting::Push) => {
-            "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or flick the mouse"
-        }
-        (_, Batting::Click | Batting::Camera) => {
-            "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or left · right click"
-        }
-        (_, Batting::Pull) => {
-            "<kbd>Q</kbd> left · <kbd>W</kbd> straight · <kbd>E</kbd> right, or pull back and let go"
-        }
-    }
 }
 
 /// What the button to run says while the batters are between the wickets.
@@ -1299,18 +1098,6 @@ fn call(app: &mut App, now: f64, view: &View, partner: Vec3) {
     }
 }
 
-/// The phone menu's one line on how to hit.
-fn tip(level: Difficulty, batting: Batting) -> &'static str {
-    match (level, batting) {
-        (_, Batting::Click) => "",
-        (_, Batting::Camera) => "Step to move the batter.",
-        (Difficulty::Easy, Batting::Pull) => "Pull down, let go on the green.",
-        (_, Batting::Pull) => "Pull down, let go on the green. Pull left to hit right.",
-        (_, Batting::Push) => "Flick up on the green. Flick left to hit left.",
-        (_, Batting::Phone) => "Flick the phone like a bat, gently. Finish high to loft it.",
-    }
-}
-
 /// Whether `e` landed on the field itself, not on a button over it.
 fn on_stage(e: &web_sys::Event) -> bool {
     e.target()
@@ -1329,7 +1116,10 @@ fn listen(app: &Rc<RefCell<App>>) {
         if on_stage(&e) {
             let mut app = a.borrow_mut();
             // The next batter is chosen on the card, not by a tap beside it.
-            let choosing = matches!(app.session.phase, Phase::NextBatter { .. });
+            let choosing = matches!(
+                app.session.phase,
+                Phase::Openers { .. } | Phase::NextBatter { .. }
+            );
             if app.clock.paused() || !app.pausable() || choosing {
                 return;
             }
@@ -1452,11 +1242,18 @@ fn listen(app: &Rc<RefCell<App>>) {
             e.prevent_default();
             return;
         }
+        if e.code() == "Slash" && app.pausable() {
+            e.prevent_default();
+            if !e.repeat() {
+                app.helped = !app.helped;
+            }
+            return;
+        }
         let hit = app.session.since_the_hit(app.clock.of(&e));
         let i = if app.session.bowling() && app.session.phase == Phase::Ball {
             bowl_key(&e.code(), &app.session.spell)
         } else {
-            input(&e, app.session.difficulty, &app.session.phase, hit)
+            input(&e, &app.session, hit)
         };
         let Some(i) = i else {
             return;
@@ -1513,14 +1310,7 @@ fn listen(app: &Rc<RefCell<App>>) {
             return;
         };
         let value = list.value();
-        let hand = if value == "left" {
-            Hand::Left
-        } else {
-            Hand::Right
-        };
         let i = match (list.id().as_str(), Nation::from_slug(&value)) {
-            ("hand", _) => Input::Hand(hand),
-            ("hand2", _) => Input::Hand2(hand),
             ("nation", Some(n)) => Input::Nation(n),
             ("nation2", Some(n)) => Input::Rival(n),
             _ => return,
@@ -1553,6 +1343,15 @@ fn listen(app: &Rc<RefCell<App>>) {
         };
         match el.id().as_str() {
             "pause" => return a.borrow_mut().pause(),
+            "help" => {
+                let mut app = a.borrow_mut();
+                app.helped = !app.helped;
+                // Else Space, to hit, would press it again.
+                if let Some(b) = element("help") {
+                    let _ = b.blur();
+                }
+                return;
+            }
             "resume" => return a.borrow_mut().clock.resume(),
             "quit" => return a.borrow_mut().quit(),
             "record" => return a.borrow_mut().record(),
@@ -1601,9 +1400,21 @@ fn listen(app: &Rc<RefCell<App>>) {
         }
         let chosen = |name: &str| el.get_attribute(name);
         let number = |name: &str| chosen(name).and_then(|n| n.parse().ok());
-        let bowling = [
-            chosen("data-job")
-                .map(|job| Input::Job(if job == "bowl" { Job::Bowl } else { Job::Bat })),
+        // A place in the batting order, then what is chosen for it.
+        let placed = |name: &str| {
+            let value = chosen(name)?;
+            let word = value.find(|c: char| !c.is_ascii_digit())?;
+            Some((value[..word].parse().ok()?, value[word..].to_owned()))
+        };
+        let chosen_now = [
+            chosen("data-play").map(|play| {
+                Input::Play(match play.as_str() {
+                    "bowl" => Play::Bowl,
+                    "both" => Play::Both,
+                    _ => Play::Bat,
+                })
+            }),
+            chosen("data-first").map(|first| Input::BatFirst(first == "bat")),
             number("data-bowler").map(Input::Bowler),
             number("data-grip").map(Input::Grip),
             chosen("data-arm").map(|arm| {
@@ -1616,12 +1427,24 @@ fn listen(app: &Rc<RefCell<App>>) {
             number("data-batter")
                 .and_then(|k: usize| Batter::ALL.get(k))
                 .map(|&b| Input::Batter(b)),
-            chosen("data-hand")
-                .map(|h| Input::Hand(if h == "left" { Hand::Left } else { Hand::Right })),
+            placed("data-hand")
+                .map(|(k, h)| Input::Hand(k, if h == "left" { Hand::Left } else { Hand::Right })),
+            placed("data-build").map(|(k, b)| {
+                Input::Build(
+                    k,
+                    if b == "woman" {
+                        Build::Woman
+                    } else {
+                        Build::Man
+                    },
+                )
+            }),
             chosen("data-side").map(|side| Input::Around(side == "around")),
         ];
-        if let Some(i) = bowling.into_iter().flatten().next() {
-            a.borrow_mut().input(i);
+        if let Some(i) = chosen_now.into_iter().flatten().next() {
+            let mut app = a.borrow_mut();
+            app.mixer.wake();
+            app.input(i);
             return;
         }
         let i = match (
@@ -1631,7 +1454,7 @@ fn listen(app: &Rc<RefCell<App>>) {
             (Some("easy"), _) => Input::Difficulty(Difficulty::Easy),
             (Some("medium"), _) => Input::Difficulty(Difficulty::Medium),
             (Some("hard"), _) => Input::Difficulty(Difficulty::Hard),
-            (_, "play" | "finish" | "next" | "guard") => Input::Go,
+            (_, "play" | "finish" | "next" | "guard" | "open" | "tossed") => Input::Go,
             (_, "recalibrate") => Input::Lag(None),
             _ => return,
         };
@@ -1910,6 +1733,24 @@ fn meter(hint: Option<Hint>) {
     }
 }
 
+/// Moves what is along the bottom up clear of how to play, if it is there.
+fn lift(helped: bool) {
+    let Some(root) = document()
+        .document_element()
+        .and_then(|e| e.dyn_into::<HtmlElement>().ok())
+    else {
+        return;
+    };
+    let tall = element("how")
+        .filter(|_| helped)
+        .map_or(0, |e| e.offset_height());
+    let up = format!("{tall}px");
+    let style = root.style();
+    if style.get_property_value("--how").ok().as_ref() != Some(&up) {
+        let _ = style.set_property("--how", &up);
+    }
+}
+
 /// The bat in the player's hand, hanging upright and leaning a little the
 /// way a pull aims it, then played as `swung`: upright through a drive,
 /// leaning out to one square of the wicket, flat across a pull.
@@ -2042,28 +1883,41 @@ fn hud(app: &mut App, now: f64) {
     let replay = matches!(phase, Phase::Replay { .. });
     let next = matches!(phase, Phase::NextBatter { .. });
     let i = s.scoreboard(now);
-    let (picks, stands) = (batters(i.batter), i.hand);
-    let aim = match i.target {
-        Some(target) => format!("Target {target}"),
-        None => "Setting the target".to_owned(),
+    let stands = i.hand();
+    let opening = matches!(phase, Phase::Openers { .. });
+    let tossing = matches!(phase, Phase::Toss { .. });
+    let paused = app.clock.paused();
+    let vital = cards::vital(s, now);
+    let facing = cards::facing(s, now);
+    let toss = cards::toss(s);
+    let theirs = s.computer_bats().is_some();
+    let (openers, openers_title) = if opening {
+        let whose = match s.players {
+            Players::One => "Your openers".to_owned(),
+            Players::Two => format!("{}, your openers", s.called(s.player())),
+        };
+        (cards::openers(s), whose)
+    } else {
+        Default::default()
     };
-    let stakes = format!(
-        "{}/{} · {aim} · {} · {}, {}",
-        i.runs,
-        i.wickets,
-        s.difficulty.name(),
-        i.batter.name(),
-        i.hand.name().to_lowercase()
-    );
-    let banner = if menu || over || between || next {
+    let (picks, next_title) = if next {
+        (cards::next_batter(s), cards::next_title(s))
+    } else {
+        Default::default()
+    };
+    let scorecards = if paused || next || between || over {
+        cards::scorecards(s, now)
+    } else {
+        String::new()
+    };
+    let next_go = cards::carry_on(s);
+    let stakes = format!("{vital} <small>{}</small>", s.difficulty.name());
+    let banner = if menu || over || between || next || opening || tossing {
         String::new()
     } else {
         s.banner(now).unwrap_or_default()
     };
-    let paused = app.clock.paused();
     let caption = s.caption_by_board(now).unwrap_or_default();
-    // Once the ball is bowled its caption takes the place of the keys' help.
-    let bowled = replay || (phase == Phase::Ball && s.ball_time(now) >= 0.0);
     let left = match phase {
         Phase::Practice { until, .. } => Some((until - now).ceil().max(0.0)),
         _ => None,
@@ -2071,7 +1925,7 @@ fn hud(app: &mut App, now: f64) {
     let practice = left.is_some();
     let calibrating = matches!(phase, Phase::Calibrate { .. });
     let posing = phase == Phase::Poses;
-    let score = if menu || practice || calibrating || posing {
+    let score = if menu || tossing || practice || calibrating || posing {
         String::new()
     } else {
         board::Words::of(s, now).spoken()
@@ -2084,24 +1938,13 @@ fn hud(app: &mut App, now: f64) {
         (String::new(), caption)
     };
     let result = s.result();
-    let break_result = match &s.first {
-        Some(f) if between => format!(
-            "{} (Player 1) made {}/{}. {} (Player 2) need {} from {} balls.",
-            s.sides.batting.name(),
-            f.runs,
-            f.wickets,
-            s.sides.fielding.name(),
-            f.runs + 1,
-            f.format.balls()
-        ),
-        _ => String::new(),
-    };
-    let ([hand, hand2], format, players) = (s.hands, s.format, s.players);
+    let break_result = cards::standing(s);
+    let (format, players) = (s.format, s.players);
     let (difficulty, batting, person) = (s.difficulty, s.batting, s.person);
     let coach = s.coaching();
     let running = s.running(now);
     let hit = s.since_the_hit(now);
-    let mine = s.match_sides();
+    let teams = s.teams;
     let pausable = app.pausable();
     let awake = pausable && !paused;
     if awake != app.awake {
@@ -2125,13 +1968,11 @@ fn hud(app: &mut App, now: f64) {
         let bounce = s.delivery.flight.bounces.first();
         let landed = bounce.filter(|b| let_go && s.ball_time(now) > b.0);
         let landed = landed.map(|b| Vec2::new(b.1.x, b.1.z));
-        map::plan(s.delivery.bowler, i.hand, s.spell.mark, landed)
+        map::plan(s.delivery.bowler, stands, s.spell.mark, landed)
     } else {
         String::new()
     };
-    let [bowlers, arms] = bowler_choices(&s.spell, false);
-    let sides = side_choices(&s.spell, false);
-    let job = s.job();
+    let play = s.play;
     let press = match (bowling && phase == Phase::Ball, s.at_the_mark()) {
         (false, _) => "Hit",
         (true, true) => "Run in",
@@ -2152,21 +1993,15 @@ fn hud(app: &mut App, now: f64) {
     show("aim", aiming);
     put_html(app, "choose", choices);
     put_html(app, "aim", plan);
-    put_html(app, "bowlers", bowlers);
-    put_html(app, "arms", arms);
-    put_html(app, "sides", sides);
-    mark("data-job", "bat", job == Job::Bat);
-    mark("data-job", "bowl", job == Job::Bowl);
+    mark("data-play", "bat", play == Play::Bat);
+    mark("data-play", "bowl", play == Play::Bowl);
+    mark("data-play", "both", play == Play::Both);
     if let Some(pad) = element("pad-hit")
         && pad.get_attribute("aria-label").as_deref() != Some(press)
     {
         let _ = pad.set_attribute("aria-label", press);
     }
     put(app, "pad-word", press.to_owned());
-    // The hand to choose is the batter's, whoever plays them.
-    let who = if bowling { "-hander" } else { " hand" };
-    put(app, "right-hand", format!("Right{who}"));
-    put(app, "left-hand", format!("Left{who}"));
     show("menu", menu && asks.is_none());
     show("batting", CAMERA);
     show("recording", asks.is_some());
@@ -2177,14 +2012,27 @@ fn hud(app: &mut App, now: f64) {
     show("over", over);
     show("break", between);
     show("next-batter", next && !paused);
-    put_html(app, "batters", picks);
-    mark("data-hand", "left", stands == Hand::Left);
-    mark("data-hand", "right", stands == Hand::Right);
+    show("toss", tossing);
+    show("tossed", theirs);
+    show("openers", opening && !paused);
+    put_html(app, "toss-words", toss);
+    put_html(app, "openers-title", openers_title);
+    put_html(app, "opening", openers);
+    put_html(app, "next-title", next_title);
+    put_html(app, "picks", picks);
+    for id in ["paused-card", "next-card", "break-card", "over-card"] {
+        put_html(app, id, scorecards.clone());
+    }
+    put(app, "next", next_go);
+    show("vital", !vital.is_empty() && !paused);
+    put_html(app, "vital", vital);
+    show("facing", !facing.is_empty() && !paused);
+    put_html(app, "facing", facing);
     show("replay-tag", replay);
-    show(
-        "keys",
-        !menu && !over && !between && !next && !practice && !calibrating && !posing && !bowled,
-    );
+    let helped = app.helped && pausable && !paused && !next && !opening;
+    show("how", helped);
+    put_html(app, "how", cards::how_to(bowling, difficulty, batting));
+    lift(helped);
     show("skip-calibrate", calibrating && !paused);
     show("calibrated", lag.is_some());
     if let Some(lag) = lag {
@@ -2196,7 +2044,7 @@ fn hud(app: &mut App, now: f64) {
     let pads = clicks || bowling;
     show(
         "pad",
-        pausable && !paused && !posing && !next && pads && !done,
+        pausable && !paused && !posing && !next && !opening && pads && !done,
     );
     // Not before a press means it.
     let runs = running.filter(|_| hit >= Some(KEYS_RUN));
@@ -2221,6 +2069,8 @@ fn hud(app: &mut App, now: f64) {
             .toggle_with_force("up", coach == Some(Coach::Flick));
     }
     show("pause", pausable && !paused);
+    show("help", pausable && !paused && !next && !opening && !posing);
+    mark("id", "help", helped);
     show("paused", paused);
     pairing(app, menu, paused);
     watching(app, menu, phase == Phase::Poses, paused);
@@ -2233,23 +2083,13 @@ fn hud(app: &mut App, now: f64) {
     }
     put(app, "result", result);
     put(app, "break-result", break_result);
-    put(app, "stakes", stakes);
+    put_html(app, "stakes", stakes);
     for (d, name) in [
         (Difficulty::Easy, "easy"),
         (Difficulty::Medium, "medium"),
         (Difficulty::Hard, "hard"),
     ] {
         mark("data-difficulty", name, d == difficulty);
-    }
-    for (id, h) in [("hand", hand), ("hand2", hand2)] {
-        if let Some(list) =
-            element(id).and_then(|e| e.dyn_into::<web_sys::HtmlSelectElement>().ok())
-        {
-            let value = if h == Hand::Left { "left" } else { "right" };
-            if list.value() != value {
-                list.set_value(value);
-            }
-        }
     }
     mark("data-view", "first", person == Person::First);
     mark("data-view", "third", person == Person::Third);
@@ -2269,40 +2109,17 @@ fn hud(app: &mut App, now: f64) {
     for (id, side, other) in [
         (
             "nation",
-            mine.batting,
-            (players == Players::Two).then_some(mine.fielding),
+            teams[0],
+            (players == Players::Two).then_some(teams[1]),
         ),
-        ("nation2", mine.fielding, Some(mine.batting)),
+        ("nation2", teams[1], Some(teams[0])),
     ] {
         sync_list(id, side, other);
     }
-    if let Some(e) = element("controls") {
-        let _ = e.class_list().toggle_with_force(
-            "easy",
-            difficulty == Difficulty::Easy || batting == Batting::Phone,
-        );
-    }
-    put_html(app, "controls", controls(difficulty, batting));
-    let how = if bowling {
-        bowling_ways()
-    } else {
-        ways(difficulty)
-    };
-    put_html(app, "ways", how);
-    show("how", clicks || bowling);
-    show("controls", !clicks && !bowling);
-    show("help", !clicks && !bowling);
     if let Some(e) = element("pad") {
         let easy = difficulty == Difficulty::Easy || bowling;
         let _ = e.class_list().toggle_with_force("easy", easy);
     }
-    put(app, "tip", tip(difficulty, batting).to_owned());
-    let keys = if bowling {
-        "<kbd>Space</kbd> or click to run in, and again on the green to let go"
-    } else {
-        keys_hint(difficulty, batting)
-    };
-    put_html(app, "keys-hit", keys.to_owned());
     for n in Format::OVERS {
         mark("data-overs", &n.to_string(), n == format.overs);
     }

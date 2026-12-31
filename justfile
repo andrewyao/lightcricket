@@ -92,3 +92,10 @@ unlink:
 demo out="target/demo.mp4" seconds="40":
     cd scripts/demo && npm install --silent
     node scripts/demo/record.mjs {{out}} {{seconds}}
+
+# Pictures of every screen, on a computer and a phone, and each kind of match
+# played to its end. Needs Google Chrome, which it runs hidden.
+tour out="target/tour" only=".":
+    cd crates/client && trunk build --release --dist ../../target/moments-page
+    cd scripts/demo && npm install --silent
+    node scripts/demo/tour.mjs target/moments-page {{out}} '{{only}}'

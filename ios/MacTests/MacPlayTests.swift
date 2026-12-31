@@ -7,13 +7,11 @@ import XCTest
 @MainActor
 final class MacPlayTests: XCTestCase {
     private enum Key: UInt16 {
-        case space = 49, escape = 53, one = 18, two = 19, x = 7, q = 12
+        case space = 49, escape = 53, x = 7, q = 12
         var text: String {
             switch self {
             case .space: " "
             case .escape: "\u{1b}"
-            case .one: "1"
-            case .two: "2"
             case .x: "x"
             case .q: "q"
             }
@@ -43,12 +41,11 @@ final class MacPlayTests: XCTestCase {
     }
 
     func testAGameReturnsToTheMenu() async throws {
-        press(.one)
+        try await level("easy")
         _ = try await js("document.querySelector('[data-overs=\"2\"]').click(), true")
         try await Task.sleep(for: .seconds(1))
         try await snap("1 menu")
-        press(.space)
-        try await shows("pause")
+        try await startPlay()
         let score = try await text("score")
         XCTAssertTrue(score.contains("FROM 12 BALLS"), score)
         let stakes = try await text("stakes")
@@ -80,9 +77,8 @@ final class MacPlayTests: XCTestCase {
     }
 
     func testKeysAndShortcuts() async throws {
-        press(.one)
-        press(.space)
-        try await shows("pause")
+        try await level("easy")
+        try await startPlay()
 
         press(.escape)
         try await shows("paused")
@@ -112,8 +108,8 @@ final class MacPlayTests: XCTestCase {
         let right = ["Off drive", "Cover drive", "Square drive", "Square cut", "Cut"]
         for (across, second, way) in [(0.3, false, left), (0.7, false, right), (0.3, true, right)] {
             try await reload()
-            press(.two)
-            press(.space)
+            try await level("medium")
+            try await startPlay()
             // A straight drive can come from either side, so bat on until
             // one goes to a side.
             var shot = "Straight drive"
@@ -136,7 +132,7 @@ final class MacPlayTests: XCTestCase {
             XCTAssertTrue(way.contains { shot.localizedCaseInsensitiveContains($0) }, "\(across), \(second): \(shot)")
         }
         try await reload()
-        press(.one)
+        try await level("easy")
     }
 
     func testRightClicksBringUpNoMenu() async throws {
@@ -152,7 +148,7 @@ final class MacPlayTests: XCTestCase {
         defer { window.setFrame(was, display: true) }
         window.setContentSize(window.contentMinSize)
         // The tallest menu there is.
-        press(.two)
+        try await level("medium")
         _ = try await js("document.querySelector('[data-players=\"2\"]').click(), true")
         try await until("Medium and two players are chosen") {
             try await self.js(
@@ -161,7 +157,7 @@ final class MacPlayTests: XCTestCase {
         let fits = try await js(
             "(() => { const r = document.getElementById('play').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()")
         try await snap("5 smallest")
-        press(.one)
+        try await level("easy")
         _ = try await js("document.querySelector('[data-players=\"1\"]').click(), true")
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertTrue(fits, "Play is in view at \(window.contentMinSize)")
@@ -172,6 +168,22 @@ final class MacPlayTests: XCTestCase {
             with: up ? .keyUp : .keyDown, location: .zero, modifierFlags: flags,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             characters: key.text, charactersIgnoringModifiers: key.text, isARepeat: false, keyCode: key.rawValue)!
+    }
+
+    private func level(_ name: String) async throws {
+        _ = try await js("document.querySelector('[data-difficulty=\"\(name)\"]').click(), true")
+    }
+
+    /// From the menu to the first ball: Space, and again once the openers'
+    /// card takes it.
+    private func startPlay() async throws {
+        press(.space)
+        try await shows("openers")
+        try await until("the openers go out") {
+            self.press(.space)
+            return try await self.hidden("openers")
+        }
+        try await shows("help")
     }
 
     private func press(_ key: Key) {

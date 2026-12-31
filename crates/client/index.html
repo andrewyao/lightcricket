@@ -20,7 +20,10 @@
     <style>
       :root { --panel: rgba(10, 22, 18, 0.78); --ink: #f3f1e8; --muted: rgba(243, 241, 232, 0.7); --gold: #f2c14e; --red: #ff6b5b;
         /* What a notch, a Dynamic Island or a home bar covers. */
-        --bar: 54px; --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px); }
+        --bar: 54px; --top: env(safe-area-inset-top, 0px); --home: env(safe-area-inset-bottom, 0px);
+        /* How tall how to play is, while it is up: the rest stands on it. */
+        --how: 0px; --bottom: max(var(--home), var(--how));
+        --map: clamp(104px, 21vmin, 190px); }
       html, body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1a14; color: var(--ink); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
       #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
@@ -39,10 +42,34 @@
       /* Long words wrap short of the slider. */
       #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); width: calc(2 * min(22vw, 260px) - 40px); text-align: center; line-height: 1.1; }
       /* Frames a second and triangles a frame, as in every light app. */
-      #perf { position: fixed; right: 10px; bottom: 8px; z-index: 5; font-size: 11px; opacity: 0.5; color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
+      #perf { position: fixed; right: 10px; bottom: calc(8px + var(--how)); z-index: 5; font-size: 11px; opacity: 0.5; color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
       /* Two bars, drawn rather than a glyph, which phones turn into an emoji. */
       #pause { position: fixed; top: calc(14px + var(--top)); right: 14px; z-index: 6; width: var(--bar); height: var(--bar); border-radius: 12px; padding: 0; display: flex; gap: 5px; justify-content: center; align-items: center; background: var(--panel); backdrop-filter: blur(6px); }
       #pause span { width: 6px; height: 21px; border-radius: 1px; background: var(--ink); }
+      #help { position: fixed; top: calc(14px + var(--top)); right: calc(22px + var(--bar)); z-index: 6; width: var(--bar); height: var(--bar); border-radius: 12px; padding: 0; background: var(--panel); backdrop-filter: blur(6px); font-size: 26px; font-weight: 800; }
+      #help.on { background: var(--gold); color: #1b1606; }
+      /* What matters most: always up, at the top, beside the stadium's board. */
+      #vital { position: fixed; left: calc(24px + var(--map) + env(safe-area-inset-left, 0px)); top: calc(12px + var(--top)); z-index: 3; padding: 6px 16px 7px; text-align: left; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
+      #vital b { display: block; font-size: 21px; line-height: 1.2; font-weight: 900; }
+      #vital small { display: block; font-size: 13px; line-height: 1.3; color: var(--muted); }
+      /* Upright on a phone the map is lower down. On its side, the plan to bowl
+         on is where this would be. */
+      @media (max-height: 480px) { body.touch.bowling #vital { left: 50%; transform: translateX(-50%); } }
+      @media (orientation: portrait) { #vital { left: calc(12px + env(safe-area-inset-left, 0px)); padding: 6px 12px 7px; } #vital b { font-size: 18px; } #vital small { font-size: 12px; } }
+      @media (max-width: 400px) { #vital b { font-size: 15px; } }
+      @media (max-width: 350px) { :root { --bar: 44px; } #vital { padding: 6px 8px; } #vital b { font-size: 14px; } }
+      /* Who faces, under the map. */
+      #facing { position: fixed; left: calc(12px + env(safe-area-inset-left, 0px)); top: calc(18px + var(--top) + var(--map)); width: var(--map); box-sizing: border-box; padding: 4px 6px; text-align: center; pointer-events: none; font-variant-numeric: tabular-nums; }
+      #facing b { display: block; font-size: 18px; line-height: 1.2; }
+      #facing small { display: block; font-size: 12px; color: var(--gold); font-weight: 700; white-space: nowrap; }
+      @media (orientation: portrait) { #facing { top: calc(20vh + 6px + var(--top) + var(--map)); } body.touch.bowling:has(#choose:not(.hidden)) #facing { top: calc(14vh + var(--top)); } }
+      /* How to play: a strip along the bottom, which lets taps through. */
+      #how { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; box-sizing: border-box; padding: 7px 14px calc(7px + var(--home)); border-radius: 12px 12px 0 0; pointer-events: none; font-size: 13px; line-height: 1.5; background: rgba(10, 22, 18, 0.92); }
+      #how > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 18px; }
+      #how b { color: var(--gold); }
+      #how b b { color: var(--ink); }
+      body.touch #how { font-size: 12px; }
+      body.touch #how > div { gap: 0 12px; }
       #pause.hidden { display: none; }
       .quit { width: 100%; margin-top: 8px; padding: 10px; font-size: 16px; }
       /* To the side, for the bat goes high in the middle. */
@@ -52,7 +79,7 @@
       #practice-did { font-size: 19px; font-weight: 800; }
       #practice p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
       /* The ground from above, bowler's end up. */
-      #map { position: fixed; left: calc(12px + env(safe-area-inset-left, 0px)); top: calc(12px + var(--top)); width: clamp(104px, 21vmin, 190px); aspect-ratio: 1; pointer-events: none; opacity: 0.88; }
+      #map { position: fixed; left: calc(12px + env(safe-area-inset-left, 0px)); top: calc(12px + var(--top)); width: var(--map); aspect-ratio: 1; pointer-events: none; opacity: 0.88; }
       /* Upright, the score is where it would be: under that. */
       @media (orientation: portrait) { #map { top: calc(20vh + var(--top)); } }
       #map svg { display: block; width: 100%; height: 100%; }
@@ -76,7 +103,7 @@
       body.touch #run { left: 8px; right: 8px; bottom: calc(96px + var(--bottom)); transform: none; min-height: calc(30vh - 96px); }
       @media (max-height: 480px) { body.touch #run small { font-size: 14px; } body.touch #run { padding: 10px; bottom: calc(14px + var(--bottom)); left: auto; right: calc(14px + env(safe-area-inset-right, 0px)); width: 30vw; min-width: 0; min-height: 84px; } }
       /* The other batter's answer, over their head. */
-      #call { position: fixed; z-index: 3; top: max(var(--over), calc(62px + var(--top))); transform: translate(-50%, calc(-100% - 12px)); padding: 4px 16px; border-radius: 14px; background: var(--says); color: #fff; font-size: 28px; font-weight: 900; line-height: 1.25; pointer-events: none; box-shadow: 0 3px 12px rgba(0,0,0,0.45); }
+      #call { position: fixed; z-index: 3; top: max(var(--over), calc(128px + var(--top))); transform: translate(-50%, calc(-100% - 12px)); padding: 4px 16px; border-radius: 14px; background: var(--says); color: #fff; font-size: 28px; font-weight: 900; line-height: 1.25; pointer-events: none; box-shadow: 0 3px 12px rgba(0,0,0,0.45); }
       #call::after { content: ""; position: absolute; left: 50%; top: 100%; margin-left: -9px; border: 9px solid transparent; border-bottom: none; border-top-color: var(--says); }
       #call.aside::after { display: none; }
       #call.yes { --says: #1d8a45; } #call.wait { --says: #a86400; } #call.no { --says: #b3261e; }
@@ -89,12 +116,11 @@
       #meter-mark { background: #fff; box-shadow: 0 0 8px rgba(255,255,255,0.8); }
       #meter-press { background: var(--red); height: 4px; margin-top: -2px; }
       #meter-press.good { background: var(--gold); }
-      #keys { display: flex; gap: 14px; font-size: 13px; color: var(--muted); white-space: nowrap; }
       kbd { display: inline-block; min-width: 18px; text-align: center; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.25); color: var(--ink); font: 700 12px system-ui, sans-serif; }
       .card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(590px, calc(100vw - 32px)); max-height: calc(100vh - 32px - 2 * max(var(--top), var(--bottom))); overflow-y: auto; box-sizing: border-box; padding: 22px 26px; }
       /* The touch pad: one wide button along the bottom. How far across it
          a tap lands, marked by the glow, guides the ball that far round. Shown on touch screens, keys elsewhere. */
-      #pad { position: fixed; left: 0; right: 0; bottom: 0; height: 30vh; display: none; padding: 0 8px calc(8px + var(--bottom)); gap: 8px; box-sizing: border-box; }
+      #pad { position: fixed; left: 0; right: 0; bottom: 0; height: max(30vh, 70px + var(--how)); display: none; padding: 0 8px calc(8px + var(--bottom)); gap: 8px; box-sizing: border-box; }
       #pad .zone { flex: 1; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 18px 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.25); background: rgba(10, 22, 18, 0.18); color: var(--ink); font: 800 18px system-ui, sans-serif; touch-action: none; }
       #pad .zone:active { background: radial-gradient(circle at var(--at, 50%) 50%, rgba(242, 193, 78, 0.6), rgba(242, 193, 78, 0.12) 45%); }
       #pad.easy .zone { justify-content: center; }
@@ -105,9 +131,9 @@
       #nudges button:active { color: var(--gold); border-color: var(--gold); }
       /* `touch` is set at load on touch screens and on the first touch. */
       body.touch #pad:not(.hidden), body.touch #nudges:not(.hidden) { display: flex; }
-      body.touch #keys { display: none !important; }
+      body.touch:not(.bowling) #nudges { bottom: calc(max(30vh, 70px + var(--how)) + 8px); }
       /* Let field taps and drags through the non-interactive overlays. */
-      #hud, #banner, #meter, #keys, #replay-tag { pointer-events: none; }
+      #hud, #banner, #meter, #replay-tag { pointer-events: none; }
       body.dragging #nudges { bottom: calc(24px + var(--bottom)); }
       /* How to pull, or push, shown on the pitch until it is learned. */
       #drag { position: fixed; left: 50%; top: 56%; width: 92px; height: min(26vh, 190px); margin-left: -46px; pointer-events: none; opacity: 0.45; animation: drag 1.5s ease-in-out infinite; }
@@ -143,12 +169,12 @@
       body.touch .desktop-only, body.touch button kbd, body:not(.touch) .touch-only { display: none !important; }
       body.native #perf { display: none; }
       /* What a bowler chooses, and the pitch from above to aim on. */
-      body:not(.bowling) .bowl-only, body.bowling .bat-only { display: none !important; }
-      #choose { position: fixed; left: 50%; bottom: 74px; transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; }
+      body.bowling .bat-only { display: none !important; }
+      #choose { position: fixed; left: 50%; bottom: calc(74px + var(--bottom)); transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; }
       #choose .row { margin: 4px 0; gap: 6px; }
       #choose .label { min-width: 72px; font-size: 13px; }
       #choose i { width: 8px; }
-      #aim { position: fixed; right: calc(50% + min(28vw, 410px)); top: 44%; transform: translateY(-50%); height: min(48vh, 360px); aspect-ratio: 5.1 / 12.7; pointer-events: none; opacity: 0.92; }
+      #aim { position: fixed; right: calc(50% + min(28vw, 410px)); top: 52%; transform: translateY(-50%); height: min(48vh, 360px); aspect-ratio: 5.1 / 12.7; pointer-events: none; opacity: 0.92; }
       #aim svg { display: block; width: 100%; height: 100%; }
       #aim .pitch { fill: #d8bf8d; stroke: #fff; stroke-width: 0.06; }
       #aim .band { fill: rgba(40, 30, 10, 0.05); }
@@ -160,11 +186,11 @@
       #aim .crease { fill: none; stroke: #fff; stroke-width: 0.08; opacity: 0.6; }
       #aim .spot { fill: rgba(255, 200, 40, 0.35); stroke: #1b1606; stroke-width: 0.12; }
       #aim .landed { fill: #d3261a; stroke: #fff; stroke-width: 0.08; }
-      body.touch #aim { right: auto; left: calc(10px + env(safe-area-inset-left, 0px)); top: 43%; height: min(27vh, 230px); }
+      body.touch #aim { right: auto; left: calc(10px + env(safe-area-inset-left, 0px)); top: calc(43% - 0.6 * var(--how)); height: min(27vh, 230px); }
       /* Held upright there is no room for both: the plan is what matters. */
       @media (orientation: portrait) { body.touch.bowling:has(#choose:not(.hidden)) #map { display: none; } }
       /* On a phone less of the screen is the button, for the choices. */
-      body.touch.bowling { --press: max(15vh, 70px); }
+      body.touch.bowling { --press: calc(max(15vh, 70px) + var(--bottom)); }
       body.touch.bowling #pad { height: var(--press); }
       body.touch.bowling #nudges { bottom: calc(var(--press) + 8px); }
       @media (max-height: 480px) { body.touch #aim { left: calc(128px + env(safe-area-inset-left, 0px)) !important; top: 12px !important; height: 45vh !important; transform: none; } }
@@ -193,32 +219,40 @@
       button.on { border-color: var(--gold); background: rgba(242,193,78,0.25); }
       .go { width: 100%; margin-top: 10px; padding: 11px; font-size: 18px; font-weight: 800; background: var(--gold); color: #1b1606; border: none; }
       /* Always there, however much of the menu there is to scroll. */
-      #menu .go { position: sticky; bottom: -14px; }
-      .help { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin-top: 14px; font-size: 14px; }
-      .help dt { text-align: right; white-space: nowrap; }
-      .help dd { margin: 0; color: var(--muted); }
+      .card > .go { position: sticky; bottom: -14px; z-index: 1; }
       select { font: inherit; color: var(--ink); background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.28); border-radius: 9px; padding: 6px 10px; cursor: pointer; }
       select option { color: #111; background: #fff; }
-      /* The ways to play, side by side, and what one press or two to run does. */
-      #how { margin-top: 14px; font-size: 14px; }
-      #ways { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-      #ways section { padding: 10px 14px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.06); }
-      #ways .wide { grid-column: 1 / 3; }
-      #how h2 { margin: 0 0 6px; font-size: 16px; color: var(--gold); }
-      #ways dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; }
-      #ways dt { color: var(--muted); }
-      #ways dd { margin: 0; }
-      .controls { display: grid; grid-template-columns: auto repeat(3, 1fr); gap: 4px 14px; margin-top: 14px; font-size: 14px; }
-      .controls.easy { grid-template-columns: auto 1fr; }
-      .controls .head { font-weight: 700; }
-      .controls .what { color: var(--muted); }
       #menu:not(.two) .two-only, #menu.two .one-only { display: none !important; }
-      /* To the foot, for the new batter to be seen over it. */
-      #next-batter { top: auto; bottom: max(16px, var(--bottom)); transform: translateX(-50%); padding: 14px 18px; }
-      #next-batter h1 { font-size: 24px; margin-bottom: 8px; }
-      #batters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-      #batters button { padding: 8px; font-size: 13px; }
-      #batters b { font-size: 16px; }
+      /* To the foot, for the batters to be seen over them. */
+      #next-batter, #openers { top: auto; bottom: max(16px, var(--bottom)); transform: translateX(-50%); padding: 14px 18px; max-height: calc(100vh - 80px - var(--top) - max(16px, var(--bottom))); }
+      #next-batter h1, #openers h1 { font-size: 24px; margin-bottom: 8px; }
+      #next-batter h1 small { display: block; font-size: 14px; font-weight: 600; color: var(--muted); }
+      #openers { width: min(690px, calc(100vw - 32px)); }
+      #openers .label { min-width: 150px; }
+      #openers .label b { color: var(--ink); font-size: 18px; margin-right: 4px; }
+      #openers .row { gap: 8px 16px; }
+      .batters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      .batters button { padding: 8px; font-size: 13px; }
+      .batters b { font-size: 16px; }
+      /* Who is next beside the scorecard, or over it where there is no room. */
+      @media (min-width: 900px) { #next-batter { width: min(1040px, calc(100vw - 32px)); } #next-batter .halves { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; } }
+      .scorecard { font-variant-numeric: tabular-nums; }
+      .scorecard table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 14px; }
+      .scorecard td { padding: 3px 4px; text-align: right; min-width: 22px; }
+      .scorecard th { padding: 3px 4px 3px 0; text-align: left; white-space: nowrap; font-weight: 700; }
+      .scorecard small { color: var(--muted); font-size: 11px; font-weight: 600; }
+      .scorecard .how { text-align: left; width: 60%; color: var(--muted); }
+      .scorecard .how i { font-style: normal; font-weight: 800; color: var(--red); }
+      .scorecard .made { font-weight: 800; }
+      .scorecard .gone th { font-weight: 500; }
+      .scorecard .faces { background: rgba(242, 193, 78, 0.18); }
+      .scorecard tr:first-child > * { color: var(--gold); border-bottom: 1px solid rgba(255,255,255,0.25); }
+      .scorecard .sum { border-top: 1px solid rgba(255,255,255,0.14); }
+      .scorecard .innings + .innings { margin-top: 14px; padding-top: 6px; border-top: 2px solid rgba(255,255,255,0.25); }
+      @media (max-width: 600px) { .scorecard .more { display: none; } .scorecard table { font-size: 13px; } }
+      .either { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+      #toss p { font-size: 18px; color: var(--ink); }
+      #stakes b { color: var(--ink); font-size: 18px; } #stakes > small { display: block; }
       #break-result { font-size: 20px; font-weight: 700; margin: 4px 0 8px; }
       #result { font-size: 26px; font-weight: 800; margin: 4px 0 8px; }
       /* Batting with a phone: the code to scan, and how it stands. */
@@ -272,6 +306,8 @@
         .card { padding: 20px 18px; }
         .row .label { min-width: 64px; }
         .card .row button, .card .row select { padding: 6px 9px; }
+        .card .row:has([data-play], [data-difficulty], [data-view]) { gap: 6px; }
+        .card .row:has([data-play], [data-difficulty], [data-view]) button { padding: 6px 7px; font-size: 14px; }
         .card .row:has(select) { flex-wrap: nowrap; }
         .card .row button[data-batting] { padding: 6px 5px; }
         .card .row select { min-width: 0; font-size: 14px; }
@@ -287,14 +323,12 @@
     <div id="score" class="hidden"></div>
     <div id="hud">
       <div id="caption" class="panel hidden"></div>
-      <div id="keys" class="panel hidden">
-        <span id="keys-hit"></span>
-        <span class="bat-only">press as the marker crosses the band</span>
-        <span><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> <span class="bat-only">stance</span><span class="bowl-only">aim</span></span>
-        <span><kbd>Esc</kbd> pause</span>
-      </div>
     </div>
     <button id="pause" class="hidden" aria-label="Pause" title="Pause (Esc)"><span></span><span></span></button>
+    <button id="help" class="hidden" aria-label="How to play" title="How to play (?)">?</button>
+    <div id="vital" class="panel hidden"></div>
+    <div id="how" class="panel hidden"></div>
+    <div id="facing" class="panel hidden"></div>
     <div id="map" class="hidden" role="img" aria-label="Where the fielders are"></div>
     <div id="banner" class="hidden"></div>
     <div id="replay-tag" class="hidden">REPLAY</div>
@@ -380,13 +414,11 @@
         <button data-players="1">1 Player</button>
         <button data-players="2">2 Players</button>
       </div>
-      <div class="row one-only"><span class="label">Play as</span>
-        <button data-job="bat">Bat</button>
-        <button data-job="bowl">Bowl</button>
+      <div class="row"><span class="label">Play as</span>
+        <button data-play="bat">Bat</button>
+        <button data-play="bowl">Bowl</button>
+        <button data-play="both">Bat + Bowl</button>
       </div>
-      <p class="desktop-only bowl-only">Defend a target against a rival drawn at random. You can change the bowler before every over.</p>
-      <p class="desktop-only one-only bat-only">Chase the target set by a rival drawn at random. Ten wickets in ten overs, five in five, three in two.</p>
-      <p class="desktop-only two-only">Player 1 bats first and sets the target. Player 2 then chases it with the same overs, wickets and level. Pick two different countries.</p>
       <div class="row"><span class="label"><span class="one-only">Your side</span><span class="two-only">Player 1</span></span>
         <select id="nation">
           <option value="afghanistan">Afghanistan</option>
@@ -401,10 +433,6 @@
           <option value="sri-lanka">Sri Lanka</option>
           <option value="west-indies">West Indies</option>
           <option value="zimbabwe">Zimbabwe</option>
-        </select>
-        <select id="hand">
-          <option id="right-hand" value="right">Right hand</option>
-          <option id="left-hand" value="left">Left hand</option>
         </select>
       </div>
       <div class="row two-only"><span class="label">Player 2</span>
@@ -422,17 +450,11 @@
           <option value="west-indies">West Indies</option>
           <option value="zimbabwe">Zimbabwe</option>
         </select>
-        <select id="hand2">
-          <option value="right">Right hand</option>
-          <option value="left">Left hand</option>
-        </select>
       </div>
-      <div class="row bowl-only"><span class="label">Bowler</span><span id="bowlers" class="choices"></span></div>
-      <div class="row bowl-only"><span class="label"></span><span id="arms" class="choices"></span><span id="sides" class="choices"></span></div>
       <div class="row"><span class="label">Level</span>
-        <button data-difficulty="easy">Easy <kbd>1</kbd></button>
-        <button data-difficulty="medium">Medium <kbd>2</kbd></button>
-        <button data-difficulty="hard">Hard <kbd>3</kbd></button>
+        <button data-difficulty="easy">Easy</button>
+        <button data-difficulty="medium">Medium</button>
+        <button data-difficulty="hard">Hard</button>
       </div>
       <div class="duo">
       <div class="row"><span class="label">Overs</span>
@@ -467,16 +489,6 @@
         <p id="eye-status"></p>
         <p class="pair-how">Stand about 2 metres back, with clear space around you. The picture never leaves this computer.</p>
       </div>
-      <div id="how">
-        <div id="ways"></div>
-      </div>
-      <div id="controls" class="controls desktop-only"></div>
-      <dl id="help" class="help desktop-only">
-        <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Step left, right, forward or back</dd>
-        <dt>Timing</dt><dd>Hit the greenest part of the band.</dd>
-        <dt><kbd>Space</kbd></dt><dd>Run, unless the other batter says No. Press twice to run regardless.</dd>
-      </dl>
-      <p id="tip" class="touch-only"></p>
       <button id="play" class="go">Play <kbd>Space</kbd></button>
     </div>
     <div id="paused" class="card panel hidden">
@@ -488,27 +500,41 @@
         <button data-view="first">First person</button>
         <button data-view="third">Third person</button>
       </div>
+      <div id="paused-card" class="scorecard"></div>
       <button id="resume" class="go">Resume <kbd>Space</kbd></button>
       <button id="repose" class="quit hidden">Copy the poses again</button>
       <button id="quit" class="quit">Quit to menu <kbd>Q</kbd></button>
     </div>
+    <div id="toss" class="card panel hidden">
+      <h1>The toss</h1>
+      <div id="toss-words"></div>
+      <button id="tossed" class="go">Carry on <kbd>Space</kbd></button>
+    </div>
+    <div id="openers" class="card panel hidden">
+      <h1 id="openers-title"></h1>
+      <div id="opening"></div>
+      <button id="open" class="go">Start batting <kbd>Space</kbd></button>
+    </div>
     <div id="next-batter" class="card panel hidden">
-      <h1>Who bats next?</h1>
-      <div id="batters"></div>
-      <div class="row"><span class="label">Bats</span>
-        <button data-hand="right">Right-handed <kbd>R</kbd></button>
-        <button data-hand="left">Left-handed <kbd>L</kbd></button>
+      <h1 id="next-title"></h1>
+      <div class="halves">
+        <div>
+          <div id="picks"></div>
+          <button id="guard" class="go">Take guard <kbd>Space</kbd></button>
+        </div>
+        <div id="next-card" class="scorecard"></div>
       </div>
-      <button id="guard" class="go">Take guard <kbd>Space</kbd></button>
     </div>
     <div id="break" class="card panel hidden">
       <h1>Innings break</h1>
       <div id="break-result"></div>
-      <button id="next" class="go">Player 2, take guard <kbd>Space</kbd></button>
+      <div id="break-card" class="scorecard"></div>
+      <button id="next" class="go"></button>
     </div>
     <div id="over" class="card panel hidden">
       <h1>Stumps</h1>
       <div id="result"></div>
+      <div id="over-card" class="scorecard"></div>
       <button id="finish" class="go">Quit to Menu <kbd>Space</kbd></button>
     </div>
     <script>if (matchMedia("(pointer: coarse)").matches) document.body.classList.add("touch");</script>
@@ -517,7 +543,7 @@
       // finger lifted off a button presses it here. One that slid, as in a
       // scroll, does not.
       let down = null;
-      const pressed = (e) => e.target.closest?.(".card button, #choose button, #pause");
+      const pressed = (e) => e.target.closest?.(".card button, #choose button, #pause, #help");
       document.addEventListener("touchstart", (e) => {
         down = e.touches.length === 1 && pressed(e) ? e.touches[0] : null;
       }, { passive: true });

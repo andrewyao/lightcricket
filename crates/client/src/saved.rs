@@ -1,13 +1,15 @@
 //! What a player finds as they left it: the menu's choices and their best
 //! scores, as one line of `key=value` words.
 
+use game::batter::{Build, Guard};
 use game::difficulty::Difficulty;
 use game::innings::Format;
 use game::stance::Hand;
 
+use crate::fixture::Play;
 use crate::nation::Nation;
 use crate::phone::timely;
-use crate::session::{Input, Job, Person, Phase, Players, Session};
+use crate::session::{Input, Person, Phase, Players, Session};
 use crate::spell::BOWLERS;
 
 const LEVELS: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard];
@@ -31,17 +33,13 @@ impl Bests {
 
     /// Takes in the score of a one-player game that is over.
     pub fn record(&mut self, s: &Session) {
-        if s.phase == Phase::Over && s.first.is_none() && !s.bowling() {
+        if s.phase == Phase::Over && s.innings_to_play() == 1 && !s.bowling() {
             self.add(s.innings.difficulty, s.innings.format.overs, s.innings.runs);
         }
     }
 }
 
 pub fn save(s: &Session, bests: &Bests) -> String {
-    let hand = match s.hands[0] {
-        Hand::Left => "left",
-        Hand::Right => "right",
-    };
     let players = match s.players {
         Players::One => 1,
         Players::Two => 2,
@@ -51,14 +49,14 @@ pub fn save(s: &Session, bests: &Bests) -> String {
         Person::Third => "third",
     };
     let mut line = format!(
-        "players={players} nation={} hand={hand} level={} overs={} view={view}",
-        s.match_sides().batting.slug(),
+        "players={players} nation={} play={} open={} open2={} level={} overs={} view={view}",
+        s.teams[0].slug(),
+        play(s.play),
+        openers(s.openers[0]),
+        openers(s.openers[1]),
         s.difficulty.name(),
         s.format.overs,
     );
-    if s.job() == Job::Bowl {
-        line.push_str(" job=bowl");
-    }
     let arm = match s.spell.action.arm {
         Hand::Left => "left",
         Hand::Right => "right",
@@ -86,6 +84,16 @@ pub fn restore(line: &str, s: &mut Session) -> Bests {
             if let Some((level, overs, runs)) = best(value) {
                 bests.add(level, overs, runs);
             }
+        } else if let Some(two) = pair(value).filter(|_| key == "open") {
+            s.openers[0] = two;
+        } else if let Some(two) = pair(value).filter(|_| key == "open2") {
+            s.openers[1] = two;
+        } else if key == "hand" {
+            // Saved when a player had one batter.
+            s.openers[0][0].hand = match value {
+                "left" => Hand::Left,
+                _ => Hand::Right,
+            };
         } else if let Some(i) = choice(key, value) {
             s.input(i, 0.0);
         }
@@ -97,13 +105,13 @@ fn choice(key: &str, value: &str) -> Option<Input> {
     Some(match (key, value) {
         ("players", "1") => Input::Players(Players::One),
         ("players", "2") => Input::Players(Players::Two),
-        ("job", "bowl") => Input::Job(Job::Bowl),
+        // As it was saved before a player could do both.
+        ("job", "bowl") | ("play", "bowl") => Input::Play(Play::Bowl),
+        ("play", "both") => Input::Play(Play::Both),
         ("bowler", _) => Input::Bowler(BOWLERS.iter().position(|b| b.0 == value)?),
         ("around", "yes") => Input::Around(true),
         ("arm", "left") => Input::Arm(Hand::Left),
         ("arm", "right") => Input::Arm(Hand::Right),
-        ("hand", "left") => Input::Hand(Hand::Left),
-        ("hand", "right") => Input::Hand(Hand::Right),
         ("nation", _) => Input::Nation(Nation::from_slug(value)?),
         ("level", _) => Input::Difficulty(level(value)?),
         ("view", "first") => Input::Person(Person::First),
@@ -115,6 +123,47 @@ fn choice(key: &str, value: &str) -> Option<Input> {
         ("overs", _) => Input::Overs(value.parse().ok()?),
         _ => return None,
     })
+}
+
+fn play(p: Play) -> &'static str {
+    match p {
+        Play::Bat => "bat",
+        Play::Bowl => "bowl",
+        Play::Both => "both",
+    }
+}
+
+/// Two openers as a word: `rm/lw` is a right-handed man and a left-handed
+/// woman.
+fn openers(two: [Guard; 2]) -> String {
+    let word = |g: Guard| {
+        let hand = if g.hand == Hand::Left { 'l' } else { 'r' };
+        let build = if g.build == Build::Woman { 'w' } else { 'm' };
+        format!("{hand}{build}")
+    };
+    two.map(word).join("/")
+}
+
+fn pair(word: &str) -> Option<[Guard; 2]> {
+    let one = |w: &str| {
+        let hand = match w.get(..1)? {
+            "l" => Hand::Left,
+            "r" => Hand::Right,
+            _ => return None,
+        };
+        let build = match w.get(1..)? {
+            "w" => Build::Woman,
+            "m" => Build::Man,
+            _ => return None,
+        };
+        Some(Guard {
+            hand,
+            build,
+            ..Guard::default()
+        })
+    };
+    let (a, b) = word.split_once('/')?;
+    Some([one(a)?, one(b)?])
 }
 
 fn level(name: &str) -> Option<Difficulty> {
@@ -142,18 +191,19 @@ mod tests {
         for i in [
             Input::Players(Players::Two),
             Input::Nation(Nation::India),
-            Input::Hand(Hand::Left),
             Input::Difficulty(Difficulty::Hard),
             Input::Overs(5),
             Input::Person(Person::Third),
             Input::Lag(Some(-0.042)),
-            Input::Job(Job::Bowl),
+            Input::Play(Play::Bowl),
             Input::Bowler(4),
             Input::Arm(Hand::Left),
             Input::Around(true),
         ] {
             s.input(i, 0.0);
         }
+        s.openers[0][1].build = Build::Man;
+        s.openers[1][0].hand = Hand::Left;
         let mut bests = Bests::default();
         bests.add(Difficulty::Easy, 2, 31);
         bests.add(Difficulty::Hard, 5, 18);
@@ -162,13 +212,13 @@ mod tests {
         let found = restore(&save(&s, &bests), &mut back);
 
         assert_eq!(back.players, Players::Two);
-        assert_eq!(back.match_sides().batting, Nation::India);
-        assert_eq!(back.hands[0], Hand::Left);
+        assert_eq!(back.teams[0], Nation::India);
+        assert_eq!(back.openers, s.openers);
         assert_eq!(back.difficulty, Difficulty::Hard);
         assert_eq!(back.format.overs, 5);
         assert_eq!(back.person, Person::Third);
         assert_eq!(back.lag, Some(-0.042));
-        assert_eq!(back.job(), Job::Bowl);
+        assert_eq!(back.play, Play::Bowl);
         assert_eq!(back.spell.bowler, 4);
         assert_eq!(back.spell.action.arm, Hand::Left);
         assert!(back.spell.action.around);
@@ -186,11 +236,20 @@ mod tests {
         );
         assert_eq!(s.batting, Batting::Click);
         assert_eq!(s.difficulty, Difficulty::Hard);
+        assert_eq!(s.openers[0][0].hand, Hand::Left);
+    }
+
+    #[test]
+    fn a_line_saved_by_a_bowler_before_they_could_do_both_bowls() {
+        let mut s = Session::new(1);
+        restore("players=1 job=bowl", &mut s);
+        assert_eq!(s.play, Play::Bowl);
+        assert!(s.bowling());
     }
 
     #[test]
     fn nonsense_leaves_a_fresh_session() {
-        let line = "nation=atlantis lag=9000 overs=3 level= hand best=Easy/3/9 best=Easy/2/-1 best=Easy \u{0}=";
+        let line = "nation=atlantis lag=9000 overs=3 level= open=xx/rm open2=r play=golf best=Easy/3/9 best=Easy/2/-1 best=Easy \u{0}=";
         let mut s = Session::new(1);
         let bests = restore(line, &mut s);
         assert_eq!(bests, Bests::default());
@@ -212,7 +271,9 @@ mod tests {
         assert_eq!(bests.get(Difficulty::Easy, 2), Some(20));
 
         s.innings.runs = 40;
-        s.first = Some(s.innings.clone());
+        s.phase = Phase::Menu;
+        s.input(Input::Players(Players::Two), 0.0);
+        s.phase = Phase::Over;
         bests.record(&s);
         assert_eq!(bests.get(Difficulty::Easy, 2), Some(20), "two players");
     }

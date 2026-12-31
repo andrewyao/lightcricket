@@ -12,7 +12,7 @@ use lightrender::{Offscreen, View, write_png};
 use client::camera::{self, Angle, lens};
 use client::frame::{Moment, ground, scene};
 use client::nation::{Nation, Sides};
-use client::people;
+use client::people::{self, Look};
 use client::swing::Backlift;
 use game::difficulty::Difficulty;
 use game::innings::Innings;
@@ -88,6 +88,7 @@ fn main() {
                 t,
                 first_person: false,
                 sides,
+                batters: Look::OPENERS,
                 still: false,
             };
             let rgba = off.render(&view(t), &scene(&ground, &m, 1.0).draw());

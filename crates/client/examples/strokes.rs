@@ -12,6 +12,7 @@ use lightrender::{Instance, Offscreen, write_png};
 
 use client::camera::{behind, lens};
 use client::frame::{Moment, ground, scene};
+use client::people::Look;
 use client::swing::Backlift;
 use game::ball::Flight;
 use game::delivery::{Bowler, Delivery, KEEPER_Z, Length, Line, Style, aim, release};
@@ -118,6 +119,7 @@ fn main() {
             t: hit + dt,
             first_person: false,
             sides: client::nation::Sides::drawn(Default::default(), 0),
+            batters: Look::OPENERS,
             still: false,
         });
         let path = out.join(format!("{}-{stroke:?}.png", hand.name().to_lowercase()));
