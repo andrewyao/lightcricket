@@ -10,10 +10,10 @@ use lightrender::figure::{
 };
 use lightrender::{Instance, Material, Placed, Shape, scene::along};
 
-use game::delivery::{Bowler, Delivery, KEEPER_Z, release};
+use game::delivery::{Bowler, Delivery, KEEPER_Z, RUNS_IN};
 use game::fielding::{Chase, Role};
 use game::ground::{PITCH, POPPING};
-use game::play::{Outcome, Played};
+use game::play::{Extra, Outcome, Played};
 use game::running::{Aim, End, Throw};
 use game::stance::{ACROSS_STEP, FORWARD_STEP, Hand, Stance};
 use game::umpire::Dismissal;
@@ -179,9 +179,13 @@ pub fn run_up(bowler: Bowler) -> (f32, f32) {
     }
 }
 
-/// The bowler `t` seconds from release: the run-up, the action, the
-/// follow-through.
-pub fn bowler(kind: Bowler, t: f32) -> Figure {
+/// The bowler of `d`, `t` seconds from release: the run-up, the action, the
+/// follow-through. A left-armer is a right-armer in a mirror.
+pub fn bowler(d: &Delivery, t: f32) -> Figure {
+    let kind = d.bowler;
+    let side = d.action.arm.side();
+    // The side a right-armer would be running in.
+    let line = d.action.lane() * side * RUNS_IN;
     let (v, dur) = run_up(kind);
     let stride_v = v * 0.75;
     let t = t.max(-dur - 0.5);
@@ -208,7 +212,7 @@ pub fn bowler(kind: Bowler, t: f32) -> Figure {
         (-past, slow, run)
     };
     let veer = if to_go < 0.0 {
-        smooth(-to_go / 6.0) * -1.3
+        smooth(-to_go / 6.0) * 1.3 * line.signum()
     } else {
         0.0
     };
@@ -217,7 +221,9 @@ pub fn bowler(kind: Bowler, t: f32) -> Figure {
         Bowler::Pace => (2.0, 18.92, 0.06, 0.0),
         Bowler::Spin => (SCALE, 19.35, 0.26, 0.17),
     };
-    let feet = Vec3::new(-0.57 + veer, 0.0, stride_z + to_go);
+    // Over the line, once it is known to be.
+    let stride_z = stride_z - d.overstep * smooth((t + 0.2) / 0.15);
+    let feet = Vec3::new(line + veer, 0.0, stride_z + to_go);
     let mut f = person(
         1,
         feet,
@@ -238,7 +244,7 @@ pub fn bowler(kind: Bowler, t: f32) -> Figure {
         let plant = smooth((t + 0.24) / 0.17) * (1.0 - smooth((t - 0.055) / 0.19));
         f.pose.speed *= 1.0 - plant;
         // Brace over a fixed left foot while the trailing leg kicks back.
-        let front = Vec3::new(-0.69, 0.09, stride_z - 0.1);
+        let front = Vec3::new(line - 0.12, 0.09, stride_z - 0.1);
         let back = feet + Vec3::new(0.16, 0.35 + 0.22 * smooth((t + 0.04) / 0.16), 0.58);
         let leg = leg_length(&f);
         let step = |j, target: Vec3| {
@@ -265,19 +271,56 @@ pub fn bowler(kind: Bowler, t: f32) -> Figure {
             ..Reach::default()
         });
     }
+    if d.action.arm == Hand::Left {
+        mirrored(f)
+    } else {
+        f
+    }
+}
+
+/// `f`, facing straight down the pitch, in a mirror along it.
+fn mirrored(right: Figure) -> Figure {
+    let mut f = right;
+    let flip = |p: Vec3| Vec3::new(-p.x, p.y, p.z);
+    f.feet = flip(f.feet);
+    f.pose.phase = (f.pose.phase + 0.5).rem_euclid(1.0);
+    if let Hands::Reach(r) = f.pose.hands {
+        f.pose.hands = Hands::Reach(Reach {
+            left: r.right.map(flip),
+            right: r.left.map(flip),
+            left_elbow: flip(r.right_elbow),
+            right_elbow: flip(r.left_elbow),
+            twist: -r.twist,
+            hips: -r.hips,
+            feet: [r.feet[1].map(flip), r.feet[0].map(flip)],
+            look: r.look.map(|l| -l),
+            ..r
+        });
+        // The body is not quite even: the bowling hand goes where it would.
+        let hand = |f: &Figure, j| figure::joint(f, j).map(|a| Vec3::from(a.translation));
+        if let (Some(meant), Some(is)) = (hand(&right, Joint::RightHand), hand(&f, Joint::LeftHand))
+        {
+            f.feet += (flip(meant) - is).with_y(0.0) * r.weight;
+        }
+    }
     f
 }
 
 /// Where the ball is before it is bowled: in the bowler's hand, eased onto
 /// the release point as it leaves.
-pub fn ball_in_hand(kind: Bowler, t: f32) -> Vec3 {
-    let f = bowler(kind, t);
+pub fn ball_in_hand(d: &Delivery, t: f32) -> Vec3 {
+    let f = bowler(d, t);
+    let from = d.ball.pos;
+    let (wrist, elbow) = match d.action.arm {
+        Hand::Right => (Joint::RightHand, Joint::RightElbow),
+        Hand::Left => (Joint::LeftHand, Joint::LeftElbow),
+    };
     let at = |j| figure::joint(&f, j).map(|a| Vec3::from(a.translation));
-    let (Some(wrist), Some(elbow)) = (at(Joint::RightHand), at(Joint::RightElbow)) else {
-        return release(kind);
+    let (Some(wrist), Some(elbow)) = (at(wrist), at(elbow)) else {
+        return from;
     };
     let palm = wrist + (wrist - elbow).normalize_or_zero() * 0.09;
-    palm.lerp(release(kind), smooth((t + 0.015) / 0.015))
+    palm.lerp(from, smooth((t + 0.015) / 0.015))
 }
 
 /// How many of its lengths the batter's bottom arm reaches, with the shoulder
@@ -602,7 +645,7 @@ pub fn celebrates(p: &Played) -> Option<f32> {
 /// `t` seconds from release.
 pub fn others(delivery: &Delivery, played: Option<&Played>, sides: Sides, t: f32) -> Vec<Figure> {
     let fielding = sides.fielding.strip();
-    let (field, bowler) = (&delivery.field, delivery.bowler);
+    let field = &delivery.field;
     let mut out = Vec::new();
     let celebrate = played.and_then(celebrates);
     let chase = played.and_then(going);
@@ -623,7 +666,7 @@ pub fn others(delivery: &Delivery, played: Option<&Played>, sides: Sides, t: f32
             let fig = match f.role {
                 _ if f.keeper() => keeper(k, at, delivery, played, t),
                 // Running in, bowling, following through.
-                Role::Bowler => self::bowler(bowler, t),
+                Role::Bowler => self::bowler(delivery, t),
                 _ => walking_in(k, from, at, striker, t),
             };
             match watched(t) {
@@ -660,12 +703,13 @@ pub fn others(delivery: &Delivery, played: Option<&Played>, sides: Sides, t: f32
             _ => fig,
         });
     }
-    out.push(umpire(played, t));
-    let waits = non_striker(t);
+    let clear = clear_of(delivery);
+    out.push(umpire(clear, played, t));
+    let waits = non_striker(clear, t);
     let ns = match played.and_then(|p| Some((p, p.legs.first()?.start))) {
         Some((p, start)) if t > start => {
-            let from = non_striker(start);
-            let run = |t| between_the_wickets(5, p, from.feet, NON_STRIKER_AT.x, t);
+            let from = non_striker(clear, start);
+            let run = |t| between_the_wickets(5, p, from.feet, from.feet.x, t);
             setting_off(&from, &run(start), run(t), t - start)
         }
         _ => waits,
@@ -674,9 +718,15 @@ pub fn others(delivery: &Delivery, played: Option<&Played>, sides: Sides, t: f32
     out
 }
 
+/// The side of the stumps that the umpire and the non-striker stand on, clear
+/// of the bowler of `d`: 1 or -1.
+fn clear_of(d: &Delivery) -> f32 {
+    -d.action.lane()
+}
+
 /// Across the pitch from its middle, the striker's way down it: the other
 /// side from the non-striker's.
-const STRIKER_RUNS: f32 = -0.95;
+const STRIKER_RUNS: f32 = 0.95;
 /// How far over the popping crease a batter runs before turning.
 const OVER_THE_LINE: f32 = 0.45;
 /// Seconds a batter takes to turn round.
@@ -686,7 +736,8 @@ const TURNING: f32 = 0.24;
 /// they set off.
 pub fn striker_running(played: &Played, t: f32, was: &Figure) -> Option<Figure> {
     let start = played.legs.first()?.start;
-    let run = |t| between_the_wickets(0, played, was.feet, STRIKER_RUNS, t);
+    let across = -clear_of(&played.delivery) * STRIKER_RUNS;
+    let run = |t| between_the_wickets(0, played, was.feet, across, t);
     (t > start).then(|| setting_off(was, &run(start), run(t), t - start))
 }
 
@@ -818,7 +869,7 @@ fn going(played: &Played) -> Option<Chase> {
     if played.delivery.field[c.by].role == Role::Bowler {
         let hit = played.bat.unwrap_or(c.start);
         c.start = c.start.min(c.arrive - 0.8).max(hit);
-        c.from = bowler(played.delivery.bowler, c.start).feet;
+        c.from = bowler(&played.delivery, c.start).feet;
     }
     if matches!(played.outcome, Outcome::Four | Outcome::Six) {
         // Beaten anyway: no faster than they can run.
@@ -1203,7 +1254,13 @@ fn cheer(mut f: Figure, since: f32) -> Figure {
     f
 }
 
-pub const UMPIRE_AT: Vec3 = Vec3::new(0.45, 0.0, 21.6);
+const UMPIRE_AT: Vec3 = Vec3::new(0.45, 0.0, 21.6);
+
+/// Where the umpire stands for `d`.
+pub fn umpire_at(d: &Delivery) -> Vec3 {
+    UMPIRE_AT * Vec3::new(clear_of(d), 1.0, 1.0)
+}
+
 /// Behind the popping crease at the bowler's end.
 const NON_STRIKER_AT: Vec3 = Vec3::new(1.1, 0.0, PITCH - POPPING + 0.3);
 
@@ -1248,10 +1305,34 @@ fn signalling(mut f: Figure, outcome: Outcome, since: f32) -> Figure {
     f
 }
 
-fn umpire(played: Option<&Played>, t: f32) -> Figure {
+/// An arm held straight out to the side for a no-ball, or both for a wide.
+fn held_out(mut f: Figure, one: bool, weight: f32) -> Figure {
+    if weight == 0.0 {
+        return f;
+    }
+    let outward = Quat::from_rotation_y(f.yaw) * Vec3::X;
+    let out = |joint, side: f32| {
+        let shoulder = Vec3::from(figure::joint(&f, joint)?.translation);
+        Some(shoulder + outward * side * 0.6)
+    };
+    let left = out(Joint::LeftShoulder, 1.0).filter(|_| !one);
+    let right = out(Joint::RightShoulder, -1.0);
+    f.pose.hands = reaching(
+        &f,
+        left,
+        right,
+        Reach {
+            weight,
+            ..Reach::default()
+        },
+    );
+    f
+}
+
+fn umpire(clear: f32, played: Option<&Played>, t: f32) -> Figure {
     let mut f = person(
         4,
-        UMPIRE_AT,
+        UMPIRE_AT * Vec3::new(clear, 1.0, 1.0),
         PI,
         Pose {
             clock: t,
@@ -1263,7 +1344,21 @@ fn umpire(played: Option<&Played>, t: f32) -> Figure {
     f.paint.shoes = [0.05; 3];
     f.paint.cut.sleeve = 2.0;
     match played {
-        Some(p) => signalling(f, p.outcome, t - p.dead - DECIDES),
+        // A no-ball is called as it is bowled.
+        Some(p) if p.extra == Some(Extra::NoBall) && t < p.dead + DECIDES => held_out(
+            f,
+            true,
+            smooth((t - 0.2) / RAISES) * smooth((2.4 - t) / RAISES),
+        ),
+        Some(p) => {
+            let since = t - p.dead - DECIDES;
+            match p.extra {
+                Some(extra) if !matches!(p.outcome, Outcome::Six | Outcome::Out(_)) => {
+                    held_out(f, extra == Extra::NoBall, smooth(since / RAISES))
+                }
+                _ => signalling(f, p.outcome, since),
+            }
+        }
         None => f,
     }
 }
@@ -1276,10 +1371,10 @@ pub fn overhead(f: &Figure) -> Vec3 {
 }
 
 /// The non-striker, waiting in their ground until they are called.
-fn non_striker(t: f32) -> Figure {
+fn non_striker(clear: f32, t: f32) -> Figure {
     padded(person(
         5,
-        NON_STRIKER_AT,
+        NON_STRIKER_AT * Vec3::new(clear, 1.0, 1.0),
         PI,
         Pose {
             phase: SQUARE,
@@ -1579,6 +1674,7 @@ fn glove(out: &mut Vec<Instance>, f: &Figure, hand: Joint) {
 mod tests {
     use super::*;
     use crate::swing;
+    use game::delivery::Action;
     use game::difficulty::Difficulty;
     use game::innings::Innings;
     use game::shot::{self, Key, Shot};
@@ -1600,7 +1696,7 @@ mod tests {
         for (outcome, up) in all.into_iter().chain(rest) {
             p.outcome = outcome;
             let raised = |t: f32| {
-                let f = umpire(Some(&p), t);
+                let f = umpire(1.0, Some(&p), t);
                 let y = |j| figure::joint(&f, j).unwrap().translation.y;
                 let hands = [Joint::LeftHand, Joint::RightHand];
                 hands
@@ -1626,7 +1722,7 @@ mod tests {
             (Outcome::Out(Dismissal::Lbw), vec![right]),
         ] {
             p.outcome = outcome;
-            let f = umpire(Some(&p), p.dead + DECIDES + RAISES);
+            let f = umpire(1.0, Some(&p), p.dead + DECIDES + RAISES);
             for (joint, palm) in raised {
                 let hand = figure::joint(&f, joint).unwrap();
                 let palm = hand.transform_vector3(palm).normalize();
@@ -1642,22 +1738,73 @@ mod tests {
     #[test]
     fn the_bowling_arm_stays_straight_and_releases_from_the_hand() {
         art::installed();
-        for kind in [Bowler::Pace, Bowler::Spin] {
-            for i in -22..=12 {
-                let t = i as f32 * 0.01;
-                let f = bowler(kind, t);
-                let at = |j| Vec3::from(figure::joint(&f, j).unwrap().translation);
-                let elbow = at(Joint::RightElbow);
-                let wrist = at(Joint::RightHand);
-                let bend = (elbow - at(Joint::RightShoulder)).angle_between(wrist - elbow);
-                assert!(bend.to_degrees() < 10.0, "{kind:?} at {t}");
-                if i == 0 {
-                    assert!(wrist.y > at(Joint::Head).y);
-                    assert!(wrist.distance(release(kind)) < 0.12);
-                    assert!(at(Joint::LeftFoot).y < 0.11);
+        let actions = [Hand::Right, Hand::Left]
+            .into_iter()
+            .flat_map(|arm| [false, true].map(|around| Action { arm, around }));
+        for (action, kind) in actions.flat_map(|a| [(a, Bowler::Pace), (a, Bowler::Spin)]) {
+            for overstep in [0.0, 0.25] {
+                let d = bowled(kind, action, overstep);
+                let (shoulder, elbow, hand, foot) = match action.arm {
+                    Hand::Right => (
+                        Joint::RightShoulder,
+                        Joint::RightElbow,
+                        Joint::RightHand,
+                        Joint::LeftFoot,
+                    ),
+                    Hand::Left => (
+                        Joint::LeftShoulder,
+                        Joint::LeftElbow,
+                        Joint::LeftHand,
+                        Joint::RightFoot,
+                    ),
+                };
+                for i in -22..=12 {
+                    let t = i as f32 * 0.01;
+                    let f = bowler(&d, t);
+                    let at = |j| Vec3::from(figure::joint(&f, j).unwrap().translation);
+                    let wrist = at(hand);
+                    let bend = (at(elbow) - at(shoulder)).angle_between(wrist - at(elbow));
+                    assert!(bend.to_degrees() < 10.0, "{kind:?} {action:?} at {t}");
+                    if i == 0 {
+                        assert!(wrist.y > at(Joint::Head).y);
+                        let off = wrist.distance(d.ball.pos);
+                        assert!(off < 0.12, "{kind:?} {action:?} {overstep}: {off}");
+                        assert!(at(foot).y < 0.11);
+                    }
+                    if i <= 0 {
+                        assert!(wrist.distance(ball_in_hand(&d, t)) < 0.12);
+                    }
                 }
-                if i <= 0 {
-                    assert!(wrist.distance(ball_in_hand(kind, t)) < 0.12);
+            }
+        }
+    }
+
+    /// A ball bowled with `action`, the front foot this far over the line.
+    fn bowled(kind: Bowler, action: Action, overstep: f32) -> Delivery {
+        let rng = &mut game::rand::Rng::new(1);
+        let mut d = Delivery::bowl(rng, Difficulty::Easy, kind, Hand::Right);
+        d.ball.pos = game::delivery::release(kind, action) - Vec3::Z * overstep;
+        (d.action, d.overstep) = (action, overstep);
+        d
+    }
+
+    #[test]
+    fn nobody_stands_in_the_way_of_the_bowler() {
+        art::installed();
+        for arm in [Hand::Right, Hand::Left] {
+            for around in [false, true] {
+                for kind in [Bowler::Pace, Bowler::Spin] {
+                    let d = bowled(kind, Action { arm, around }, 0.0);
+                    let sides = Sides::drawn(Default::default(), 0);
+                    for i in -300..=0 {
+                        let t = i as f32 * 0.01;
+                        let at = bowler(&d, t).feet;
+                        let people = others(&d, None, sides, t);
+                        for f in &people[people.len() - 2..] {
+                            let gap = (f.feet - at).with_y(0.0).length();
+                            assert!(gap > 0.9, "{arm:?} {around} {kind:?} at {t}: {gap}");
+                        }
+                    }
                 }
             }
         }

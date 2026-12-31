@@ -94,7 +94,7 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     instances.extend(wicket(End::Bowler.z(), down(End::Bowler)));
     let path = m.played.map_or(&m.delivery.flight, |p| &p.path);
     let held = if m.t < 0.0 {
-        Some(people::ball_in_hand(m.delivery.bowler, m.t))
+        Some(people::ball_in_hand(m.delivery, m.t))
     } else {
         m.played.and_then(|p| people::held(p, m.t))
     };
@@ -284,10 +284,9 @@ fn off_the_bat<'a>(m: &Moment<'a>) -> Option<(&'a Played, f32)> {
 
 /// What the batter watches, from the run-up through the shot.
 pub fn watching(m: &Moment) -> (Vec3, Focus) {
-    let kind = m.delivery.bowler;
     if m.t < 0.0 {
-        let hand = people::ball_in_hand(kind, m.t);
-        let head = figure::joint(&people::bowler(kind, m.t), Joint::Head)
+        let hand = people::ball_in_hand(m.delivery, m.t);
+        let head = figure::joint(&people::bowler(m.delivery, m.t), Joint::Head)
             .map_or(hand, |a| a.translation.into());
         let to_hand = ((m.t + TO_THE_HAND) / TO_THE_HAND).clamp(0.0, 1.0);
         return (head.lerp(hand, to_hand), Focus::Bowler);
@@ -807,7 +806,7 @@ mod tests {
                 };
                 track(&mut eyes, &m, dt);
                 if (-1.2..-TO_THE_HAND).contains(&t) {
-                    let head = figure::joint(&people::bowler(bowler, t), Joint::Head)
+                    let head = figure::joint(&people::bowler(&d, t), Joint::Head)
                         .expect("a head")
                         .translation
                         .into();

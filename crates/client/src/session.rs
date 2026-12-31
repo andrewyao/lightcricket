@@ -6,7 +6,7 @@ use glam::Vec2;
 
 use game::delivery::Delivery;
 use game::difficulty::Difficulty;
-use game::innings::{BALLS_PER_OVER, Format, Innings, Status};
+use game::innings::{BALLS_PER_OVER, Entry, Format, Innings, Status};
 use game::play::{Outcome, Played};
 use game::running::{self, Judgement};
 use game::shot::{self, Contact, Key, Manner, Shot, Stroke};
@@ -1010,10 +1010,9 @@ impl Session {
 
     /// The balls of the over in play, as the scoreboard has them. A new over
     /// starts with its first run-up, not as the last ball of the old one dies.
-    pub fn this_over(&self, now: f64) -> &[Outcome] {
+    pub fn this_over(&self, now: f64) -> &[Entry] {
         let start = self.before.balls / BALLS_PER_OVER * BALLS_PER_OVER;
-        let log = &self.scoreboard(now).log;
-        log.get(usize::from(start)..).unwrap_or_default()
+        self.scoreboard(now).since(start)
     }
 
     /// The headline for the ball, once it is dead.

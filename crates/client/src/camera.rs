@@ -405,16 +405,20 @@ fn at_the_stumps(throw: &Throw, aspect: f32) -> View {
     lens(eye, look, aspect, fov)
 }
 
+/// Whether the umpire has something to signal once `played` is over.
+pub fn signals(played: &Played) -> bool {
+    played.extra.is_some() || matches!(played.outcome, Outcome::Six | Outcome::Out(_))
+}
+
 /// The umpire giving the decision, from in front and to one side, clear of the
 /// batters and of whoever took the throw.
 pub fn umpire(played: &Played, t: f32, aspect: f32) -> Option<View> {
-    let signals = matches!(played.outcome, Outcome::Six | Outcome::Out(_));
-    let there = signals && t >= played.dead + crate::people::DECIDES;
-    let at = crate::people::UMPIRE_AT;
+    let there = signals(played) && t >= played.dead + crate::people::DECIDES;
+    let at = crate::people::umpire_at(&played.delivery);
     there.then(|| {
         lens(
             // Past the batter in the crease in front of them.
-            at + Vec3::new(1.9, 1.6, -2.2),
+            at + Vec3::new(1.9 * at.x.signum(), 1.6, -2.2),
             // Low in the picture, for the hand to be clear of the words, and
             // lower on a phone on its side, where they are bigger.
             at + Vec3::Y * if aspect > 2.0 { 2.3 } else { 2.0 },

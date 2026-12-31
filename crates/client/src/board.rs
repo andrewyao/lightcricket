@@ -8,8 +8,8 @@ use lightrender::{Instance, Shape};
 
 use art::{letters, surface};
 use game::ground::{MID, SCREEN_SIZE, SCREENS};
-use game::innings::{Innings, Status};
-use game::play::Outcome;
+use game::innings::{Entry, Innings, Status};
+use game::play::{Extra, Outcome};
 
 use crate::session::{Person, Phase, Players, Session};
 
@@ -101,10 +101,19 @@ fn need(i: &Innings) -> String {
     }
 }
 
-fn ball(o: Outcome) -> String {
-    match o {
+fn ball(e: Entry) -> String {
+    let runs = e.outcome.runs();
+    let extra = match e.extra {
+        Some(Extra::NoBall) => "NB",
+        Some(Extra::Wide) => "WD",
+        None => "",
+    };
+    match e.outcome {
         Outcome::Out(_) => "W".to_owned(),
-        o => o.runs().to_string(),
+        _ if extra.is_empty() => runs.to_string(),
+        // What was run or hit off it, besides the one it costs.
+        _ if runs > 0 => format!("{extra}{runs}"),
+        _ => extra.to_owned(),
     }
 }
 
@@ -163,10 +172,13 @@ fn lines(w: &Words) -> Vec<Line> {
     ];
     // Each ball in its own place, so that the over fills up from the left.
     let step = 1.5;
-    for (k, ball) in w.balls.iter().enumerate() {
+    // Of an over with extras, the last six.
+    let shown = &w.balls[w.balls.len().saturating_sub(6)..];
+    for (k, ball) in shown.iter().enumerate() {
         let x = edge - (6 - k) as f32 * step + step / 2.0;
-        let x = x - Line::width(ball) * SMALL / 2.0;
-        out.push(Line::left(ball, x, WORDS_FROM + SMALL / 2.0, SMALL));
+        let size = SMALL.min(0.9 * step / Line::width(ball).max(0.1));
+        let x = x - Line::width(ball) * size / 2.0;
+        out.push(Line::left(ball, x, WORDS_FROM + SMALL / 2.0, size));
     }
     out
 }
@@ -243,7 +255,7 @@ mod tests {
     use crate::nation::{Nation, Sides};
     use crate::people;
     use crate::session::Input;
-    use game::delivery::Bowler;
+    use game::delivery::{Bowler, Delivery};
     use game::difficulty::Difficulty;
     use game::shot::{self, Key};
     use game::stance::{Hand, Stance};
@@ -420,8 +432,10 @@ mod tests {
                 stance.nudge(0, forward);
                 for eye in [stance.eyes(), camera::behind(1.0).eye] {
                     for kind in [Bowler::Pace, Bowler::Spin] {
+                        let rng = &mut game::rand::Rng::new(1);
+                        let d = Delivery::bowl(rng, Difficulty::Easy, kind, hand);
                         for k in 0..=80 {
-                            let p = people::ball_in_hand(kind, -0.05 * k as f32);
+                            let p = people::ball_in_hand(&d, -0.05 * k as f32);
                             let on = eye + (p - eye) * ((z - eye.z) / (p.z - eye.z));
                             assert!(on.y + 0.3 < WORDS_FROM, "{kind:?} {k}: {on}");
                         }
