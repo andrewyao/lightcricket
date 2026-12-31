@@ -1203,9 +1203,10 @@ mod tests {
                 behind = if away { behind + 1.0 / 60.0 } else { 0.0 };
                 let look = -view.view.row(2).truncate();
                 let why = format!("{seed} run {} at {t:.2}: {look}", k + 1);
-                // Once they have had time to turn round.
+                // Once they have had time to turn round. The head is a little
+                // behind a ball they run past.
                 if on > 0.8 {
-                    assert!(look.z * ahead > -0.05, "{why}: looks back");
+                    assert!(look.z * ahead > -0.1, "{why}: looks back");
                     frames[k % 2][usize::from(away)] += 1;
                 }
                 if behind > 0.9 {

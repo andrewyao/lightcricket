@@ -116,16 +116,45 @@ impl Played {
         }
     }
 
-    /// When a throw puts a wicket down, and at which end: a direct hit
-    /// always does, the keeper or bowler only to run somebody out.
+    /// The throw as it is seen. Nobody shies at the stumps with both batters
+    /// home: it goes to whoever stands over them, or is kept if that is the
+    /// one who has the ball.
+    pub fn thrown(&self) -> Option<Throw> {
+        let mut throw = self.throw?;
+        let ran_out = matches!(self.outcome, Outcome::Out(Dismissal::RunOut { .. }));
+        let mut going = self.legs.iter().filter(|l| l.start <= throw.released);
+        if ran_out || going.any(|l| l.end + CLOSE > throw.arrives) {
+            return Some(throw);
+        }
+        let over = match throw.end {
+            End::Striker => Role::Keeper,
+            End::Bowler => Role::Bowler,
+        };
+        if self
+            .chase
+            .is_some_and(|c| self.delivery.field[c.by].role == over)
+        {
+            return None;
+        }
+        if throw.aim == Aim::Direct {
+            throw.aim = Aim::Taken;
+        }
+        Some(throw)
+    }
+
+    /// When a throw puts a wicket down, and at which end: one that hits, or
+    /// that the keeper or bowler takes to run somebody out.
     pub fn run_out_at(&self) -> Option<(f32, End)> {
-        let throw = self.throw.filter(|t| {
+        let throw = self.thrown().filter(|t| {
             t.aim == Aim::Direct || matches!(self.outcome, Outcome::Out(Dismissal::RunOut { .. }))
         })?;
         Some((throw.done(), throw.end))
     }
 }
 
+/// How near a batter's getting home has to be to the throw's, in seconds, for
+/// it to be aimed at the stumps.
+const CLOSE: f32 = 0.5;
 /// How long a dead ball lingers on screen before the replay.
 const LINGER: f32 = 0.6;
 /// And one that is back, with nobody out.

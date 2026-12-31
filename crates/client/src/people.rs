@@ -717,9 +717,9 @@ pub fn others(delivery: &Delivery, played: Option<&Played>, sides: Sides, t: f32
                 setting_off(&waiting(c.start), &run(c.start), run(t), t - c.start)
             }
             _ => match played.and_then(|p| taker(p, k)) {
-                Some((set_off, throw)) if t > set_off => {
+                Some((set_off, throw, meet)) if t > set_off => {
                     let from = waiting(set_off);
-                    let run = |t| to_the_stumps(k, from.feet, set_off, &throw, t);
+                    let run = |t| to_the_stumps(k, from.feet, set_off, (&throw, meet), t);
                     setting_off(&from, &run(set_off), run(t), t - set_off)
                 }
                 _ => waiting(t),
@@ -761,8 +761,13 @@ fn clear_of(d: &Delivery) -> f32 {
 /// Across the pitch from its middle, the striker's way down it: the other
 /// side from the non-striker's.
 const STRIKER_RUNS: f32 = 0.95;
-/// How far over the popping crease a batter runs before turning.
-const OVER_THE_LINE: f32 = 0.45;
+/// How far ahead of a running batter's feet the bat reaches: it is over the
+/// popping crease as the run is made.
+const BAT_AHEAD: f32 = 0.9;
+/// How far they run on past there, and the seconds that turning back for
+/// another takes out of their stride.
+const RUNS_ON: f32 = 1.35;
+const CHECKS: f32 = 0.25;
 /// Seconds a batter takes to turn round.
 const TURNING: f32 = 0.24;
 
@@ -779,21 +784,40 @@ pub fn striker_running(played: &Played, t: f32, was: &Figure) -> Option<Figure> 
 /// `from`, then up and down the pitch `across` from its middle.
 fn between_the_wickets(n: usize, played: &Played, from: Vec3, across: f32, t: f32) -> Figure {
     let ends = [
-        Vec3::new(across, 0.0, POPPING - OVER_THE_LINE),
-        Vec3::new(across, 0.0, PITCH - POPPING + OVER_THE_LINE),
+        Vec3::new(across, 0.0, POPPING + BAT_AHEAD),
+        Vec3::new(across, 0.0, PITCH - POPPING - BAT_AHEAD),
     ];
     // The striker's first run is to the far end, the other's to the near.
     let away = usize::from(from.z < PITCH / 2.0);
     let k = played.legs.iter().rposition(|l| t >= l.start).unwrap_or(0);
     let leg = played.legs[k];
     let to = ends[(away + k) % 2];
-    let start = if k == 0 {
-        from
-    } else {
-        ends[(away + k + 1) % 2]
+    let since = t - leg.start;
+    // At full pace still as the last run was made, they are carried on a
+    // little, whether another follows or not.
+    let (start, carried) = match k.checked_sub(1).map(|j| played.legs[j]) {
+        None => (from, 0.0),
+        Some(last) => {
+            let line = ends[(away + k + 1) % 2];
+            let on = (line - to).normalize_or_zero();
+            let pace = PITCH / (last.end - last.start);
+            let waited = leg.start - last.end;
+            if waited > 0.0 {
+                (line + on * ran_on(pace, waited), 0.0)
+            } else {
+                (line, -pace * since * (-since / CHECKS).exp())
+            }
+        }
     };
     let dist = start.distance(to);
-    let (gone, speed, pace) = running(dist, leg.end - leg.start, BATTER_GETS_GOING, t - leg.start);
+    let (gone, speed, pace) = dash(dist, leg.end - leg.start, BATTER_GETS_GOING, since);
+    let after = t - leg.end;
+    let (gone, speed) = if after > 0.0 {
+        let on = ran_on(pace, after);
+        (dist + on, pace * (1.0 - on / RUNS_ON))
+    } else {
+        (gone + carried, speed)
+    };
     let ahead = facing_to(start, to);
     // Round at the end of a run, whether for another or to look.
     let yaw = if k > 0 && t < leg.start + TURNING {
@@ -835,27 +859,44 @@ pub fn gloves_carrying(f: &Figure, pose: &BatPose) -> [Placed; 2] {
 /// Where whoever takes the throw stands, behind the stumps it comes to.
 fn over_the_stumps(end: End) -> Vec3 {
     match end {
-        End::Striker => Vec3::new(0.0, 0.0, -0.75),
-        End::Bowler => Vec3::new(-0.3, 0.0, PITCH + 0.75),
+        End::Striker => Vec3::new(0.0, 0.0, -0.55),
+        End::Bowler => Vec3::new(-0.2, 0.0, PITCH + 0.55),
     }
 }
 
 /// When fielder `k` sets off to stand over the stumps for `played`'s throw,
 /// if they are the one who does.
-fn taker(played: &Played, k: usize) -> Option<(f32, Throw)> {
-    let throw = played.throw?;
+fn taker(played: &Played, k: usize) -> Option<(f32, Throw, Vec3)> {
+    let throw = played.thrown()?;
     let role = match throw.end {
         End::Striker => Role::Keeper,
         End::Bowler => Role::Bowler,
     };
     let mine = played.delivery.field[k].role == role && played.chase.is_none_or(|c| c.by != k);
     let follow = if role == Role::Bowler { 0.9 } else { 0.35 };
-    mine.then_some((played.bat? + follow, throw))
+    mine.then_some((played.bat? + follow, throw, met_at(played, &throw)))
+}
+
+/// Where `throw` ends: on the bails to run somebody out, and in the hands of
+/// whoever stands over them, back from the stumps, with nobody to run out.
+fn met_at(played: &Played, throw: &Throw) -> Vec3 {
+    let to = throw.to();
+    if throw.aim != Aim::Taken || played.run_out_at().is_some() {
+        return to;
+    }
+    let back = over_the_stumps(throw.end) - Vec3::Z * throw.end.z();
+    to + back * 0.5 + Vec3::Y * 0.2
 }
 
 /// Fielder `n` going from `from` to the stumps, there in time for `throw` if
 /// they can be, and taking it.
-fn to_the_stumps(n: usize, from: Vec3, set_off: f32, throw: &Throw, t: f32) -> Figure {
+fn to_the_stumps(
+    n: usize,
+    from: Vec3,
+    set_off: f32,
+    (throw, hold): (&Throw, Vec3),
+    t: f32,
+) -> Figure {
     let to = over_the_stumps(throw.end);
     let dist = from.distance(to);
     let time = (dist / SPRINT + GET_GOING)
@@ -878,8 +919,6 @@ fn to_the_stumps(n: usize, from: Vec3, set_off: f32, throw: &Throw, t: f32) -> F
     );
     let ready = there * smooth((t - throw.arrives + 0.6) / 0.35);
     if ready > 0.0 && throw.aim != Aim::Wild {
-        // Down onto the bails with it.
-        let hold = throw.to();
         let side = Quat::from_rotation_y(f.yaw) * Vec3::X * 0.07;
         f.pose.hands = reaching(
             &f,
@@ -943,6 +982,23 @@ fn running(dist: f32, time: f32, ease: f32, t: f32) -> (f32, f32, f32) {
     } else {
         (pace * (t - ease / 2.0), pace, pace)
     }
+}
+
+/// `running`, without pulling up: at full pace still as it is covered.
+fn dash(dist: f32, time: f32, ease: f32, t: f32) -> (f32, f32, f32) {
+    let ease = ease.min(time);
+    let pace = dist / (time - ease / 2.0);
+    let t = t.clamp(0.0, time);
+    if t < ease {
+        (pace * t * t / (2.0 * ease), pace * t / ease, pace)
+    } else {
+        (pace * (t - ease / 2.0), pace, pace)
+    }
+}
+
+/// How far on a batter at `pace` is, `since` seconds after making a run.
+fn ran_on(pace: f32, since: f32) -> f32 {
+    RUNS_ON * (1.0 - (-pace * since / RUNS_ON).exp())
 }
 
 /// `run`, `since` seconds after `from` broke into it as `first`: turning,
@@ -1170,20 +1226,27 @@ pub fn held(played: &Played, t: f32) -> Option<Vec3> {
     let (ball, stand, way) = taking(&c, played);
     // Down with them from a leap.
     let ball = ball - Vec3::Y * (leap(&c, ball, c.arrive) - leap(&c, ball, t));
-    if let Some(throw) = &played.throw {
-        if t >= throw.released {
+    if let Some(throw) = played.thrown() {
+        let since = t - throw.released;
+        let hand = |t| throwing_hand(&chasing(c.by, &c, played, t));
+        if since >= 0.0 {
             // Let go of once the wicket is down.
             let down = played.run_out_at().map_or(0.0, |(at, _)| t - at);
             let drop = 4.9 * down.max(0.0).powi(2);
-            let p = throw.at(t);
+            // Out of the hand, wherever that was, and on to the stumps.
+            let left = 1.0 - since / (throw.arrives - throw.released);
+            let off = hand(throw.released).map_or(Vec3::ZERO, |h| h - throw.from);
+            let p = throw.at(t)
+                + off * left.max(0.0)
+                + (met_at(played, &throw) - throw.to()) * (1.0 - left).clamp(0.0, 1.0);
             return Some(p.with_y((p.y - drop).max(game::ball::RADIUS)));
         }
-        // Up from the ground, and back to throw.
-        let ready = stand + way * 0.3 + Vec3::Y * 1.3;
-        let time = (throw.released - c.arrive).max(0.1);
-        let u = (t - c.arrive) / time;
-        let gathered = ball.lerp(ready, smooth((u - 0.15) / 0.45));
-        return Some(gathered.lerp(throw.from, smooth((u - 0.6) / 0.4)));
+        let chest = gathering(&c, played, &throw, t);
+        let u = smooth((since - WINDS_UP) / 0.12);
+        return Some(match hand(t).filter(|_| u > 0.0) {
+            Some(palm) => chest.lerp(palm, u),
+            None => chest,
+        });
     }
     let caught = matches!(played.outcome, Outcome::Out(_));
     let up = if caught {
@@ -1192,6 +1255,104 @@ pub fn held(played: &Played, t: f32) -> Option<Vec3> {
         stand + way * 0.35 + Vec3::Y * 1.3
     };
     Some(ball.lerp(up, smooth((t - c.arrive - 0.35) / 0.45)))
+}
+
+/// Where the ball is as it is brought up from the ground at `t`, before it is
+/// taken back to `throw`.
+fn gathering(c: &Chase, played: &Played, throw: &Throw, t: f32) -> Vec3 {
+    let (ball, stand, way) = taking(c, played);
+    let ready = stand + way * 0.3 + Vec3::Y * 1.3;
+    let time = (throw.released + WINDS_UP - c.arrive).max(0.1);
+    ball.lerp(ready, smooth((t - c.arrive) / time))
+}
+
+/// Where a ball in the right hand of `f` is.
+fn throwing_hand(f: &Figure) -> Option<Vec3> {
+    let at = |j| figure::joint(f, j).map(|a| Vec3::from(a.translation));
+    let (wrist, elbow) = (at(Joint::RightHand)?, at(Joint::RightElbow)?);
+    Some(wrist + (wrist - elbow).normalize_or_zero() * 0.09)
+}
+
+/// When a throw begins, from its release.
+const WINDS_UP: f32 = -0.5;
+
+/// The arms and body of a throw, `since` its release: side-on with the arm
+/// back and bent and the other out at the stumps, then over the top and down
+/// across the body. The feet stay where they are.
+fn throwing(since: f32) -> Reach {
+    // When, then where the throwing wrist and the other are, in arm's lengths
+    // from the shoulders, and how the chest is turned and leant.
+    const KEYS: [(f32, Vec3, Vec3, f32, f32); 6] = [
+        (
+            WINDS_UP,
+            Vec3::new(0.1, -0.35, 0.45),
+            Vec3::new(-0.1, -0.35, 0.45),
+            0.0,
+            0.0,
+        ),
+        (
+            -0.24,
+            Vec3::new(-0.5, 0.12, -0.5),
+            Vec3::new(0.1, 0.15, 0.95),
+            -0.95,
+            -0.12,
+        ),
+        (
+            -0.11,
+            Vec3::new(-0.62, 0.42, -0.3),
+            Vec3::new(0.35, -0.05, 0.75),
+            -0.45,
+            -0.05,
+        ),
+        (
+            0.0,
+            Vec3::new(-0.3, 0.88, 0.3),
+            Vec3::new(0.4, -0.45, 0.25),
+            0.3,
+            0.12,
+        ),
+        (
+            0.13,
+            Vec3::new(0.15, 0.1, 0.92),
+            Vec3::new(0.3, -0.6, -0.05),
+            0.65,
+            0.35,
+        ),
+        (
+            0.32,
+            Vec3::new(0.5, -0.65, 0.35),
+            Vec3::new(0.25, -0.7, -0.2),
+            0.75,
+            0.42,
+        ),
+    ];
+    let k = KEYS
+        .partition_point(|k| k.0 <= since)
+        .clamp(1, KEYS.len() - 1);
+    let (a, b) = (KEYS[k - 1], KEYS[k]);
+    let u = ((since - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+    // Through the release without a check; at rest at either end of it.
+    let u = if k == 1 || k == KEYS.len() - 1 {
+        smooth(u)
+    } else {
+        u
+    };
+    let apart = smooth((since - WINDS_UP) / 0.25);
+    Reach {
+        right: Some(a.1.lerp(b.1, u)),
+        left: Some(a.2.lerp(b.2, u)),
+        right_elbow: Vec3::new(-1.0, 0.1, -0.35),
+        twist: a.3 + (b.3 - a.3) * u,
+        lean: a.4 + (b.4 - a.4) * u,
+        crouch: 0.05 * apart,
+        feet: [
+            Some(Vec3::new(0.0, 0.0, 0.28) * apart),
+            Some(Vec3::new(0.0, 0.0, -0.28) * apart),
+        ],
+        look: Some(0.0),
+        weight: 1.0 - smooth((since - 0.35) / 0.45),
+        ..Reach::default()
+    }
 }
 
 /// A fielder running to where they take the ball, hands to it there.
@@ -1215,14 +1376,17 @@ fn chasing(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
     );
     // Hands go to where the ball will be, then stay on it, until it is let go
     // toward the stumps.
-    let thrown = played.throw.map(|w| (w, t - w.released));
-    let at = held(played, thrown.map_or(t, |(w, _)| t.min(w.released))).unwrap_or(ball);
-    let mut ready = smooth((t - c.arrive + 0.5) / 0.3);
-    if let Some((throw, since)) = thrown {
-        let turn = smooth((since + 0.45) / 0.4);
+    let thrown = played.thrown();
+    let at = match &thrown {
+        Some(throw) if t >= c.arrive => gathering(c, played, throw, t),
+        Some(_) => ball,
+        None => held(played, t).unwrap_or(ball),
+    };
+    let ready = smooth((t - c.arrive + 0.5) / 0.3);
+    if let Some(throw) = &thrown {
+        let since = t - throw.released;
         let d = (facing_to(stand, throw.to()) - f.yaw + PI).rem_euclid(2.0 * PI) - PI;
-        f.yaw += d * turn;
-        ready *= 1.0 - smooth(since / 0.3);
+        f.yaw += d * smooth((since + 0.65) / 0.4);
     }
     // Stooping only once the hands are there and the legs are slowing.
     let stoop = smooth((t - c.arrive + 0.2) / 0.2);
@@ -1239,6 +1403,10 @@ fn chasing(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
             ..Reach::default()
         },
     );
+    if let Some(since) = thrown.map(|w| t - w.released).filter(|&s| s > WINDS_UP) {
+        let throwing = Hands::Reach(throwing(since));
+        f.pose.hands = between(f.pose.hands, throwing, smooth((since - WINDS_UP) / 0.16));
+    }
     f
 }
 
@@ -1303,11 +1471,37 @@ const NON_STRIKER_AT: Vec3 = Vec3::new(1.1, 0.0, PITCH - POPPING + 0.3);
 pub const DECIDES: f32 = 0.35;
 const RAISES: f32 = 0.45;
 
-/// One arm up for out, both for a six.
+/// Seconds a four's arm takes to sweep across the chest and back.
+const SWEEPS: f32 = 1.1;
+
+/// One arm swept across the chest, the hand open, for a four.
+fn sweeping(mut f: Figure, since: f32) -> Figure {
+    let weight = smooth(since / RAISES);
+    if weight == 0.0 {
+        return f;
+    }
+    f.pose.act = Some(Acting {
+        act: Act::Talk,
+        seconds: since.max(0.0),
+        weight,
+    });
+    let across = (since * 2.0 * PI / SWEEPS).cos();
+    f.pose.hands = Hands::Reach(Reach {
+        right: Some(Vec3::new(0.2 - 0.6 * across, -0.12, 0.72 - 0.1 * across)),
+        right_elbow: Vec3::new(-1.0, -0.1, 0.0),
+        left: Some(Vec3::new(0.12, -0.95, 0.05)),
+        weight,
+        ..Reach::default()
+    });
+    f
+}
+
+/// One arm up for out, both for a six, and one across for a four.
 fn signalling(mut f: Figure, outcome: Outcome, since: f32) -> Figure {
     let both = match outcome {
         Outcome::Six => true,
         Outcome::Out(_) => false,
+        Outcome::Four => return sweeping(f, since),
         _ => return f,
     };
     let weight = smooth(since / RAISES);
@@ -1387,7 +1581,9 @@ fn umpire(clear: f32, played: Option<&Played>, t: f32) -> Figure {
         Some(p) => {
             let since = t - p.dead - DECIDES;
             match p.extra {
-                Some(extra) if !matches!(p.outcome, Outcome::Six | Outcome::Out(_)) => {
+                Some(extra)
+                    if !matches!(p.outcome, Outcome::Four | Outcome::Six | Outcome::Out(_)) =>
+                {
                     held_out(f, extra == Extra::NoBall, smooth(since / RAISES))
                 }
                 _ => signalling(f, p.outcome, since),
@@ -1747,6 +1943,176 @@ mod tests {
             assert_eq!(raised(p.dead), 0, "{outcome:?}: not before it is dead");
             assert_eq!(raised(p.dead + DECIDES + RAISES), up, "{outcome:?}");
         }
+    }
+
+    #[test]
+    fn the_umpire_sweeps_an_open_hand_across_the_chest_for_a_four() {
+        art::installed();
+        let mut innings = Innings::new(Difficulty::Easy, Hand::Right, 1);
+        let d = innings.bowl();
+        let mut p = innings.play(&d, Stance::default(), None);
+        p.outcome = Outcome::Four;
+        let hand = |t: f32| {
+            let f = umpire(1.0, Some(&p), p.dead + DECIDES + t);
+            let at = |j| Vec3::from(figure::joint(&f, j).unwrap().translation);
+            let chest = (at(Joint::LeftShoulder) + at(Joint::RightShoulder)) / 2.0;
+            (at(Joint::RightHand) - chest, at(Joint::LeftHand) - chest)
+        };
+        let across: Vec<f32> = (5..15)
+            .map(|k| {
+                let (right, left) = hand(0.1 * k as f32);
+                assert!(right.y.abs() < 0.25 && right.z < -0.2, "{k}: {right}");
+                assert!(left.y < -0.3, "{k}: the other stays down, {left}");
+                right.x
+            })
+            .collect();
+        let [least, most] = [f32::min, f32::max].map(|f| across.iter().copied().reduce(f).unwrap());
+        assert!(least < -0.1 && most > 0.1, "from {least} to {most}");
+    }
+
+    /// Balls hit and thrown in, run on `calls` times as soon as can be.
+    fn thrown_in(calls: usize) -> Vec<Played> {
+        (0..600)
+            .filter_map(|seed| {
+                let mut innings = Innings::new(Default::default(), Hand::Right, seed);
+                let d = innings.bowl();
+                let stance = Stance::new(Hand::Right);
+                let (ideal, _) = shot::ideal(&d.flight, &stance)?;
+                let shot = Shot {
+                    how: game::shot::Manner::FULL,
+                    key: Key::ALL[seed as usize % 2],
+                    soft: false,
+                    pressed: ideal - 0.04 * (seed % 5) as f32,
+                };
+                let mut p = innings.play(&d, stance, Some(shot));
+                let mut at = Vec::new();
+                for _ in 0..calls {
+                    let last = p.legs.last().map(|l| l.halfway() + 0.01);
+                    at.push(last.unwrap_or(p.bat? + 0.4));
+                    innings.call(&mut p, &at);
+                }
+                p.throw.is_some().then_some(p)
+            })
+            .collect()
+    }
+
+    /// How far each batter running in `p` is past the crease at `end`, by the
+    /// bat they reach out with, at `t`.
+    fn past(p: &Played, end: End, t: f32) -> f32 {
+        let from = |z| Vec3::new(0.0, 0.0, z);
+        let k = p.legs.iter().rposition(|l| t >= l.start).expect("they ran");
+        // Whoever is on the way there.
+        let striker = (end == End::Bowler) == (k % 2 == 0);
+        let (n, from) = if striker {
+            (0, from(1.17))
+        } else {
+            (5, from(NON_STRIKER_AT.z))
+        };
+        let at = between_the_wickets(n, p, from, 1.0, t).feet.z;
+        match end {
+            End::Striker => POPPING - (at - BAT_AHEAD),
+            End::Bowler => at + BAT_AHEAD - (PITCH - POPPING),
+        }
+    }
+
+    #[test]
+    fn a_batter_run_out_is_seen_short_and_one_who_makes_it_is_seen_in() {
+        let (mut outs, mut made) = ([0; 2], 0);
+        for p in (1..4).flat_map(thrown_in) {
+            let ran_out = matches!(p.outcome, Outcome::Out(Dismissal::RunOut { .. }));
+            let ends = [End::Striker, End::Bowler];
+            for l in p.legs.iter().filter(|l| !ran_out || l.end <= p.dead - 0.6) {
+                for end in ends {
+                    let past = past(&p, end, l.end - 1e-3);
+                    assert!(past > -0.05, "{past} past at the end of {l:?}");
+                    made += 1;
+                }
+            }
+            if ran_out {
+                let (at, end) = p.run_out_at().expect("the wicket is down");
+                let short = -past(&p, end, at);
+                assert!(short > 0.0, "{short} short, {:?} {:?}", p.legs, p.throw);
+                outs[usize::from(end == End::Bowler)] += 1;
+            }
+        }
+        assert!(outs[0] > 5 && outs[1] > 5 && made > 50, "{outs:?} {made}");
+    }
+
+    #[test]
+    fn the_stumps_stay_up_with_nobody_running_to_them() {
+        let direct = |p: &&Played| p.throw.is_some_and(|t| t.aim == Aim::Direct);
+        let dots = thrown_in(0);
+        assert!(dots.iter().filter(direct).count() > 5);
+        assert!(dots.iter().all(|p| p.run_out_at().is_none()));
+        let singles = thrown_in(1);
+        let home = |p: &&Played| p.throw.is_some_and(|t| p.legs[0].end + 0.5 <= t.arrives);
+        let (safe, close): (Vec<_>, Vec<_>) = singles.iter().filter(direct).partition(home);
+        assert!(safe.len() > 2 && close.len() > 2);
+        assert!(safe.iter().all(|p| p.run_out_at().is_none()));
+        assert!(close.iter().all(|p| p.run_out_at().is_some()));
+    }
+
+    #[test]
+    fn a_throw_with_nobody_running_is_caught_in_both_hands() {
+        art::installed();
+        let sides = Sides::drawn(crate::nation::Nation::SouthAfrica, 0);
+        let mut ends = [0; 2];
+        for p in thrown_in(0) {
+            let Some(throw) = p.thrown().filter(|w| w.aim == Aim::Taken) else {
+                continue;
+            };
+            let k = (0..11).find(|&k| taker(&p, k).is_some()).expect("a taker");
+            // Once they have got there, if they were still on their way.
+            let t = throw.arrives + 0.4;
+            let f = &others(&p.delivery, Some(&p), sides, t)[k];
+            let ball = held(&p, t).expect("caught");
+            for j in [Joint::LeftHand, Joint::RightHand] {
+                let hand = Vec3::from(figure::joint(f, j).unwrap().translation);
+                let off = hand.distance(ball);
+                assert!(off < 0.2, "{:?}: {off} from {j:?}", throw.end);
+            }
+            ends[usize::from(throw.end == End::Bowler)] += 1;
+        }
+        assert!(ends.iter().all(|&n| n > 5), "{ends:?}");
+    }
+
+    #[test]
+    fn a_throw_leaves_the_hand_over_the_shoulder_and_the_ball_never_jumps() {
+        art::installed();
+        let mut n = 0;
+        for p in thrown_in(0).iter().step_by(6) {
+            let (Some(throw), Some(c)) = (p.thrown(), going(p)) else {
+                continue;
+            };
+            n += 1;
+            let fielder = |t| chasing(c.by, &c, p, t);
+            let at = |f: &Figure, j| Vec3::from(figure::joint(f, j).unwrap().translation);
+            for since in [-0.24, -0.1, -0.001] {
+                let ball = held(p, throw.released + since).expect("in hand");
+                let hand = at(&fielder(throw.released + since), Joint::RightHand);
+                assert!(hand.distance(ball) < 0.12, "{since}: {hand} {ball}");
+            }
+            let f = fielder(throw.released);
+            let hand = at(&f, Joint::RightHand);
+            assert!(hand.y > at(&f, Joint::RightShoulder).y + 0.3);
+            // The elbow is bent as the arm goes back, unlike a bowler's.
+            let f = fielder(throw.released - 0.14);
+            let [s, e, h] =
+                [Joint::RightShoulder, Joint::RightElbow, Joint::RightHand].map(|j| at(&f, j));
+            assert!((e - s).angle_between(h - e) > 0.6);
+            let mut last = held(p, c.arrive).expect("in hand");
+            for k in 1.. {
+                let t = c.arrive + k as f32 / 240.0;
+                if t > throw.arrives {
+                    break;
+                }
+                let ball = held(p, t).expect("in hand or thrown");
+                // As fast as a throw, and no faster.
+                assert!(ball.distance(last) < 45.0 / 240.0, "{t}: {last} to {ball}");
+                last = ball;
+            }
+        }
+        assert!(n > 10, "{n} throws");
     }
 
     #[test]

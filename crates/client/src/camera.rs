@@ -423,7 +423,11 @@ fn at_the_stumps(throw: &Throw, aspect: f32) -> View {
 
 /// Whether the umpire has something to signal once `played` is over.
 pub fn signals(played: &Played) -> bool {
-    played.extra.is_some() || matches!(played.outcome, Outcome::Six | Outcome::Out(_))
+    played.extra.is_some()
+        || matches!(
+            played.outcome,
+            Outcome::Four | Outcome::Six | Outcome::Out(_)
+        )
 }
 
 /// The umpire giving the decision, from in front and to one side, clear of the
