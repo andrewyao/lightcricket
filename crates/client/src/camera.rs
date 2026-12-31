@@ -111,12 +111,28 @@ impl Eyes {
         dir
     }
 
+    /// Watches as the bowler does, down the pitch the other way.
+    pub fn follow_from_the_far_end(&mut self, eye: Vec3, at: Vec3, focus: Focus, dt: f32) {
+        self.follow(end_for_end(eye), end_for_end(at), focus, dt);
+    }
+
+    /// From `eye` at the bowler's end, turned as `follow_from_the_far_end` has
+    /// it, with a field of `fov` degrees.
+    pub fn view_from_the_far_end(&self, eye: Vec3, aspect: f32, fov: f32) -> View {
+        lens(eye, eye + end_for_end(self.direction()), aspect, fov)
+    }
+
     /// Through the batter's eyes, `moved` from where they are in the
     /// stance as the body strides, crouches and leans.
     pub fn view(&self, stance: &Stance, moved: Vec3, aspect: f32) -> View {
         let eye = stance.eyes() + moved;
         lens(eye, eye + self.direction(), aspect, EYES_FOV)
     }
+}
+
+/// `p` as someone at the other end has it, who faces the other way.
+fn end_for_end(p: Vec3) -> Vec3 {
+    Vec3::new(-p.x, p.y, -p.z)
 }
 
 /// Pan and tilt separately so a ball passing close by can't flip the view.
@@ -426,6 +442,25 @@ pub fn umpire(played: &Played, t: f32, aspect: f32) -> Option<View> {
             54.0,
         )
     })
+}
+
+/// Over the bowler's shoulder: how high, and how far behind them.
+const OVER_UP: f32 = 3.3;
+const OVER_BACK: f32 = 6.0;
+
+/// Where a bowler with their feet at `feet` is watched from: behind and above.
+pub fn over_the_shoulder(feet: Vec3) -> Vec3 {
+    feet + Vec3::new(0.0, OVER_UP, OVER_BACK)
+}
+
+/// The field of view from `eye` at the bowler's end, degrees: narrow at the
+/// far end of the run-up, so that the pitch is as big in the picture from
+/// there, or `wide` once the ball is hit, 0 to 1.
+pub fn bowlers_fov(eye: Vec3, wide: f32) -> f32 {
+    const CLOSE: f32 = 9.0;
+    let near = 2.0 * (CLOSE / 2.0 / (eye.z - MID).max(6.0)).atan().to_degrees();
+    let near = near.min(EYES_FOV);
+    near + (EYES_FOV - near) * smooth(wide)
 }
 
 impl Shot {

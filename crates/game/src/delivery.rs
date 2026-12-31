@@ -63,7 +63,7 @@ impl Length {
 
     /// What a ball pitching `z` from the striker's stumps is: the length
     /// whose range is nearest.
-    fn of(bowler: Bowler, z: f32) -> Length {
+    pub fn of(bowler: Bowler, z: f32) -> Length {
         let off = |l: Length| {
             let (from, to) = l.range(bowler);
             (from - z).max(z - to).max(0.0)

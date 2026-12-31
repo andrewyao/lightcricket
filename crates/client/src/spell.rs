@@ -7,7 +7,6 @@ use game::bot::Bot;
 use game::delivery::{ATTACK, Action, Delivery, Grip, LATEST, Release, Style, aims};
 use game::difficulty::Difficulty;
 use game::innings::Innings;
-use game::stance::Hand;
 
 /// The bowlers to choose from, in the order of `ATTACK`: a word for the page
 /// and for what is saved, and the name shown.
@@ -18,6 +17,9 @@ pub const BOWLERS: [(&str, &str); 5] = [
     ("off-spin", "Off spin"),
     ("leg-spin", "Leg spin"),
 ];
+
+/// The order they are shown in: the quicks, then the spinners.
+pub const SHOWN: [usize; 5] = [0, 1, 2, 4, 3];
 
 /// Seconds before the ball is away that is the moment to let go: as the arm
 /// starts over. The latest press is still before it.
@@ -151,17 +153,6 @@ impl Spell {
     /// Whether at `t` it is too late to let go.
     pub fn ran_on(&self, t: f32) -> bool {
         self.stage == Stage::RunUp && t + GREEN > LATEST
-    }
-
-    /// The bowler, and the side they bowl from.
-    pub fn words(&self) -> String {
-        let arm = match self.action.arm {
-            Hand::Right => "Right-arm",
-            Hand::Left => "Left-arm",
-        };
-        let side = if self.action.around { "around" } else { "over" };
-        let name = BOWLERS[self.bowler].1.to_lowercase();
-        format!("{arm} {name}, {side} the wicket")
     }
 }
 

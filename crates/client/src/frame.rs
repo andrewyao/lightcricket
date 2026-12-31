@@ -1,10 +1,11 @@
 //! One frame: what the session shows at a moment, and from where.
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use lightrender::figure::{self, Figure, Joint};
 use lightrender::{Grade, Instance, Placed, SceneDraw, Veil, View};
 
 use game::delivery::Delivery;
+use game::fielding::Role;
 use game::ground::STUMP_HEIGHT;
 use game::play::Played;
 use game::running::End;
@@ -72,6 +73,11 @@ pub struct Moment<'a> {
 
 /// Everything at `m`, the ground included.
 pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
+    scene_as(ground, m, seconds, false)
+}
+
+/// The same, of the bowler only the arms if it is `bowling` through their eyes.
+fn scene_as(ground: &[Instance], m: &Moment, seconds: f32, bowling: bool) -> Scene {
     let mut instances = ground.to_vec();
     let mood = crowd::mood(m);
     crowd::tell(&mood, &mut instances);
@@ -124,6 +130,9 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     instances.push(leather);
     let (mut pose, body) = swung(m, m.first_person);
     let mut figures = people::others(m.delivery, m.played, m.sides, m.t);
+    if bowling {
+        people::bowler_within(&mut figures[bowler_of(m.delivery)], m.delivery, m.t);
+    }
     // The non-striker comes last.
     let partner = figures.last().map_or(Vec3::ZERO, people::overhead);
     let mut models = Vec::new();
@@ -177,6 +186,116 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         ball: at,
         partner,
     }
+}
+
+/// Which of `d`'s field, and so of a scene's figures, bowls it.
+fn bowler_of(d: &Delivery) -> usize {
+    let bowls = |f: &game::fielding::Fielder| f.role == Role::Bowler;
+    d.field.iter().position(bowls).unwrap_or(0)
+}
+
+/// What the bowler watches at `m`: the batter, then the ball they hit.
+fn bowler_watches(m: &Moment) -> (Vec3, Focus) {
+    match off_the_bat(m) {
+        Some((_, since)) if since > AT_THE_BAT => (seen(m), Focus::Shot),
+        _ => (Vec3::new(0.0, 0.5, 3.5), Focus::Bowler),
+    }
+}
+
+/// A ball the player bowls, from their own eyes if `within` or from over
+/// their shoulder, with the `spot` it is meant for marked on the pitch.
+pub fn from_the_bowler(
+    eyes: &mut Eyes,
+    ground: &[Instance],
+    m: &Moment,
+    spot: Vec2,
+    within: bool,
+    [dt, aspect, seconds]: [f32; 3],
+) -> (View, Scene) {
+    let mut s = scene_as(ground, m, seconds, within);
+    let since = off_the_bat(m).map_or(0.0, |(_, since)| since);
+    // For less motion they stay where they bowled it from.
+    let t = if m.still { m.t.min(0.0) } else { m.t };
+    let standing = people::bowler(m.delivery, t);
+    let mut f = if m.still {
+        standing
+    } else {
+        s.figures[bowler_of(m.delivery)]
+    };
+    f.feet.y = 0.0;
+    let eye = if within {
+        people::bowlers_eyes(&f, t)
+    } else {
+        camera::over_the_shoulder(f.feet)
+    };
+    let (at, focus) = bowler_watches(m);
+    // And look up all at once.
+    let dt = if !m.still {
+        dt
+    } else if since == 0.0 || since > camera::AFTER_CUT {
+        1.0
+    } else {
+        0.0
+    };
+    eyes.follow_from_the_far_end(eye, at, focus, dt);
+    let fov = camera::bowlers_fov(eye, since / WIDENS);
+    s.veils.extend(marked(spot, SPOT, 0.3));
+    if m.t < 0.0 {
+        s.veils.extend(pin(spot, SPOT));
+    }
+    if let Some(&(t, at)) = m.delivery.flight.bounces.first()
+        && m.t > t
+    {
+        s.veils.extend(marked(Vec2::new(at.x, at.z), LANDED, 0.15));
+    }
+    (eyes.view_from_the_far_end(eye, aspect, fov), s)
+}
+
+/// Seconds the picture takes to widen after a hit.
+const WIDENS: f32 = 0.5;
+/// The colours of the marks on the pitch: where a ball is meant to land, and
+/// where it did.
+const SPOT: [f32; 3] = [1.0, 0.72, 0.1];
+const LANDED: [f32; 3] = [0.85, 0.06, 0.03];
+
+/// A pin over `spot`, for it to be seen from the far end of a run-up.
+fn pin(spot: Vec2, [r, g, b]: [f32; 3]) -> [Veil; 2] {
+    let foot = Vec3::new(spot.x, 0.05, spot.y);
+    let top = foot + Vec3::Y * 0.75;
+    let neck = foot + Vec3::Y * 0.55;
+    [-1.0, 1.0].map(|side| Veil {
+        corners: if side < 0.0 {
+            [foot, top + Vec3::X * 0.17, neck]
+        } else {
+            [foot, neck, top - Vec3::X * 0.17]
+        },
+        color: [r, g, b, 0.9],
+    })
+}
+
+/// A ring on the pitch about `spot`, (x, z), long down the pitch to look round
+/// from the bowler's end.
+fn marked(spot: Vec2, [r, g, b]: [f32; 3], radius: f32) -> Vec<Veil> {
+    const SIDES: usize = 24;
+    const LONG: f32 = 2.2;
+    let at = |k: usize, far: f32| {
+        let a = std::f32::consts::TAU * k as f32 / SIDES as f32;
+        let off = Vec2::new(a.cos(), a.sin() * LONG) * far;
+        Vec3::new(spot.x + off.x, 0.03, spot.y + off.y)
+    };
+    let middle = Vec3::new(spot.x, 0.03, spot.y);
+    let within = radius * 0.68;
+    (0..SIDES)
+        .flat_map(|k| {
+            let [a, c] = [at(k, radius), at(k + 1, radius)];
+            let [d, e] = [at(k, within), at(k + 1, within)];
+            [([a, c, d], 0.95), ([d, e, c], 0.95), ([d, e, middle], 0.3)]
+        })
+        .map(|(corners, a)| Veil {
+            corners,
+            color: [r, g, b, a],
+        })
+        .collect()
 }
 
 /// Seconds a batter setting off keeps both hands on the bat.
@@ -508,6 +627,12 @@ pub fn build(
             let given = m.played.filter(|_| !session.still);
             if let Some(view) = given.and_then(|p| camera::umpire(p, t, aspect)) {
                 return (view, scene(ground, &outside, seconds));
+            }
+            if session.bowling() {
+                let spot = session.spell.mark;
+                let within = session.person == Person::First;
+                let how = [dt, aspect, seconds];
+                return from_the_bowler(&mut session.eyes, ground, &outside, spot, within, how);
             }
             if session.person == Person::Third {
                 return (

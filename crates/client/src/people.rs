@@ -306,6 +306,40 @@ fn mirrored(right: Figure) -> Figure {
     f
 }
 
+/// How high a bowler's eyes are as they run, and how far ahead of the middle
+/// of their head: clear of their own arms.
+const BOWLER_SEES_FROM: Vec3 = Vec3::new(0.0, 1.75, -0.2);
+
+/// Where the eyes of `f`, a bowler at `t`, are. They run level, and go down
+/// with the body as it bends to bowl.
+pub fn bowlers_eyes(f: &Figure, t: f32) -> Vec3 {
+    let level = f.feet + BOWLER_SEES_FROM;
+    let Some(head) = figure::joint(f, Joint::Head) else {
+        return level;
+    };
+    let head = Vec3::from(head.translation) + BOWLER_SEES_FROM.with_y(0.1);
+    let bent = smooth((t + 0.6) / 0.3) * (1.0 - smooth((t - 0.6) / 0.5));
+    level.lerp(head.with_y(head.y.min(level.y)), bent)
+}
+
+/// `f`, the bowler of `d`, as they see themselves: the arms alone, and the one
+/// they lead with out to the side for them to see past. Once they have bowled
+/// there is nothing of them to see.
+pub fn bowler_within(f: &mut Figure, d: &Delivery, t: f32) {
+    if t > 0.6 {
+        f.feet.y = -10.0;
+    }
+    f.outfit = Outfit::Arms;
+    f.paint.shoulders = 1.0;
+    if let Hands::Reach(r) = &mut f.pose.hands {
+        let out = Vec3::X * 0.45;
+        match d.action.arm {
+            Hand::Right => r.left = r.left.map(|p| p + out),
+            Hand::Left => r.right = r.right.map(|p| p - out),
+        }
+    }
+}
+
 /// Where the ball is before it is bowled: in the bowler's hand, eased onto
 /// the release point as it leaves.
 pub fn ball_in_hand(d: &Delivery, t: f32) -> Vec3 {
@@ -1444,6 +1478,9 @@ pub fn cuffs(out: &mut Vec<Instance>, f: &Figure, gloves: &[Placed; 2]) {
 /// The ankle joint's local Y points down the instep, about 27 degrees
 /// below the sole. Undo that pitch so the shoe rolls with the foot.
 fn shoes(out: &mut Vec<Instance>, f: &Figure) {
+    if f.outfit == Outfit::Arms {
+        return;
+    }
     for foot in [Joint::LeftFoot, Joint::RightFoot] {
         let Some(joint) = figure::joint(f, foot) else {
             continue;
@@ -1488,6 +1525,9 @@ fn shoes(out: &mut Vec<Instance>, f: &Figure) {
 /// Trim at the sleeve hems and a ribbed collar. Each piece follows
 /// the joint it is sewn around, even when the bowler raises an arm.
 fn jersey(out: &mut Vec<Instance>, f: &Figure) {
+    if f.outfit == Outfit::Arms {
+        return;
+    }
     let trim = f.paint.bottom;
     for (shoulder, elbow) in [
         (Joint::LeftShoulder, Joint::LeftElbow),

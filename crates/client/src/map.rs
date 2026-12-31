@@ -1,12 +1,15 @@
 //! The ground from above, for the corner of the screen: the rope, the ring,
 //! the pitch, and a dot for everyone on it. The bowler's end is at the top,
-//! so what is to the left on it is to the batter's left.
+//! so what is to the left on it is to the batter's left; or for a player who
+//! bowls, the other way up.
 
 use std::fmt::Write;
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
-use game::ground::{MID, PITCH, RING, ROPE};
+use game::delivery::{Bowler, Length};
+use game::ground::{MID, PITCH, POPPING, RING, ROPE};
+use game::stance::Hand;
 
 use crate::frame::Scene;
 
@@ -19,8 +22,9 @@ fn spot(p: Vec3) -> [f32; 2] {
     [-p.x, MID - p.z]
 }
 
-/// The map of `scene` as an SVG, with the ball on it once `hit`.
-pub fn svg(scene: &Scene, hit: bool) -> String {
+/// The map of `scene` as an SVG, with the ball on it once `hit`, and the
+/// batter's end at the top for one who is `bowling`.
+pub fn svg(scene: &Scene, hit: bool, bowling: bool) -> String {
     let edge = ROPE + 3.0;
     let mut out = format!(
         "<svg viewBox=\"-{edge} -{edge} {0} {0}\"><circle class=\"rope\" r=\"{ROPE}\"/>\
@@ -32,7 +36,7 @@ pub fn svg(scene: &Scene, hit: bool) -> String {
         PITCH + 2.0 * RING,
     );
     let mut dot = |class: &str, r: f32, p: Vec3| {
-        let [x, y] = spot(p);
+        let [x, y] = spot(p).map(|v| if bowling { -v } else { v });
         // Writing to a string cannot fail.
         let _ = write!(
             out,
@@ -51,6 +55,71 @@ pub fn svg(scene: &Scene, hit: bool) -> String {
         dot("ball", 3.6, ball);
     }
     out.push_str("</svg>");
+    out
+}
+
+/// How far down the pitch from the stumps the plan of it goes, in metres, and
+/// how many times too wide it is, for a small step across to show.
+const PLAN_TO: f32 = 11.6;
+const PLAN_WIDE: f32 = 1.7;
+
+/// The batter's end of the pitch from above as an SVG, as the bowler sees it:
+/// what a ball that lands on each part is, the `spot` meant, and where the last
+/// one `landed`.
+pub fn plan(kind: Bowler, hand: Hand, spot: Vec2, landed: Option<Vec2>) -> String {
+    let half = 1.5 * PLAN_WIDE;
+    let mut out = format!(
+        "<svg viewBox=\"-{half} -1.1 {} {}\"><rect class=\"pitch\" x=\"-{half}\" y=\"-1.1\" \
+         width=\"{0}\" height=\"{1}\" rx=\"0.25\"/>",
+        2.0 * half,
+        PLAN_TO + 1.1,
+    );
+    const STEP: f32 = 0.05;
+    let of = |k: usize| Length::of(kind, k as f32 * STEP);
+    let last = (PLAN_TO / STEP) as usize;
+    let mut from = 0;
+    for k in 1..=last {
+        if k < last && of(k) == of(from) {
+            continue;
+        }
+        let (top, tall) = (from as f32 * STEP, (k - from) as f32 * STEP);
+        let name = of(from).name();
+        let short = name.split(' ').next().unwrap_or(name);
+        // Writing to a string cannot fail.
+        let _ = write!(
+            out,
+            "<rect class=\"band {}\" x=\"-{half}\" y=\"{top:.2}\" width=\"{}\" height=\"{tall:.2}\"/>",
+            short.to_lowercase(),
+            2.0 * half,
+        );
+        if tall > 0.7 {
+            let y = top + tall / 2.0 + 0.24;
+            let _ = write!(out, "<text x=\"0\" y=\"{y:.2}\">{short}</text>");
+        }
+        from = k;
+    }
+    let off = -hand.side() * (half - 0.75);
+    let _ = write!(
+        out,
+        "<path class=\"crease\" d=\"M-{half} {POPPING} H{half} M-0.35 0 H0.35\"/>\
+         <text class=\"side\" x=\"{off:.2}\" y=\"-0.4\">Off</text>\
+         <text class=\"side\" x=\"{:.2}\" y=\"-0.4\">Leg</text>",
+        -off,
+    );
+    if let Some(at) = landed.filter(|at| at.y > -1.0 && at.y < PLAN_TO) {
+        let _ = write!(
+            out,
+            "<circle class=\"landed\" r=\"0.26\" cx=\"{:.2}\" cy=\"{:.2}\"/>",
+            at.x * PLAN_WIDE,
+            at.y,
+        );
+    }
+    let _ = write!(
+        out,
+        "<circle class=\"spot\" r=\"0.42\" cx=\"{:.2}\" cy=\"{:.2}\"/></svg>",
+        spot.x * PLAN_WIDE,
+        spot.y,
+    );
     out
 }
 
@@ -83,7 +152,7 @@ mod tests {
             let now = s.release;
             let field = s.delivery.field;
             let (view, scene) = crate::frame::build(&mut s, &[], now, 0.0, 1.6);
-            let map = svg(&scene, false);
+            let map = svg(&scene, false, false);
             let fielders = dots(&map, "fielder");
             assert_eq!(fielders.len(), 11);
             assert_eq!(dots(&map, "bat").len(), 2);
@@ -104,11 +173,41 @@ mod tests {
             assert!(y > 0.0, "the striker is at the foot of it");
             let mut away = scene.clone();
             away.ball = Vec3::new(90.0, 3.0, MID);
-            let [x, _] = dots(&svg(&away, true), "ball")[0];
+            let [x, _] = dots(&svg(&away, true, false), "ball")[0];
             assert!(
                 x < -60.0 && x > -ROPE - 2.0,
                 "at the rope, to the left: {x}"
             );
+        }
+    }
+
+    #[test]
+    fn the_map_is_turned_round_for_a_bowler() {
+        art::installed();
+        let mut s = Session::new(5);
+        s.input(Input::Go, 0.0);
+        let now = s.release;
+        let (_, scene) = crate::frame::build(&mut s, &[], now, 0.0, 1.6);
+        let [batter, bowler] = [false, true].map(|b| dots(&svg(&scene, false, b), "fielder"));
+        for ([x, y], [u, v]) in batter.into_iter().zip(bowler) {
+            assert!((x + u).abs() < 0.01 && (y + v).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn the_plan_shows_the_spot_and_names_each_length_once() {
+        for kind in [Bowler::Pace, Bowler::Spin] {
+            let plan = plan(kind, Hand::Right, Vec2::new(-0.5, 5.0), None);
+            let [x, y] = dots(&plan, "spot")[0];
+            assert!(x < 0.0 && y == 5.0, "off is to the left of a bowler");
+            assert!(dots(&plan, "landed").is_empty());
+            for name in ["Yorker", "Full", "Good", "Short"] {
+                assert_eq!(
+                    plan.matches(&format!(">{name}<")).count(),
+                    1,
+                    "{kind:?} {name}"
+                );
+            }
         }
     }
 }

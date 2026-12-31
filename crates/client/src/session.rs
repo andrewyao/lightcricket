@@ -1273,8 +1273,9 @@ impl Session {
         let d = &self.delivery;
         if self.bowling() {
             let grip = self.spell.grip().name;
+            // Before that, the buttons to choose them say it all.
             let Stage::LetGo(late) = self.spell.stage else {
-                return Some(format!("{grip} · {}", self.spell.words()));
+                return None;
             };
             let how = spell::timing_words(late, self.difficulty.release_window());
             let ball = d.length.name().to_lowercase();

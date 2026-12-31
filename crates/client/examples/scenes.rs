@@ -9,12 +9,14 @@ use glam::{Vec2, Vec3};
 use lightrender::{Offscreen, write_png};
 
 use client::camera::{self, Angle, Eyes, lens};
-use client::frame::{Moment, Scene, ground, head_moved, scene, track};
+use client::frame::{Moment, Scene, from_the_bowler, ground, head_moved, scene, track};
 use client::nation::{Nation, Sides};
+use client::people::run_up;
+use client::spell::{BOWLERS, Spell};
 use client::stadium;
 use client::swing::Backlift;
 use game::ball::Flight;
-use game::delivery::{Bowler, Delivery, KEEPER_Z, Length, Line, Style, aim, release};
+use game::delivery::{Action, Bowler, Delivery, KEEPER_Z, Length, Line, Style, aim, release};
 use game::difficulty::Difficulty;
 use game::fielding::placings;
 use game::innings::Innings;
@@ -274,4 +276,58 @@ fn main() {
         }
     }
     let _ = stadium::environment();
+
+    // What a player who bowls sees, from the mark to the ball being hit.
+    let actions = [
+        ("right-over", Action::default()),
+        (
+            "left-around",
+            Action {
+                arm: Hand::Left,
+                around: true,
+            },
+        ),
+    ];
+    for (side, action) in actions {
+        for bowler in [0, 4] {
+            let mut innings = Innings::new(Difficulty::Easy, Hand::Right, 3);
+            let mut spell = Spell::new(3);
+            spell.change(bowler);
+            spell.action = action;
+            let d = spell.bowl(&mut innings, Difficulty::Easy, Some(0.0));
+            let (shot, played) = spell.bot.bat(&mut innings, &d, stance);
+            let stroke = played.stroked.map(|s| s.stroke);
+            let (_, run) = run_up(d.bowler);
+            let hit = played.bat.unwrap_or(0.6);
+            for (name, t) in [
+                ("mark", -run - 0.3),
+                ("run", -run / 2.0),
+                ("gather", -0.3),
+                ("release", 0.0),
+                ("contact", hit),
+                ("after", hit + 1.0),
+            ] {
+                let m = Moment {
+                    delivery: &d,
+                    played: Some(&played),
+                    stance,
+                    shot: shot.zip(stroke),
+                    ..still(t, None, None, false)
+                };
+                for (view, within) in [("first", true), ("third", false)] {
+                    let mut eyes = Eyes::new();
+                    let mut picture = None;
+                    for _ in 0..60 {
+                        let how = [1.0 / 60.0, aspect, 1.0];
+                        picture = Some(from_the_bowler(
+                            &mut eyes, &ground, &m, spell.spot, within, how,
+                        ));
+                    }
+                    let (seen, s) = picture.expect("it was drawn");
+                    let kind = BOWLERS[bowler].0;
+                    shoot(&format!("bowl-{view}-{kind}-{side}-{name}"), &seen, &s);
+                }
+            }
+        }
+    }
 }

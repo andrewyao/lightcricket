@@ -142,9 +142,33 @@
          keyboard help. */
       body.touch .desktop-only, body.touch button kbd, body:not(.touch) .touch-only { display: none !important; }
       body.native #perf { display: none; }
+      /* What a bowler chooses, and the pitch from above to aim on. */
+      body:not(.bowling) .bowl-only, body.bowling .bat-only { display: none !important; }
+      #choose { position: fixed; left: 50%; bottom: 74px; transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; }
+      #choose .row { margin: 4px 0; gap: 6px; }
+      #choose .label { min-width: 72px; font-size: 13px; }
+      #choose i { width: 8px; }
+      #aim { position: fixed; right: calc(50% + min(22vw, 260px)); top: 44%; transform: translateY(-50%); height: min(48vh, 360px); aspect-ratio: 5.1 / 12.7; pointer-events: none; opacity: 0.92; }
+      #aim svg { display: block; width: 100%; height: 100%; }
+      #aim .pitch { fill: #d8bf8d; stroke: #fff; stroke-width: 0.06; }
+      #aim .band { fill: rgba(40, 30, 10, 0.05); }
+      #aim .band.yorker { fill: rgba(214, 69, 47, 0.45); } #aim .band.full { fill: rgba(236, 160, 40, 0.4); }
+      #aim .band.good { fill: rgba(40, 140, 70, 0.4); } #aim .band.short { fill: rgba(40, 100, 180, 0.35); }
+      #aim .band.bouncer { fill: rgba(110, 60, 160, 0.4); }
+      #aim text { font: 700 0.72px system-ui, sans-serif; fill: rgba(20, 24, 16, 0.75); text-anchor: middle; }
+      #aim .side { font-size: 0.62px; }
+      #aim .crease { fill: none; stroke: #fff; stroke-width: 0.1; }
+      #aim .spot { fill: rgba(255, 200, 40, 0.35); stroke: #1b1606; stroke-width: 0.12; }
+      #aim .landed { fill: #d3261a; stroke: #fff; stroke-width: 0.08; }
+      body.touch #aim { right: auto; left: calc(10px + env(safe-area-inset-left, 0px)); top: 47%; height: min(28vh, 240px); }
+      body.touch #choose { bottom: calc(30vh + 62px); padding: 6px 10px; max-width: calc(100vw - 16px); }
+      body.touch #choose .label { display: none; }
+      body.touch #choose .row { justify-content: center; }
+      body.touch #choose button { padding: 6px 9px; font-size: 14px; }
       .card h1 { margin: 0 0 4px; font-size: 38px; color: var(--gold); }
       .card p { margin: 6px 0; color: var(--muted); }
       .row { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
+      .choices { display: flex; flex-wrap: wrap; gap: 8px; }
       .row .label { min-width: 90px; color: var(--muted); }
       /* Two short rows on one line, where there is the width for both. */
       .duo { display: flex; flex-wrap: wrap; justify-content: space-between; margin: 12px 0; gap: 12px 16px; }
@@ -250,8 +274,8 @@
       <div id="caption" class="panel hidden"></div>
       <div id="keys" class="panel hidden">
         <span id="keys-hit"></span>
-        <span>press as the marker crosses the band</span>
-        <span><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> stance</span>
+        <span class="bat-only">press as the marker crosses the band</span>
+        <span><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> <span class="bat-only">stance</span><span class="bowl-only">aim</span></span>
         <span><kbd>Esc</kbd> pause</span>
       </div>
     </div>
@@ -308,7 +332,7 @@
       <div id="meter-mark"></div>
     </div>
     <div id="pad" class="hidden">
-      <button class="zone" data-key="guide" aria-label="Hit"><span>◀</span><span class="hit">Hit</span><span>▶</span></button>
+      <button class="zone" data-key="guide" id="pad-hit" aria-label="Hit"><span>◀</span><span id="pad-word" class="hit">Hit</span><span>▶</span></button>
     </div>
     <div id="call" class="hidden" role="status"></div>
     <button id="run" class="hidden"><span id="run-words"></span><small id="run-how"></small></button>
@@ -333,13 +357,20 @@
         <button data-nudge="right" aria-label="Step right">Step ▶</button>
       </div>
     </div>
+    <div id="aim" class="hidden" role="img" aria-label="Where the ball is aimed"></div>
+    <div id="choose" class="panel hidden"></div>
     <div id="menu" class="card panel hidden">
       <h1>Light Cricket</h1>
       <div class="row"><span class="label">Players</span>
         <button data-players="1">1 Player</button>
         <button data-players="2">2 Players</button>
       </div>
-      <p class="desktop-only one-only">Chase the target set by a rival drawn at random. Ten wickets in ten overs, five in five, three in two.</p>
+      <div class="row one-only"><span class="label">Play as</span>
+        <button data-job="bat">Bat</button>
+        <button data-job="bowl">Bowl</button>
+      </div>
+      <p class="desktop-only bowl-only">Defend a target against a rival drawn at random. You can change the bowler before every over.</p>
+      <p class="desktop-only one-only bat-only">Chase the target set by a rival drawn at random. Ten wickets in ten overs, five in five, three in two.</p>
       <p class="desktop-only two-only">Player 1 bats first and sets the target. Player 2 then chases it with the same overs, wickets and level. Pick two different countries.</p>
       <div class="row"><span class="label"><span class="one-only">Your side</span><span class="two-only">Player 1</span></span>
         <select id="nation">
@@ -357,8 +388,8 @@
           <option value="zimbabwe">Zimbabwe</option>
         </select>
         <select id="hand">
-          <option value="right">Right hand</option>
-          <option value="left">Left hand</option>
+          <option id="right-hand" value="right">Right hand</option>
+          <option id="left-hand" value="left">Left hand</option>
         </select>
       </div>
       <div class="row two-only"><span class="label">Player 2</span>
@@ -381,6 +412,8 @@
           <option value="left">Left hand</option>
         </select>
       </div>
+      <div class="row bowl-only"><span class="label">Bowler</span><span id="bowlers" class="choices"></span></div>
+      <div class="row bowl-only"><span class="label"></span><span id="arms" class="choices"></span><span id="sides" class="choices"></span></div>
       <div class="row"><span class="label">Level</span>
         <button data-difficulty="easy">Easy <kbd>1</kbd></button>
         <button data-difficulty="medium">Medium <kbd>2</kbd></button>
@@ -460,7 +493,7 @@
       // finger lifted off a button presses it here. One that slid, as in a
       // scroll, does not.
       let down = null;
-      const pressed = (e) => e.target.closest?.(".card button, #pause");
+      const pressed = (e) => e.target.closest?.(".card button, #choose button, #pause");
       document.addEventListener("touchstart", (e) => {
         down = e.touches.length === 1 && pressed(e) ? e.touches[0] : null;
       }, { passive: true });

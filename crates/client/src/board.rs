@@ -55,6 +55,7 @@ impl Words {
             Status::Batting => need(i),
             Status::Won => format!("{} WIN", batting.name()),
             Status::Closed => "INNINGS OVER".to_owned(),
+            Status::Lost if s.bowling() => format!("{} WIN", fielding.name()),
             Status::Lost => match (s.players, i.needed()) {
                 (Players::Two, Some(1)) => "MATCH TIED".to_owned(),
                 (Players::Two, _) => format!("{} WIN", fielding.name()),

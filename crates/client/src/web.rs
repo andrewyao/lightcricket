@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use lightaudio::web::Mixer;
 use lightaudio::{Tone, Wave, tone};
 use lightrender::{Gpu, Instance, View};
@@ -26,8 +26,9 @@ use client::push::{Push, Swing};
 use client::record::Recording;
 use client::saved::{self, Bests};
 use client::session::{
-    Batting, CENTRE, Coach, Hint, Input, Person, Phase, Players, Running, Session, Sound,
+    Batting, CENTRE, Coach, Hint, Input, Job, Person, Phase, Players, Running, Session, Sound,
 };
+use client::spell::{self, BOWLERS, Spell, Stage};
 use game::difficulty::Difficulty;
 use game::innings::Format;
 use game::running::Judgement;
@@ -963,6 +964,133 @@ fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase, hit: Option<f32>) 
     }
 }
 
+/// What the key `code` does as the player bowls with `spell`.
+fn bowl_key(code: &str, spell: &Spell) -> Option<Input> {
+    Some(match code {
+        "Space" | "Enter" => Input::Bowl,
+        "ArrowLeft" => Input::Nudge(1, 0),
+        "ArrowRight" => Input::Nudge(-1, 0),
+        "ArrowUp" => Input::Nudge(0, 1),
+        "ArrowDown" => Input::Nudge(0, -1),
+        "Escape" => Input::Back,
+        "KeyA" => Input::Arm(match spell.action.arm {
+            Hand::Right => Hand::Left,
+            Hand::Left => Hand::Right,
+        }),
+        "KeyS" => Input::Around(!spell.action.around),
+        _ => {
+            let place = |keys: [&str; 5]| keys.iter().position(|k| *k == code);
+            if let Some(k) = place(["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT"]) {
+                Input::Bowler(spell::SHOWN[k])
+            } else {
+                Input::Grip(place(["Digit1", "Digit2", "Digit3", "Digit4", "Digit5"])?)
+            }
+        }
+    })
+}
+
+/// A button for one of a few things, `on` if it is the one, with its `key`.
+fn choice(what: &str, value: &str, name: &str, on: bool, key: &str) -> String {
+    let on = if on { " class=\"on\"" } else { "" };
+    let key = match key {
+        "" => String::new(),
+        key => format!(" <kbd>{key}</kbd>"),
+    };
+    format!("<button data-{what}=\"{value}\"{on}>{name}{key}</button>")
+}
+
+/// The buttons to choose who bowls, with which arm and from which side; `keys`
+/// if there are keys for them.
+fn bowler_choices(s: &Spell, keys: bool) -> [String; 2] {
+    let key = |k: &'static str| if keys { k } else { "" };
+    let bowlers = spell::SHOWN.iter().zip(["Q", "W", "E", "R", "T"]);
+    let bowlers = bowlers.map(|(&k, on)| {
+        choice(
+            "bowler",
+            &k.to_string(),
+            BOWLERS[k].1,
+            k == s.bowler,
+            key(on),
+        )
+    });
+    let left = s.action.arm == Hand::Left;
+    let arms = [
+        choice(
+            "arm",
+            "right",
+            "Right arm",
+            !left,
+            if left { key("A") } else { "" },
+        ),
+        choice(
+            "arm",
+            "left",
+            "Left arm",
+            left,
+            if left { "" } else { key("A") },
+        ),
+    ];
+    [bowlers.collect(), arms.concat()]
+}
+
+/// The buttons to choose the side of the wicket to bowl from.
+fn side_choices(s: &Spell, keys: bool) -> String {
+    let around = s.action.around;
+    let key = |on: bool| if keys && !on { "S" } else { "" };
+    choice("side", "over", "Over the wicket", !around, key(!around))
+        + &choice("side", "around", "Around", around, key(around))
+}
+
+/// What the player who bowls may still choose for this ball.
+fn choices(s: &Session) -> String {
+    let spell = &s.spell;
+    let row = |name: &str, buttons: &str| {
+        format!("<div class=\"row\"><span class=\"label\">{name}</span>{buttons}</div>")
+    };
+    let mut out = String::new();
+    if s.choosing() {
+        let [bowlers, arms] = bowler_choices(spell, true);
+        out += &row("New over", &bowlers);
+        out += &row("", &format!("{arms}<i></i>{}", side_choices(spell, true)));
+    } else if s.at_the_mark() {
+        out += &row("Side", &side_choices(spell, true));
+    }
+    let grips = spell.style().grips.iter().enumerate();
+    let grips = grips.map(|(k, g)| {
+        let k1 = (k + 1).to_string();
+        choice("grip", &k.to_string(), g.name, k == spell.held(), &k1)
+    });
+    out + &row("Grip", &grips.collect::<String>())
+}
+
+/// How to bowl, on the menu.
+fn bowling_ways() -> String {
+    let rows = |rows: [[&str; 2]; 4]| {
+        rows.map(|[what, how]| format!("<dt>{what}</dt><dd>{how}</dd>"))
+            .concat()
+    };
+    let bar = "On the green: on the spot<br>Early: fuller, at the batter<br>Late: short";
+    format!(
+        "<section class=\"desktop-only wide\"><h2>How to bowl</h2><dl>{}</dl></section>\
+         <section class=\"touch-only wide\"><h2>How to bowl</h2><dl>{}</dl></section>",
+        rows([
+            ["Aim", "<kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd>"],
+            ["Grip", "<kbd>1</kbd> to <kbd>4</kbd>, or click one"],
+            [
+                "Bowl",
+                "<kbd>Space</kbd> or click to run in, and again to let go"
+            ],
+            ["Let go", bar],
+        ]),
+        rows([
+            ["Aim", "◀ ▲ ▼ ▶"],
+            ["Grip", "Tap one"],
+            ["Bowl", "Tap <b>Run in</b>, then <b>Let go</b>"],
+            ["Let go", bar],
+        ]),
+    )
+}
+
 /// The menu's ways to play at `level`, each with how to move, hit and run:
 /// with a mouse, with the keyboard alone, or on a touch screen.
 fn ways(level: Difficulty) -> String {
@@ -1183,6 +1311,13 @@ fn listen(app: &Rc<RefCell<App>>) {
             if app.clock.paused() || !app.pausable() {
                 return;
             }
+            if app.session.bowling() && app.session.phase == Phase::Ball {
+                let at = app.clock.of(&e);
+                e.prevent_default();
+                app.mixer.wake();
+                app.input_at(Input::Bowl, at);
+                return;
+            }
             // Time a shot at finger-down, before WebKit synthesizes a mouse
             // press on release. The same event handles a real mouse, and
             // stands in for the phone when it bats.
@@ -1244,6 +1379,7 @@ fn listen(app: &Rc<RefCell<App>>) {
             (_, Some("up")) => Input::Nudge(0, 1),
             (_, Some("down")) => Input::Nudge(0, -1),
             (Some(_), _) if app.session.phase != Phase::Ball => Input::Go,
+            (Some(_), _) if app.session.bowling() => Input::Bowl,
             (Some(_), _) => {
                 let place = el.get_bounding_client_rect();
                 let x = f64::from(e.client_x()) - place.left();
@@ -1295,7 +1431,12 @@ fn listen(app: &Rc<RefCell<App>>) {
             return;
         }
         let hit = app.session.since_the_hit(app.clock.of(&e));
-        let Some(i) = input(&e, app.session.difficulty, &app.session.phase, hit) else {
+        let i = if app.session.bowling() && app.session.phase == Phase::Ball {
+            bowl_key(&e.code(), &app.session.spell)
+        } else {
+            input(&e, app.session.difficulty, &app.session.phase, hit)
+        };
+        let Some(i) = i else {
             return;
         };
         // Keys go to the page, not to the country list.
@@ -1436,6 +1577,26 @@ fn listen(app: &Rc<RefCell<App>>) {
             app.input(Input::Batting(b));
             return;
         }
+        let chosen = |name: &str| el.get_attribute(name);
+        let number = |name: &str| chosen(name).and_then(|n| n.parse().ok());
+        let bowling = [
+            chosen("data-job")
+                .map(|job| Input::Job(if job == "bowl" { Job::Bowl } else { Job::Bat })),
+            number("data-bowler").map(Input::Bowler),
+            number("data-grip").map(Input::Grip),
+            chosen("data-arm").map(|arm| {
+                Input::Arm(if arm == "left" {
+                    Hand::Left
+                } else {
+                    Hand::Right
+                })
+            }),
+            chosen("data-side").map(|side| Input::Around(side == "around")),
+        ];
+        if let Some(i) = bowling.into_iter().flatten().next() {
+            a.borrow_mut().input(i);
+            return;
+        }
         let i = match (
             el.get_attribute("data-difficulty").as_deref(),
             el.id().as_str(),
@@ -1540,7 +1701,7 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
                         .and_then(|p| p.bat)
                         .is_some_and(|bat| ball_time >= bat);
                 let map = if shows {
-                    map::svg(&scene, hit)
+                    map::svg(&scene, hit, app.session.bowling())
                 } else {
                     String::new()
                 };
@@ -1918,9 +2079,34 @@ fn hud(app: &mut App, now: f64) {
         native::tell(if awake { "awake" } else { "idle" });
     }
     // Nothing more to do with this ball but run.
-    let done = hit.is_some() || s.banner(now).is_some();
+    let bowling = s.bowling();
+    let let_go = bowling && matches!(s.spell.stage, Stage::LetGo(_));
+    let done = hit.is_some() || s.banner(now).is_some() || let_go;
     // Long enough after the press to see how it was timed.
-    let timed = hit.is_none_or(|since| since < 0.9) && s.banner(now).is_none();
+    let timed = if bowling {
+        s.ball_time(now) < 0.9 && !s.at_the_mark()
+    } else {
+        hit.is_none_or(|since| since < 0.9) && s.banner(now).is_none()
+    };
+    let aiming = bowling && phase == Phase::Ball && !paused;
+    let choosing = aiming && !let_go;
+    let choices = if choosing { choices(s) } else { String::new() };
+    let plan = if aiming {
+        let bounce = s.delivery.flight.bounces.first();
+        let landed = bounce.filter(|b| let_go && s.ball_time(now) > b.0);
+        let landed = landed.map(|b| Vec2::new(b.1.x, b.1.z));
+        map::plan(s.delivery.bowler, i.hand, s.spell.mark, landed)
+    } else {
+        String::new()
+    };
+    let [bowlers, arms] = bowler_choices(&s.spell, false);
+    let sides = side_choices(&s.spell, false);
+    let job = s.job();
+    let press = match (bowling && phase == Phase::Ball, s.at_the_mark()) {
+        (false, _) => "Hit",
+        (true, true) => "Run in",
+        (true, false) => "Let go",
+    };
     meter(s.hint(now).filter(|_| timed));
     draw_bat(bat, s.stroke());
     if let Some(body) = document().body() {
@@ -1929,6 +2115,26 @@ fn hud(app: &mut App, now: f64) {
             .toggle_with_force("dragging", matches!(batting, Batting::Pull | Batting::Push));
     }
     let asks = app.recording.as_ref().and_then(|r| r.asks(wall()));
+    if let Some(body) = document().body() {
+        let _ = body.class_list().toggle_with_force("bowling", bowling);
+    }
+    show("choose", choosing);
+    show("aim", aiming);
+    put_html(app, "choose", choices);
+    put_html(app, "aim", plan);
+    put_html(app, "bowlers", bowlers);
+    put_html(app, "arms", arms);
+    put_html(app, "sides", sides);
+    mark("data-job", "bat", job == Job::Bat);
+    mark("data-job", "bowl", job == Job::Bowl);
+    if let Some(pad) = element("pad-hit") {
+        let _ = pad.set_attribute("aria-label", press);
+    }
+    put(app, "pad-word", press.to_owned());
+    // The hand to choose is the batter's, whoever plays them.
+    let who = if bowling { "-hand batter" } else { " hand" };
+    put(app, "right-hand", format!("Right{who}"));
+    put(app, "left-hand", format!("Left{who}"));
     show("menu", menu && asks.is_none());
     show("batting", CAMERA);
     show("recording", asks.is_some());
@@ -1951,7 +2157,8 @@ fn hud(app: &mut App, now: f64) {
     show("practice", practice && !paused);
     let clicks = matches!(batting, Batting::Click | Batting::Camera);
     // To run takes the place of to hit, once it is hit.
-    show("pad", pausable && !paused && !posing && clicks && !done);
+    let pads = clicks || bowling;
+    show("pad", pausable && !paused && !posing && pads && !done);
     // Not before a press means it.
     let runs = running.filter(|_| hit >= Some(KEYS_RUN));
     show("run", runs.is_some() && !paused);
@@ -2037,16 +2244,26 @@ fn hud(app: &mut App, now: f64) {
         );
     }
     put_html(app, "controls", controls(difficulty, batting));
-    put_html(app, "ways", ways(difficulty));
-    show("how", clicks);
-    show("controls", !clicks);
-    show("help", !clicks);
+    let how = if bowling {
+        bowling_ways()
+    } else {
+        ways(difficulty)
+    };
+    put_html(app, "ways", how);
+    show("how", clicks || bowling);
+    show("controls", !clicks && !bowling);
+    show("help", !clicks && !bowling);
     if let Some(e) = element("pad") {
-        let easy = difficulty == Difficulty::Easy;
+        let easy = difficulty == Difficulty::Easy || bowling;
         let _ = e.class_list().toggle_with_force("easy", easy);
     }
     put(app, "tip", tip(difficulty, batting).to_owned());
-    put_html(app, "keys-hit", keys_hint(difficulty, batting).to_owned());
+    let keys = if bowling {
+        "<kbd>Space</kbd> or click to run in, and again on the green to let go"
+    } else {
+        keys_hint(difficulty, batting)
+    };
+    put_html(app, "keys-hit", keys.to_owned());
     for n in Format::OVERS {
         mark("data-overs", &n.to_string(), n == format.overs);
     }
