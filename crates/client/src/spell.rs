@@ -7,6 +7,8 @@ use game::bot::Bot;
 use game::delivery::{ATTACK, Action, Delivery, Grip, LATEST, Release, Style, aims};
 use game::difficulty::Difficulty;
 use game::innings::Innings;
+use game::shift::Shift;
+use game::stance::Hand;
 
 /// The bowlers to choose from, in the order of `ATTACK`: a word for the page
 /// and for what is saved, and the name shown.
@@ -53,6 +55,8 @@ pub struct Spell {
     grips: [usize; 5],
     pub stage: Stage,
     pub bot: Bot,
+    /// The field, and the hand it is set to.
+    shift: Option<(Hand, Shift)>,
 }
 
 impl Spell {
@@ -66,6 +70,7 @@ impl Spell {
             grips: [0; 5],
             stage: Stage::Mark,
             bot: Bot::new(seed),
+            shift: None,
         }
     }
 
@@ -117,10 +122,60 @@ impl Spell {
 
     pub fn tick(&mut self, dt: f32) {
         self.mark += (self.spot - self.mark) * (1.0 - (-RATE * dt).exp());
+        if let Some((_, shift)) = &mut self.shift {
+            shift.tick(dt);
+        }
+    }
+
+    /// Sets the field for the next ball of `innings`: there at once for a new
+    /// over, or a batter of the other hand, and jogging across within one.
+    pub fn next_field(&mut self, innings: &Innings) {
+        let hand = innings.hand();
+        if innings.new_over() || self.shift.as_ref().is_none_or(|(h, _)| *h != hand) {
+            let field = innings.field_for(self.grip(), self.action);
+            self.shift = Some((hand, Shift::there(field, innings.most_out())));
+        } else {
+            self.shift_field(innings);
+        }
+    }
+
+    /// Sends the field to where it should be for the ball as it is held.
+    pub fn shift_field(&mut self, innings: &Innings) {
+        let field = innings.field_for(self.grip(), self.action);
+        if let Some((_, shift)) = &mut self.shift {
+            shift.send(field);
+        }
+    }
+
+    /// Comes in to bowl in `secs`: whoever can't be there by then stops.
+    pub fn come_in(&mut self, secs: f32) {
+        self.stage = Stage::RunUp;
+        if let Some((_, shift)) = &mut self.shift {
+            shift.settle(secs);
+        }
+    }
+
+    /// Has the fielders of `d` stand where they are now.
+    pub fn stand(&self, d: &mut Delivery) {
+        if let Some((hand, shift)) = &self.shift {
+            d.field = shift.field(*hand);
+        }
     }
 
     /// The ball let go `late` in `innings`, at `level`.
-    pub fn bowl(&self, innings: &mut Innings, level: Difficulty, late: Option<f32>) -> Delivery {
+    pub fn bowl(
+        &mut self,
+        innings: &mut Innings,
+        level: Difficulty,
+        late: Option<f32>,
+    ) -> Delivery {
+        if let Some((_, shift)) = &mut self.shift {
+            shift.arrive();
+        }
+        self.release(innings, level, late)
+    }
+
+    fn release(&self, innings: &mut Innings, level: Difficulty, late: Option<f32>) -> Delivery {
         let release = Release {
             spot: self.spot,
             grip: self.grip(),
@@ -128,16 +183,13 @@ impl Spell {
             late,
         };
         let mut d = innings.release(release, level.release_window());
-        // The field moves while the bowler waits, not as they run in.
-        for f in &mut d.field {
-            f.from = f.at;
-        }
+        self.stand(&mut d);
         d
     }
 
     /// The ball to run in with until it is let go.
     pub fn stand_in(&self, innings: &Innings, level: Difficulty) -> Delivery {
-        let mut d = self.bowl(&mut innings.clone(), level, Some(0.0));
+        let mut d = self.release(&mut innings.clone(), level, Some(0.0));
         d.ball.pos.z += d.overstep;
         d.overstep = 0.0;
         d

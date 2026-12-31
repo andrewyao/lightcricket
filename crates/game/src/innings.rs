@@ -1,9 +1,9 @@
 //! A chase: so many runs to win, off so many balls, with so many wickets.
 
 use crate::batter::{Build, Guard};
-use crate::delivery::{ATTACK, Bowler, Delivery, Release, Style};
+use crate::delivery::{ATTACK, Action, Bowler, Delivery, Grip, Release, Style};
 use crate::difficulty::{Difficulty, Tolerance};
-use crate::fielding::{self, Fielder, Plan, Role, Scored};
+use crate::fielding::{self, Does, Fielder, Plan, Role, Scored};
 use crate::play::{Extra, Outcome, Played, RunOut, play_with};
 use crate::rand::Rng;
 use crate::running;
@@ -303,13 +303,36 @@ impl Innings {
     pub fn release(&mut self, release: Release, window: f32) -> Delivery {
         let (style, hand) = (self.style(), self.hand());
         let mut d = Delivery::released(&mut self.rng, style, release, window, hand);
-        d.field = self.set_field();
-        // They follow through to the side they bowl from.
-        for f in d.field.iter_mut().filter(|f| f.role == Role::Bowler) {
-            f.at.x = f.at.x.abs() * release.action.lane();
-            f.from.x = f.from.x.abs() * release.action.lane();
-        }
+        d.field = self.field_for(release.grip, release.action);
         d
+    }
+
+    /// The field that suits a ball a player holds with `grip`.
+    pub fn field_for(&self, grip: &Grip, action: Action) -> [Fielder; 11] {
+        self.field_against(Does::of(grip, action, self.hand()), action)
+    }
+
+    /// The field for a ball that `does` this.
+    pub fn field_against(&self, does: Does, action: Action) -> [Fielder; 11] {
+        let mut rng = self.field_chance(self.over());
+        let powerplay = self.powerplay();
+        let plan = Plan::against(self.bowler(), powerplay, does, &mut rng);
+        let mut field = fielding::set(&plan, self.hand(), powerplay, &self.wagon, None);
+        // They follow through to the side they bowl from.
+        for f in field.iter_mut().filter(|f| f.role == Role::Bowler) {
+            f.at.x = f.at.x.abs() * action.lane();
+            f.from = f.at;
+        }
+        field
+    }
+
+    fn powerplay(&self) -> bool {
+        self.over() < self.format.powerplay()
+    }
+
+    /// The most fielders who may be outside the ring for the next ball.
+    pub fn most_out(&self) -> usize {
+        fielding::most_out(self.powerplay())
     }
 
     /// The field for the next ball.
@@ -318,7 +341,7 @@ impl Innings {
         // Between balls of an over the field shifts a step; a new over, a
         // new bowler, and a new plan for them, but the strokes so far still
         // tell on it.
-        let powerplay = over < self.format.powerplay();
+        let powerplay = self.powerplay();
         let hand = self.hand();
         let same = self.last.filter(|f| f.over == over);
         let plan = same.map_or_else(|| self.plan(over, kind, powerplay), |f| f.plan);
@@ -334,11 +357,15 @@ impl Innings {
         at
     }
 
+    fn field_chance(&self, over: u8) -> Rng {
+        Rng::new(self.seed ^ FIELD.wrapping_mul(u64::from(over) + 2))
+    }
+
     /// The field for `over`, by chance of its own, so that what is bowled
     /// does not hang on it. No two overs running have the same.
     fn plan(&self, over: u8, kind: Bowler, powerplay: bool) -> Plan {
         let first = Rng::new(self.seed ^ FIELD).range(0.0, 12.0) as usize;
-        let mut rng = Rng::new(self.seed ^ FIELD.wrapping_mul(u64::from(over) + 2));
+        let mut rng = self.field_chance(over);
         Plan::drawn(kind, powerplay, first + usize::from(over), &mut rng)
     }
 
@@ -504,6 +531,27 @@ mod tests {
             assert_eq!(n, 2, "{}", style.name);
         }
         assert!(overs.windows(2).all(|w| w[0] != w[1]), "{overs:?}");
+    }
+
+    #[test]
+    fn each_way_of_holding_it_has_a_field_of_its_own() {
+        for style in &ATTACK {
+            for hand in [Hand::Right, Hand::Left] {
+                for arm in [Hand::Right, Hand::Left] {
+                    let level = Difficulty::Medium;
+                    let i = Innings::defending(Format::default(), level, hand, style, 8);
+                    let action = Action { arm, around: false };
+                    let does = |g: &Grip| Does::of(g, action, hand);
+                    for (k, a) in style.grips.iter().enumerate() {
+                        assert_eq!(i.field_for(a, action), i.field_against(does(a), action));
+                        for b in &style.grips[..k] {
+                            assert_ne!(does(a), does(b), "{} {}", a.name, b.name);
+                            assert_ne!(i.field_for(a, action), i.field_for(b, action));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use glam::{Vec2, Vec3};
 
 use crate::ball::Flight;
-use crate::delivery::Bowler;
+use crate::delivery::{Action, Bowler, Grip};
 use crate::ground::{self, PITCH, ROPE};
 use crate::rand::Rng;
 use crate::stance::Hand;
@@ -28,6 +28,9 @@ pub struct Fielder {
     /// Where they stood for the ball before: they walk across from it.
     pub from: Vec2,
     pub role: Role,
+    /// How fast they are jogging to another place, and how far they have.
+    pub going: Vec2,
+    pub gone: f32,
 }
 
 impl Fielder {
@@ -42,6 +45,8 @@ const fn fielder(name: &'static str, x: f32, z: f32, role: Role) -> Fielder {
         at: Vec2::new(x, z),
         from: Vec2::new(x, z),
         role,
+        going: Vec2::ZERO,
+        gone: 0.0,
     }
 }
 
@@ -167,6 +172,192 @@ const SPIN_LAYOUTS: [Layout; 3] = [
     },
 ];
 
+/// What a ball does to the batter, which a field is set for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Does {
+    /// Leaves the bat: edges, and drives on the off side.
+    Away,
+    /// Comes in at the pads: worked to leg.
+    Into,
+    /// Is hit too soon, high and straight.
+    Slower,
+    /// Climbs: pulled, and off the top edge.
+    Bounce,
+    /// Hurries on: played late and straight.
+    Skid,
+}
+
+impl Does {
+    pub const ALL: [Does; 5] = [
+        Does::Away,
+        Does::Into,
+        Does::Slower,
+        Does::Bounce,
+        Does::Skid,
+    ];
+
+    /// What a ball held with `grip` does to a `hand`ed batter.
+    pub fn of(grip: &Grip, action: Action, hand: Hand) -> Does {
+        // Swing is told by the batter, turn by the bowling arm.
+        let into = grip.swing + grip.turn * action.arm.side() * hand.side();
+        if grip.pace < 0.9 {
+            Does::Slower
+        } else if grip.pace > 1.02 {
+            Does::Skid
+        } else if grip.kick.1 >= 1.15 {
+            Does::Bounce
+        } else if into < 0.0 {
+            Does::Away
+        } else {
+            Does::Into
+        }
+    }
+
+    fn layout(self, bowler: Bowler) -> &'static Layout {
+        match (bowler, self) {
+            (Bowler::Pace, Does::Away) => &PACE_AWAY,
+            (Bowler::Pace, Does::Into) => &PACE_INTO,
+            (Bowler::Pace, Does::Slower) => &PACE_SLOWER,
+            (Bowler::Pace, Does::Bounce) => &PACE_BOUNCE,
+            (Bowler::Pace, Does::Skid) => &PACE_LAYOUTS[0],
+            (Bowler::Spin, Does::Away) => &SPIN_AWAY,
+            (Bowler::Spin, Does::Into) => &SPIN_INTO,
+            (Bowler::Spin, Does::Bounce) => &SPIN_BOUNCE,
+            (Bowler::Spin, Does::Slower | Does::Skid) => &SPIN_STRAIGHT,
+        }
+    }
+}
+
+// The fields for what a ball does. They are set for where a batter hits each,
+// as `examples/spell.rs fields` has it: square, and straight.
+
+/// Two slips and the off side packed.
+const PACE_AWAY: Layout = Layout {
+    slips: &[(-1.9, -13.6), (-3.5, -13.8)],
+    others: &[
+        (-20.0, -4.0),
+        (-22.0, 8.0),
+        (-15.0, 22.0),
+        (-5.0, 30.0),
+        (13.0, 25.0),
+        (50.0, -4.0),
+        (-50.0, 12.0),
+    ],
+    deep: (-30.0, -41.0),
+};
+
+/// The leg side packed, and tight straight.
+const PACE_INTO: Layout = Layout {
+    slips: &[(-1.9, -13.6)],
+    others: &[
+        (-21.0, 2.0),
+        (-14.0, 23.0),
+        (-5.0, 29.0),
+        (6.0, 29.0),
+        (17.0, 21.0),
+        (22.0, 6.0),
+        (50.0, 4.0),
+        (46.0, -22.0),
+    ],
+    deep: (-50.0, 16.0),
+};
+
+/// Men back straight, for one hit too soon.
+const PACE_SLOWER: Layout = Layout {
+    slips: &[(-1.9, -13.6)],
+    others: &[
+        (-20.0, -4.0),
+        (-21.0, 9.0),
+        (-14.0, 24.0),
+        (-4.0, 30.0),
+        (9.0, 28.0),
+        (20.0, 14.0),
+        (50.0, -2.0),
+        (-17.0, 61.0),
+    ],
+    deep: (-50.0, 12.0),
+};
+
+/// Out on the hook, and behind square on both sides.
+const PACE_BOUNCE: Layout = Layout {
+    slips: &[(-1.9, -13.6)],
+    others: &[
+        (-20.0, -6.0),
+        (-22.0, 7.0),
+        (-14.0, 24.0),
+        (-4.0, 30.0),
+        (11.0, 27.0),
+        (21.0, 8.0),
+        (50.0, 2.0),
+        (36.0, -36.0),
+    ],
+    deep: (-51.0, 6.0),
+};
+
+/// The off side packed, and one out for the sweep.
+const SPIN_AWAY: Layout = Layout {
+    slips: &[(-1.4, -2.4)],
+    others: &[
+        (-20.0, -4.0),
+        (-20.0, 10.0),
+        (-14.0, 24.0),
+        (-4.0, 30.0),
+        (9.0, 28.0),
+        (21.0, 12.0),
+        (-50.0, 10.0),
+        (48.0, -14.0),
+    ],
+    deep: (-17.0, 61.0),
+};
+
+/// The leg side packed.
+const SPIN_INTO: Layout = Layout {
+    slips: &[(-1.4, -2.4)],
+    others: &[
+        (-20.0, 3.0),
+        (-14.0, 23.0),
+        (-4.0, 30.0),
+        (7.0, 29.0),
+        (17.0, 22.0),
+        (23.0, 8.0),
+        (48.0, -14.0),
+        (40.0, 44.0),
+    ],
+    deep: (-17.0, 61.0),
+};
+
+/// Men out where one that climbs is skied.
+const SPIN_BOUNCE: Layout = Layout {
+    slips: &[(-1.4, -2.4)],
+    others: &[
+        (-20.0, -3.0),
+        (-20.0, 10.0),
+        (-13.0, 24.0),
+        (-4.0, 30.0),
+        (6.0, 30.0),
+        (17.0, 22.0),
+        (-50.0, 12.0),
+        (16.0, 62.0),
+    ],
+    deep: (48.0, -12.0),
+};
+
+/// Tight and straight, and one out for the sweep.
+const SPIN_STRAIGHT: Layout = Layout {
+    slips: &[(-1.4, -2.4)],
+    others: &[
+        (-20.0, 1.0),
+        (-14.0, 22.0),
+        (-4.0, 30.0),
+        (7.0, 29.0),
+        (18.0, 20.0),
+        (23.0, 6.0),
+        (48.0, -14.0),
+        (-48.0, 18.0),
+    ],
+    deep: (-15.0, 62.0),
+};
+
 /// How far round, in radians, and how much nearer or farther, as a share,
 /// a fielder is set from where the layout has them, at most.
 const ROUND_BY: f32 = 0.13;
@@ -193,17 +384,31 @@ impl Plan {
         })
     }
 
-    fn new(
+    /// The field for a ball that `does` this, drawn as `drawn` is.
+    pub fn against(bowler: Bowler, powerplay: bool, does: Does, rng: &mut Rng) -> Plan {
+        Plan::of(does.layout(bowler), bowler, powerplay, |_| {
+            Vec2::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0))
+        })
+    }
+
+    fn new(bowler: Bowler, powerplay: bool, nth: usize, off: impl FnMut(usize) -> Vec2) -> Plan {
+        let layouts: &[Layout] = match bowler {
+            Bowler::Pace => &PACE_LAYOUTS,
+            Bowler::Spin => &SPIN_LAYOUTS,
+        };
+        Plan::of(&layouts[nth % layouts.len()], bowler, powerplay, off)
+    }
+
+    fn of(
+        layout: &Layout,
         bowler: Bowler,
         powerplay: bool,
-        nth: usize,
         mut off: impl FnMut(usize) -> Vec2,
     ) -> Plan {
-        let (layouts, keeper, last): (&[Layout], _, _) = match bowler {
-            Bowler::Pace => (&PACE_LAYOUTS, KEEPER_BACK, BOWLER_QUICK),
-            Bowler::Spin => (&SPIN_LAYOUTS, KEEPER_UP, BOWLER_SLOW),
+        let (keeper, last) = match bowler {
+            Bowler::Pace => (KEEPER_BACK, BOWLER_QUICK),
+            Bowler::Spin => (KEEPER_UP, BOWLER_SLOW),
         };
-        let layout = &layouts[nth % layouts.len()];
         let mut out = [keeper; 11];
         out[10] = last;
         let slips = layout.slips.len();
@@ -232,7 +437,7 @@ impl Plan {
 }
 
 /// What a right-hander's fielder at `at` is called.
-fn place_name(at: Vec2) -> &'static str {
+pub(crate) fn place_name(at: Vec2) -> &'static str {
     let round = at.x.atan2(at.y).to_degrees();
     let deep = outside(at);
     let named = |names: &[(f32, &'static str, &'static str)]| {
@@ -263,7 +468,7 @@ fn place_name(at: Vec2) -> &'static str {
 }
 
 /// Whether a right-hander's fielder at `at` is outside the ring.
-fn outside(at: Vec2) -> bool {
+pub(crate) fn outside(at: Vec2) -> bool {
     !ground::in_ring(Vec3::new(at.x, 0.0, at.y))
 }
 
@@ -343,6 +548,11 @@ const STEP: f32 = 9.0;
 const OUT_AT_FIRST: usize = 2;
 const OUT_LATER: usize = 5;
 
+/// The most fielders who may be outside the ring.
+pub fn most_out(powerplay: bool) -> usize {
+    if powerplay { OUT_AT_FIRST } else { OUT_LATER }
+}
+
 /// The usual field for `bowler` to a `hand`ed batter in the powerplay, in
 /// the world.
 pub fn placings(bowler: Bowler, hand: Hand) -> [Fielder; 11] {
@@ -363,7 +573,7 @@ pub fn set(
     was: Option<&[Fielder; 11]>,
 ) -> [Fielder; 11] {
     let mirror = |p: Vec2| Vec2::new(p.x * hand.side(), p.y);
-    let most = if powerplay { OUT_AT_FIRST } else { OUT_LATER };
+    let most = most_out(powerplay);
     let weights: Vec<(f32, f32, bool)> = wagon
         .iter()
         .rev()

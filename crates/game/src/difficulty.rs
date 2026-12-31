@@ -180,9 +180,9 @@ impl Difficulty {
     /// win about six games in ten when easy and four or five when hard.
     pub fn defends(self, format: Format) -> u16 {
         let per_over = match self {
-            Difficulty::Easy => [10.5, 10.5, 10.4],
-            Difficulty::Medium => [11.5, 11.6, 11.8],
-            Difficulty::Hard => [13.0, 13.0, 13.4],
+            Difficulty::Easy => [10.0, 10.0, 9.9],
+            Difficulty::Medium => [11.0, 11.1, 11.0],
+            Difficulty::Hard => [12.0, 12.6, 12.2],
         };
         let k = Format::OVERS.iter().position(|&n| n >= format.overs);
         (per_over[k.unwrap_or(2)] * f32::from(format.overs)).round() as u16

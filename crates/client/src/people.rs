@@ -4,7 +4,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use glam::{Mat3, Quat, Vec3};
+use glam::{Mat3, Quat, Vec2, Vec3};
 use lightrender::figure::{
     self, Act, Acting, Character, Cut, Figure, Hands, Joint, Outfit, Paint, Pose, Reach,
 };
@@ -12,10 +12,11 @@ use lightrender::{Instance, Material, Placed, Shape, scene::along};
 
 use game::batter::Build;
 use game::delivery::{Bowler, Delivery, KEEPER_Z, RUNS_IN};
-use game::fielding::{Chase, Role};
+use game::fielding::{Chase, Fielder, Role};
 use game::ground::{PITCH, POPPING};
 use game::play::{Extra, Outcome, Played};
 use game::running::{Aim, End, Throw};
+use game::shift;
 use game::stance::{ACROSS_STEP, FORWARD_STEP, Hand, Stance};
 use game::umpire::Dismissal;
 
@@ -802,7 +803,8 @@ pub fn others(
                 _ if f.keeper() => keeper(k, at, delivery, played, t),
                 // Running in, bowling, following through.
                 Role::Bowler => self::bowler(delivery, t),
-                _ => walking_in(k, from, at, striker, t),
+                _ if f.going != Vec2::ZERO => jogging(k, f, striker, t),
+                _ => walking_in(k, f.gone, (from, at), striker, t),
             };
             match watched(t) {
                 Some((ball, turn)) => watching(fig, ball, turn),
@@ -1224,9 +1226,29 @@ fn between(a: Hands, b: Hands, u: f32) -> Hands {
 const MOVE_FROM: f32 = -3.2;
 const MOVE_TO: f32 = -1.8;
 
-/// A fielder going across from `from` to `at`, if the field moved, then
-/// walking in with the bowler, then set, crouched, hands ready.
-fn walking_in(n: usize, from: Vec3, at: Vec3, striker: Vec3, t: f32) -> Figure {
+/// The fielder `f` jogging to another place while the bowler waits or runs in.
+fn jogging(n: usize, f: &Fielder, striker: Vec3, t: f32) -> Figure {
+    let at = Vec3::new(f.at.x, 0.0, f.at.y);
+    let going = Vec3::new(f.going.x, 0.0, f.going.y);
+    let was = walking_in(n, f.gone, (at, at), striker, t);
+    let toward = (striker - at).normalize_or(Vec3::Z);
+    let velocity = going + toward * was.pose.speed;
+    let speed = velocity.length();
+    let turn = (facing_to(Vec3::ZERO, going) - was.yaw + PI).rem_euclid(2.0 * PI) - PI;
+    let mut now = was;
+    now.yaw += turn * smooth(going.length() / 2.0);
+    now.pose.speed = speed;
+    if speed > 0.6 {
+        now.pose.hands = Hands::default();
+    }
+    now
+}
+
+/// A fielder going across `from` one place to `at` another, if the field moved,
+/// then walking in with the bowler, then set, crouched, hands ready. They have
+/// jogged `gone` metres before.
+fn walking_in(n: usize, gone: f32, (from, at): (Vec3, Vec3), striker: Vec3, t: f32) -> Figure {
+    let jogged = gone * strides(shift::JOG);
     let toward = (striker - at).normalize_or(Vec3::Z);
     let back = toward * 2.2;
     let across = from.distance(at);
@@ -1253,7 +1275,7 @@ fn walking_in(n: usize, from: Vec3, at: Vec3, striker: Vec3, t: f32) -> Figure {
         feet,
         facing,
         Pose {
-            phase: (gone * strides(pace)).rem_euclid(1.0),
+            phase: (jogged + gone * strides(pace)).rem_euclid(1.0),
             speed,
             clock: t + n as f32,
             ..Pose::default()

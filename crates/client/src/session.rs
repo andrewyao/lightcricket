@@ -263,6 +263,8 @@ pub const CENTRE: f32 = 0.75;
 const PAUSE: f64 = 1.5;
 /// And before one the player has told to.
 const SETS_OFF: f32 = 0.3;
+/// Seconds before the ball is away that a fielder changing places must be there.
+const IN_PLACE: f32 = 0.5;
 /// Seconds before a press takes a card as it stands: one meant for what came
 /// before it is not.
 const WALKS_OUT: f64 = 0.5;
@@ -584,6 +586,12 @@ impl Session {
         self.at_the_mark() && self.innings.new_over()
     }
 
+    /// Sends the field across for the choices as they are now.
+    fn change_field(&mut self, now: f64) {
+        self.spell.shift_field(&self.innings);
+        self.wait(now);
+    }
+
     /// Has the bowler wait at `now`, as the choices stand.
     fn wait(&mut self, now: f64) {
         self.spell.stage = Stage::Mark;
@@ -719,6 +727,7 @@ impl Session {
         }
         self.before = self.innings.clone();
         if self.bowling() {
+            self.spell.next_field(&self.innings);
             self.wait(now);
         } else {
             self.delivery = self.innings.bowl();
@@ -921,24 +930,30 @@ impl Session {
         let let_go = matches!(self.spell.stage, Stage::LetGo(_));
         match input {
             Input::Nudge(left, up) if !let_go => self.spell.aim(-left, up),
-            Input::Grip(k) if !let_go => self.spell.hold(k),
+            Input::Grip(k) if !let_go => {
+                self.spell.hold(k);
+                if self.at_the_mark() {
+                    self.change_field(now);
+                }
+            }
             Input::Bowler(k) if self.choosing() => {
                 self.spell.change(k);
                 self.innings.choose(self.spell.style());
                 self.before = self.innings.clone();
-                self.wait(now);
+                self.change_field(now);
             }
             Input::Arm(arm) if self.choosing() => {
                 self.spell.action.arm = arm;
-                self.wait(now);
+                self.change_field(now);
             }
             Input::Around(around) if self.at_the_mark() => {
                 self.spell.action.around = around;
-                self.wait(now);
+                self.change_field(now);
             }
             Input::Bowl if self.at_the_mark() => {
                 self.hold_off(now);
-                self.spell.stage = Stage::RunUp;
+                let (_, run) = run_up(self.delivery.bowler);
+                self.spell.come_in(run + SETS_OFF - IN_PLACE);
             }
             Input::Bowl if self.spell.stage == Stage::RunUp => {
                 if let Some(late) = Spell::press(t) {
@@ -1163,6 +1178,9 @@ impl Session {
             Phase::Ball => {
                 if self.bowling() {
                     self.spell.tick(dt);
+                    if !matches!(self.spell.stage, Stage::LetGo(_)) {
+                        self.spell.stand(&mut self.delivery);
+                    }
                     if self.spell.stage == Stage::Mark {
                         return Vec::new();
                     }
@@ -1687,6 +1705,7 @@ fn swing_words(shot: Shot, hand: Hand) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use game::fielding::Fielder;
     use game::stance::FORWARD_RANGE;
 
     use super::*;
@@ -2850,6 +2869,47 @@ mod tests {
         assert_eq!(p.extra, Some(Extra::NoBall));
         assert_eq!(s.innings.balls, 0);
         assert!(s.innings.runs >= 1);
+    }
+
+    /// How many of the fielders of `s` are where its grip wants one.
+    fn in_place(s: &Session) -> usize {
+        let wants = s.innings.field_for(s.spell.grip(), s.spell.action);
+        let there = |f: &&Fielder| wants.iter().any(|w| w.at == f.at);
+        s.delivery.field.iter().filter(there).count()
+    }
+
+    #[test]
+    fn the_field_jogs_across_for_a_new_grip_if_there_is_time() {
+        let mut s = spell(5, &[]);
+        assert_eq!(in_place(&s), 11);
+        s.input(Input::Grip(2), 1.0);
+        assert!(in_place(&s) < 8, "no one is there at once");
+        let mut hurried = s.clone();
+        let mut now = 1.0;
+        let mut was = s.delivery.field;
+        while now < 20.0 {
+            now += 1.0 / 60.0;
+            s.tick(now);
+            for (f, w) in s.delivery.field.iter().zip(&was) {
+                assert!(f.at.distance(w.at) < 0.12, "{} jumps", f.name);
+            }
+            was = s.delivery.field;
+        }
+        assert_eq!(in_place(&s), 11, "with time they all are");
+        // Bowled at once, those far off stop short, and that is the field.
+        hurried.input(Input::Bowl, 1.0);
+        let green = hurried.release - f64::from(GREEN);
+        let mut now = 1.0;
+        while now < green {
+            now += 1.0 / 60.0;
+            hurried.tick(now);
+        }
+        let seen = hurried.delivery.field;
+        assert!((3..11).contains(&in_place(&hurried)));
+        assert!(seen.iter().all(|f| f.going == Vec2::ZERO));
+        hurried.input(Input::Bowl, green);
+        let played = hurried.played.as_ref().expect("bowled").delivery.field;
+        assert_eq!(played.map(|f| f.at), seen.map(|f| f.at));
     }
 
     #[test]

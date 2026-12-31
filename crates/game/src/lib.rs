@@ -13,6 +13,7 @@ pub mod play;
 pub mod rand;
 pub mod running;
 pub mod scorecard;
+pub mod shift;
 pub mod shot;
 pub mod stance;
 pub mod umpire;
