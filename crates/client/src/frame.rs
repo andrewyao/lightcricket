@@ -912,6 +912,7 @@ mod tests {
     fn the_batters_view_is_never_cut_away_from_until_the_runs_are_done() {
         art::installed();
         let mut ran = 0;
+        let mut most = [0.0f32; 2];
         for (seed, person) in (0..60).flat_map(|s| [(s, Person::First), (s, Person::Third)]) {
             let mut s = Session::new(seed);
             s.person = person;
@@ -939,6 +940,11 @@ mod tests {
                     let moved = was.eye.distance(view.eye);
                     let why = format!("{seed} {person:?} at {t:.2} of {:?}", p.outcome);
                     assert!(moved < 0.5, "{why}: jumps {moved}");
+                    let way = |v: &View| -v.view.row(2).truncate();
+                    let turned = way(&was).angle_between(way(&view)) * 60.0;
+                    let thrown = p.throw.is_some_and(|w| t > w.released);
+                    most[usize::from(thrown)] = most[usize::from(thrown)].max(turned);
+                    assert!(turned < 9.0, "{why}: turns {turned} a second");
                     let home = Vec3::new(view.eye.x, 0.0, view.eye.z.clamp(0.0, 20.2));
                     assert!(view.eye.distance(home) < 9.0, "{why}: at {}", view.eye);
                 }
@@ -948,6 +954,7 @@ mod tests {
             }
             ran += usize::from(!s.played.is_none_or(|p| p.legs.is_empty()));
         }
+        println!("turns at most {most:?} rad/s, before and after a throw");
         assert!(ran > 5, "{ran}");
     }
 
