@@ -41,7 +41,7 @@ const HAIRS: [[f32; 3]; 4] = [
 ];
 
 /// How thick arms and legs are, in loose clothes, and how broad the shoulders,
-/// next to the body as it was modelled, which is a bodybuilder's.
+/// next to the body as `scripts/loosen_clothes.py` leaves it.
 const LIMBS: f32 = 1.07;
 const SHOULDERS: f32 = 0.82;
 
@@ -83,8 +83,8 @@ fn padded(mut f: Figure) -> Figure {
     f.character = art::BATTER;
     // Modelled in its clothes, so hardly thinner than it was made, and
     // painted bare to the sleeve's hem.
-    f.paint.girth = [0.93; 2];
-    f.paint.shoulders = 0.9;
+    f.paint.girth = [0.9, 0.9];
+    f.paint.shoulders = 0.84;
     f.paint.cut = Cut {
         sleeve: -1.0,
         leg: 2.0,

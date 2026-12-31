@@ -13,6 +13,11 @@
   `scripts/bake_hands.py` then adds the umpire's hands, open and pointing,
   from his own skeleton at rest.
 
+  `scripts/loosen_clothes.py` then gives him an ordinary build, for the pack
+  has only a superhero's: a shirt that hangs straight, a slimmer neck and
+  arms, and looser trousers. Run it last, and once: it refuses a man it has
+  already done.
+
   The second body in it is the batter, in shirt, pads and helmet. His
   clothes and kit are Mint's Cricket Player Character, Cricket Helmet and
   Cricket Pads (<https://mint.gg/free-3d-models/collection/cricket>), CC0
