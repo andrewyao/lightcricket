@@ -28,8 +28,11 @@ final class PlayTests: XCTestCase {
         let over = app.staticTexts["Stumps"].firstMatch
         let deadline = Date(timeIntervalSinceNow: 400)
         while !over.exists, Date() < deadline {
-            if hit.exists, hit.isHittable { hit.tap() }
-            else if takeGuard.exists, takeGuard.isHittable { takeGuard.tap() }
+            // The pad goes when a batter is out, so it is looked at only once.
+            if let pad = try? hit.snapshot() {
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: pad.frame.midX, dy: pad.frame.midY)).tap()
+            } else if takeGuard.exists, takeGuard.isHittable { takeGuard.tap() }
         }
         XCTAssertTrue(over.exists, "the game ends")
         XCTAssertFalse(text("Best on").exists)

@@ -350,6 +350,7 @@ impl App {
         matches!(
             self.session.phase,
             Phase::Ball
+                | Phase::NextBatter { .. }
                 | Phase::Poses
                 | Phase::Calibrate { .. }
                 | Phase::Practice { .. }
@@ -1327,7 +1328,9 @@ fn listen(app: &Rc<RefCell<App>>) {
         }
         if on_stage(&e) {
             let mut app = a.borrow_mut();
-            if app.clock.paused() || !app.pausable() {
+            // The next batter is chosen on the card, not by a tap beside it.
+            let choosing = matches!(app.session.phase, Phase::NextBatter { .. });
+            if app.clock.paused() || !app.pausable() || choosing {
                 return;
             }
             if app.session.bowling() && app.session.phase == Phase::Ball {
@@ -2154,7 +2157,9 @@ fn hud(app: &mut App, now: f64) {
     put_html(app, "sides", sides);
     mark("data-job", "bat", job == Job::Bat);
     mark("data-job", "bowl", job == Job::Bowl);
-    if let Some(pad) = element("pad-hit") {
+    if let Some(pad) = element("pad-hit")
+        && pad.get_attribute("aria-label").as_deref() != Some(press)
+    {
         let _ = pad.set_attribute("aria-label", press);
     }
     put(app, "pad-word", press.to_owned());
@@ -2171,7 +2176,7 @@ fn hud(app: &mut App, now: f64) {
     }
     show("over", over);
     show("break", between);
-    show("next-batter", next);
+    show("next-batter", next && !paused);
     put_html(app, "batters", picks);
     mark("data-hand", "left", stands == Hand::Left);
     mark("data-hand", "right", stands == Hand::Right);
@@ -2189,7 +2194,10 @@ fn hud(app: &mut App, now: f64) {
     let clicks = matches!(batting, Batting::Click | Batting::Camera);
     // To run takes the place of to hit, once it is hit.
     let pads = clicks || bowling;
-    show("pad", pausable && !paused && !posing && pads && !done);
+    show(
+        "pad",
+        pausable && !paused && !posing && !next && pads && !done,
+    );
     // Not before a press means it.
     let runs = running.filter(|_| hit >= Some(KEYS_RUN));
     show("run", runs.is_some() && !paused);

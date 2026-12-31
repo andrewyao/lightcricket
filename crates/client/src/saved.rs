@@ -65,6 +65,9 @@ pub fn save(s: &Session, bests: &Bests) -> String {
     };
     let (bowler, _) = BOWLERS[s.spell.bowler];
     line.push_str(&format!(" bowler={bowler} arm={arm}"));
+    if s.spell.action.around {
+        line.push_str(" around=yes");
+    }
     if let Some(lag) = s.lag {
         line.push_str(&format!(" lag={:.0}", lag * 1000.0));
     }
@@ -96,6 +99,7 @@ fn choice(key: &str, value: &str) -> Option<Input> {
         ("players", "2") => Input::Players(Players::Two),
         ("job", "bowl") => Input::Job(Job::Bowl),
         ("bowler", _) => Input::Bowler(BOWLERS.iter().position(|b| b.0 == value)?),
+        ("around", "yes") => Input::Around(true),
         ("arm", "left") => Input::Arm(Hand::Left),
         ("arm", "right") => Input::Arm(Hand::Right),
         ("hand", "left") => Input::Hand(Hand::Left),
@@ -146,6 +150,7 @@ mod tests {
             Input::Job(Job::Bowl),
             Input::Bowler(4),
             Input::Arm(Hand::Left),
+            Input::Around(true),
         ] {
             s.input(i, 0.0);
         }
@@ -166,6 +171,7 @@ mod tests {
         assert_eq!(back.job(), Job::Bowl);
         assert_eq!(back.spell.bowler, 4);
         assert_eq!(back.spell.action.arm, Hand::Left);
+        assert!(back.spell.action.around);
         assert_eq!(found.get(Difficulty::Easy, 2), Some(31));
         assert_eq!(found.get(Difficulty::Hard, 5), Some(18));
         assert_eq!(found.get(Difficulty::Hard, 2), None);

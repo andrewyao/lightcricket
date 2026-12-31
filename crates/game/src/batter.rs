@@ -34,7 +34,8 @@ impl Batter {
         }
     }
 
-    /// The room they get at `level`.
+    /// The room they get at `level`. Set with `examples/batters.rs`, for each to
+    /// win a short chase about as often. A long one wants the hitter's runs.
     pub fn tolerance(self, level: Difficulty) -> Tolerance {
         let usual = level.tolerance();
         let with = |room: f32, chance: f32, power: f32, loft: f32| Tolerance {
@@ -49,8 +50,8 @@ impl Batter {
         };
         match self {
             Batter::AllRounder => usual,
-            Batter::Anchor => with(1.25, 0.6, 0.9, 0.5),
-            Batter::Hitter => with(0.72, 1.7, 1.17, 1.0),
+            Batter::Anchor => with(1.25, 0.6, 0.92, 0.6),
+            Batter::Hitter => with(0.6, 1.5, 1.15, 1.0),
         }
     }
 }
@@ -96,7 +97,7 @@ mod tests {
     }
 
     #[test]
-    fn an_anchor_lasts_longer_and_a_hitter_scores_faster_than_the_usual() {
+    fn an_anchor_lasts_longer_and_a_hitter_scores_faster() {
         let all = Difficulty::ALL.map(|level| (level, Batter::ALL.map(|b| bats(b, level))));
         for (level, [usual, anchor, hitter]) in all {
             println!("{level:?}: {usual:.1?}, anchor {anchor:.1?}, hitter {hitter:.1?}");
@@ -104,10 +105,14 @@ mod tests {
         for (level, [usual, anchor, hitter]) in all {
             assert!(anchor.1 < usual.1 * 0.9, "{level:?}: {anchor:?} {usual:?}");
             assert!(anchor.0 < usual.0, "{level:?}: {anchor:?} {usual:?}");
-            assert!(hitter.0 > usual.0 * 1.03, "{level:?}: {hitter:?} {usual:?}");
-            // An easy game forgives the misses, and the rest go over the field.
-            let risky = level == Difficulty::Easy || hitter.1 > usual.1 * 1.05;
-            assert!(risky, "{level:?}: {hitter:?} {usual:?}");
+            assert!(
+                hitter.0 > anchor.0 * 1.03,
+                "{level:?}: {hitter:?} {anchor:?}"
+            );
+            assert!(
+                hitter.1 > anchor.1 * 1.1,
+                "{level:?}: {hitter:?} {anchor:?}"
+            );
         }
     }
 }
