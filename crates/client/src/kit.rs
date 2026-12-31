@@ -119,12 +119,21 @@ pub fn bat(pose: &BatPose) -> Vec<Instance> {
             Material::Plain,
         )
         .with_surface(surface::WILLOW),
-        // The spine down the back.
+        // The back swells toward the toe, to a spine down its middle.
         oriented(
             Shape::Rounded,
-            at((SHOULDER + TOE) / 2.0 + 0.03, 0.025),
+            at((SHOULDER + TOE) / 2.0 + 0.04, 0.016),
             f,
-            Vec3::new(0.055, TOE - SHOULDER - 0.14, 0.03),
+            Vec3::new(0.088, TOE - SHOULDER - 0.12, 0.034),
+            WILLOW,
+            Material::Plain,
+        )
+        .with_surface(surface::WILLOW),
+        oriented(
+            Shape::Rounded,
+            at((SHOULDER + TOE) / 2.0 + 0.03, 0.026),
+            f,
+            Vec3::new(0.046, TOE - SHOULDER - 0.1, 0.036),
             WILLOW,
             Material::Plain,
         )
@@ -141,9 +150,10 @@ pub fn bat(pose: &BatPose) -> Vec<Instance> {
         .with_surface(surface::DECAL),
         oriented(
             Shape::Rounded,
-            at(TOE - 0.007, 0.0),
+            // Over the end of the wood, not level with it.
+            at(TOE - 0.004, 0.0),
             f,
-            Vec3::new(0.108, 0.014, 0.041),
+            Vec3::new(0.11, 0.016, 0.043),
             NAVY,
             Material::Plain,
         ),

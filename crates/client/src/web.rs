@@ -1844,6 +1844,8 @@ fn hud(app: &mut App, now: f64) {
         app.awake = awake;
         native::tell(if awake { "awake" } else { "idle" });
     }
+    // Nothing more to do with this ball but run.
+    let done = hit.is_some() || s.banner(now).is_some();
     // Long enough after the press to see how it was timed.
     let timed = hit.is_none_or(|since| since < 0.9) && s.banner(now).is_none();
     meter(s.hint(now).filter(|_| timed));
@@ -1876,10 +1878,7 @@ fn hud(app: &mut App, now: f64) {
     show("practice", practice && !paused);
     let clicks = matches!(batting, Batting::Click | Batting::Camera);
     // To run takes the place of to hit, once it is hit.
-    show(
-        "pad",
-        pausable && !paused && !posing && clicks && hit.is_none(),
-    );
+    show("pad", pausable && !paused && !posing && clicks && !done);
     show("run", running.is_some() && !paused);
     if let Some(r) = running {
         put_html(app, "run-words", run_words(r));
@@ -1889,10 +1888,7 @@ fn hud(app: &mut App, now: f64) {
             let _ = e.class_list().toggle_with_force("no", r.refused);
         }
     }
-    show(
-        "nudges",
-        matches!(phase, Phase::Ball) && !paused && hit.is_none(),
-    );
+    show("nudges", matches!(phase, Phase::Ball) && !paused && !done);
     show(
         "drag",
         matches!(coach, Some(Coach::Drag | Coach::Flick)) && !paused,

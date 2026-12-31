@@ -392,7 +392,7 @@ pub fn umpire(played: &Played, t: f32, aspect: f32) -> Option<View> {
             at + Vec3::new(1.9, 1.6, -2.2),
             // Low in the picture, for the hand to be clear of the words, and
             // lower on a phone on its side, where they are bigger.
-            at + Vec3::Y * if aspect > 2.0 { 2.5 } else { 2.0 },
+            at + Vec3::Y * if aspect > 2.0 { 2.3 } else { 2.0 },
             aspect,
             54.0,
         )

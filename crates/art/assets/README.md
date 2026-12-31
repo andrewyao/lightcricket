@@ -10,6 +10,9 @@
       --bodies 1 --halve 1 --clips Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Sprint_Loop,Jump_Loop
   ```
 
+  `scripts/bake_hands.py` then adds the umpire's hands, open and pointing,
+  from his own skeleton at rest.
+
   The second body in it is the batter, in shirt, pads and helmet. His
   clothes and kit are Mint's Cricket Player Character, Cricket Helmet and
   Cricket Pads (<https://mint.gg/free-3d-models/collection/cricket>), CC0

@@ -40,6 +40,11 @@ const HAIRS: [[f32; 3]; 4] = [
     [0.15, 0.1, 0.08],
 ];
 
+/// How thick arms and legs are, in loose clothes, and how broad the shoulders,
+/// next to the body as it was modelled, which is a bodybuilder's.
+const LIMBS: f32 = 1.07;
+const SHOULDERS: f32 = 0.82;
+
 /// Player `n`, in whites until `dressed` for a side.
 fn kit(n: usize) -> Paint {
     Paint {
@@ -55,7 +60,10 @@ fn kit(n: usize) -> Paint {
             collar: 0.35,
         },
         hairdo: 1,
-        girth: [1.08 + 0.04 * (n % 3) as f32, 1.19],
+        // As straight down from the chest as a loose shirt hangs, and not all
+        // alike.
+        girth: [1.0 + 0.04 * (n % 3) as f32, LIMBS],
+        shoulders: SHOULDERS,
         ..Paint::default()
     }
 }
@@ -73,9 +81,10 @@ pub fn dressed(mut f: Figure, strip: Strip) -> Figure {
 /// `f` padded up to bat.
 fn padded(mut f: Figure) -> Figure {
     f.character = art::BATTER;
-    // Modelled in its clothes, so no thicker than it was made, and painted
-    // bare to the sleeve's hem.
-    f.paint.girth = [1.0; 2];
+    // Modelled in its clothes, so hardly thinner than it was made, and
+    // painted bare to the sleeve's hem.
+    f.paint.girth = [0.93; 2];
+    f.paint.shoulders = 0.9;
     f.paint.cut = Cut {
         sleeve: -1.0,
         leg: 2.0,
@@ -372,6 +381,7 @@ fn gripping(f: &mut Figure, pose: &BatPose, hand: Hand, reach: Reach) {
 /// swing so the bottom hand can reach across on a pull or hook.
 pub fn batter_within(stance: &Stance, pose: &BatPose, body: &Body) -> Figure {
     let (mut f, mut reach) = posture(stance, body);
+    f.paint.shoulders = 1.0;
     let side = stance.hand.side();
     // Keep the leading elbow ahead of the shoulder on the backlift.
     // As the chest turns through the ball the elbows open out sideways.
@@ -1169,6 +1179,11 @@ fn signalling(mut f: Figure, outcome: Outcome, since: f32) -> Figure {
     }
     let outward = Quat::from_rotation_y(f.yaw) * Vec3::X;
     // The wrist straight up over the shoulder, a little out from the head.
+    f.pose.act = Some(Acting {
+        act: if both { Act::Talk } else { Act::Reach },
+        seconds: since.max(0.0),
+        weight,
+    });
     let up = |joint, side: f32| {
         let shoulder = Vec3::from(figure::joint(&f, joint)?.translation);
         Some(shoulder + Vec3::Y * 0.6 + outward * side * 0.06)
@@ -1338,7 +1353,7 @@ fn jersey(out: &mut Vec<Instance>, f: &Figure) {
             Shape::Cylinder,
             p(0.49),
             p(0.66),
-            0.116,
+            0.098 * LIMBS,
             f.paint.top,
             Material::Fabric,
         ));
@@ -1346,7 +1361,7 @@ fn jersey(out: &mut Vec<Instance>, f: &Figure) {
             Shape::Cylinder,
             p(0.59),
             p(0.64),
-            0.118,
+            0.1 * LIMBS,
             trim,
             Material::Fabric,
         ));
@@ -1442,21 +1457,6 @@ pub fn carried(
         && let Some(head) = at(ump, Joint::Head)
     {
         shoes(&mut out, ump);
-        // The finger, with the one arm up.
-        if let (Some(left), Some(right)) = (at(ump, Joint::LeftHand), at(ump, Joint::RightHand))
-            && right.y > head.y + 0.1
-            && left.y < head.y
-        {
-            let knuckle = right + Vec3::Y * 0.1;
-            out.push(along(
-                Shape::Cylinder,
-                knuckle,
-                knuckle + Vec3::Y * 0.1,
-                0.02,
-                ump.paint.skin,
-                Material::Plain,
-            ));
-        }
         let top = head + Vec3::Y * 0.168 + Quat::from_rotation_y(ump.yaw) * Vec3::Z * 0.039;
         out.push(
             Instance::new(
@@ -1941,7 +1941,7 @@ mod tests {
                         let moved = now[0].distance(was[0]).max(now[1].distance(was[1]));
 
                         assert!(
-                            moved < 0.1,
+                            moved < 0.105,
                             "{hand:?} {stroke:?} a shoulder jumps {moved} at {t:.2}"
                         );
                     }

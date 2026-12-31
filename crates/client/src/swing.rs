@@ -27,16 +27,17 @@ const fn key(grip: [f32; 3], along: [f32; 3]) -> Key {
 }
 
 /// Waiting for the ball: the hands at the waist, the bat already up and
-/// back, its blade over middle stump.
-pub const GUARD_GRIP: Vec3 = Vec3::new(-0.098, 1.02, 0.841);
-pub const GUARD_ALONG: Vec3 = Vec3::new(0.1, 0.53, -0.84);
+/// back from middle stump, its toe a little out to the off side, clear of the
+/// body.
+pub const GUARD_GRIP: Vec3 = Vec3::new(-0.06, 1.02, 0.841);
+pub const GUARD_ALONG: Vec3 = Vec3::new(-0.14, 0.53, -0.84);
 const GUARD: Key = Key {
     grip: GUARD_GRIP,
     along: GUARD_ALONG,
 };
-/// The way a raised bat's face looks, near enough: down at the turf, the
-/// ridged back up, as when a bat is lifted straight back from the ball.
-const RAISED_FACE: Vec3 = Vec3::NEG_Y;
+/// The way a raised bat's face looks, near enough: open to the off side, as
+/// the wrists cock, so that from behind it is the ridged back that shows.
+const RAISED_FACE: Vec3 = Vec3::new(-0.8, -0.36, 0.42);
 
 /// Seconds the bat takes to come down from ready to the ball, given time.
 const DOWNSWING: f32 = 0.4;
@@ -46,7 +47,7 @@ const MIDDLE: f32 = 0.6;
 
 /// Ready to strike: the bat lifted behind, as the bowler gathers to
 /// bowl, so a press only brings it down.
-const READY: Key = key([-0.09, 1.19, 0.95], [0.1, 0.68, -0.73]);
+const READY: Key = key([-0.06, 1.19, 0.95], [-0.14, 0.68, -0.73]);
 /// Seconds before the release the lift begins, and ends.
 const LIFT: (f32, f32) = (-0.9, -0.3);
 
@@ -782,17 +783,23 @@ mod tests {
     }
 
     #[test]
-    fn the_bat_waits_up_over_middle_stump_then_lifts_ready_by_the_release() {
+    fn the_bat_waits_up_and_a_little_out_from_middle_stump_then_lifts() {
         for hand in [Hand::Right, Hand::Left] {
             let stance = Stance::new(hand);
             let early = bat(&stance, None, None, Backlift::Timed, -2.0);
             let [grip, toe] = [0.0, TOE].map(|u| early.grip + early.along * u);
             assert!(toe.y > grip.y + 0.35, "up: {toe}");
-            assert!(toe.x.abs() < 0.03, "over middle stump: {toe}");
+            // Hands by middle stump, the toe a little to off of it.
+            let off = |p: Vec3| -p.x * hand.side();
+            assert!(off(grip).abs() < 0.1, "by middle stump: {grip}");
+            assert!(
+                (0.08..0.2).contains(&(off(toe) - off(grip))),
+                "{grip} {toe}"
+            );
             assert!(toe.z < grip.z, "not out toward the bowler: {toe}");
             let ready = bat(&stance, None, None, Backlift::Timed, 0.0);
-            let toe = ready.grip + ready.along * TOE;
-            assert!(toe.x.abs() < 0.03, "and still, when ready: {toe}");
+            let out = -ready.along.x * TOE * hand.side();
+            assert!((0.08..0.2).contains(&out), "and still, when ready: {out}");
             assert!(ready.along.y > 0.5, "raised behind by the release");
             assert!(ready.grip.y > early.grip.y + 0.1);
         }
@@ -902,17 +909,18 @@ mod tests {
     }
 
     #[test]
-    fn a_raised_bat_waits_with_its_face_to_the_ground() {
+    fn a_raised_bat_shows_its_back_to_whoever_is_behind() {
         for hand in [Hand::Right, Hand::Left] {
             let stance = Stance::new(hand);
             for (waits, from) in [(&OUTSIDE, -3.5), (&WITHIN, LIFT.1)] {
                 let mut t = from;
                 while t < 0.6 {
                     let (bat, _) = played(waits, &stance, None, None, Backlift::Timed, t);
-                    let down = Vec3::NEG_Y.reject_from(bat.along);
-                    let off = apart(bat.face, down);
-                    assert!(off < 3.0, "{hand:?} {off} from down at {t}");
-                    assert!(bat.face.y < -0.7, "{hand:?} {} at {t}", bat.face);
+                    // From the camera behind, a little above.
+                    let seen = bat.face.dot(Vec3::new(0.0, 0.4, -0.9));
+                    assert!(seen < -0.1, "{hand:?} {} at {t}", bat.face);
+                    let off = -bat.face.x * hand.side();
+                    assert!(off > 0.6, "{hand:?} {} at {t}", bat.face);
                     t += 0.05;
                 }
             }
@@ -920,7 +928,7 @@ mod tests {
     }
 
     #[test]
-    fn the_face_turns_smoothly_to_meet_the_ball_and_back_to_the_ground() {
+    fn the_face_turns_smoothly_to_meet_the_ball_and_back() {
         for hand in [Hand::Right, Hand::Left] {
             let stance = Stance::new(hand);
             for (waits, stroke) in [&OUTSIDE, &WITHIN]
