@@ -19,6 +19,10 @@ const REMEMBERS: usize = 6;
 /// and along.
 const ALIKE: Vec2 = Vec2::new(0.25, 1.0);
 
+/// How often it is waiting for a ball it wholly foresaw, and meets it to the
+/// moment.
+const NAILED: f32 = 0.3;
+
 /// What a level of batter does with the ball it sees.
 #[derive(Copy, Clone, Debug, PartialEq)]
 struct Skill {
@@ -87,14 +91,16 @@ impl Bot {
         // Drawn every time, so that one ball does not change the luck of the next.
         let off = normal(&mut self.rng) * skill.jitter * (1.3 - 0.75 * foreseen);
         let soft = self.rng.chance(skill.blocks);
+        let waiting = self.rng.chance(NAILED * foreseen);
         let (at, _) = shot::ideal(&d.flight, stance)?;
         // It swings for the pace it expects: early at a slower ball.
         let late = d.flight.crossing(1.0, 0.0)? * (expected - 1.0);
+        let guess = off - late * skill.fooled * (1.0 - foreseen);
         Some(Shot {
             key: Key::Any,
-            soft,
+            soft: soft && !waiting,
             how: Manner::FULL,
-            pressed: at + off - late * skill.fooled * (1.0 - foreseen),
+            pressed: at + if waiting { 0.0 } else { guess },
         })
     }
 
@@ -121,17 +127,13 @@ impl Bot {
             .filter(|(g, _)| g.name == grip.name)
             .count();
         let near = |p: &Vec2| ((*p - at) / ALIKE).length() < 1.0;
-        let alike = self
-            .seen
-            .iter()
-            .filter(|(g, p)| g.name == grip.name && near(p))
-            .count();
+        let alike = self.seen.iter().filter(|(_, p)| near(p)).count();
         let share = |k: usize| k as f32 / REMEMBERS as f32;
         if self.seen.len() == REMEMBERS {
             self.seen.pop_front();
         }
         self.seen.push_back((grip, at));
-        (expected, 0.35 * share(same) + 0.65 * share(alike))
+        (expected, 0.4 * share(same) + 0.6 * share(alike))
     }
 
     /// A new bowler: nothing seen of them yet.

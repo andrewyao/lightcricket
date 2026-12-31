@@ -172,8 +172,23 @@ const STRAY_MORE: Vec2 = Vec2::new(0.07, 0.2);
 const STRAY_MOST: f32 = 3.0;
 /// The full toss that goes furthest would land this far behind the stumps.
 const FURTHEST: f32 = -2.5;
-/// The shortest ball pitches here.
-const SHORTEST: f32 = 13.0;
+/// The shortest ball a bowler pitches. A spinner's any shorter would only sit
+/// up and turn past everything.
+fn shortest(bowler: Bowler) -> f32 {
+    match bowler {
+        Bowler::Pace => 13.0,
+        Bowler::Spin => 8.0,
+    }
+}
+
+/// Where a `bowler` may aim: the most either side of the middle stump, and the
+/// fullest and the shortest.
+pub fn aims(bowler: Bowler) -> (f32, [f32; 2]) {
+    match bowler {
+        Bowler::Pace => (0.8, [0.6, 11.0]),
+        Bowler::Spin => (0.8, [0.6, 7.0]),
+    }
+}
 
 /// How often the bowler oversteps, at the right moment and at the latest.
 const OVERSTEPS: (f32, f32) = (0.02, 0.3);
@@ -188,13 +203,13 @@ impl Release {
     }
 
     /// Where it lands, for a bowler whose level forgives `window` seconds.
-    fn lands(&self, rng: &mut Rng, window: f32) -> Vec2 {
+    fn lands(&self, rng: &mut Rng, bowler: Bowler, window: f32) -> Vec2 {
         let miss = self.late.unwrap_or(LATEST).min(LATEST) / window;
         let short = (miss * SHORT_BY).clamp(-MOST_FURTHER, MOST_SHORT);
         let stray = STRAY + STRAY_MORE * miss.abs().min(STRAY_MOST);
         let off = Vec2::new(normal(rng), normal(rng)) * stray;
         let at = self.spot + Vec2::Y * short + off;
-        Vec2::new(at.x, at.y.clamp(FURTHEST, SHORTEST))
+        Vec2::new(at.x, at.y.clamp(FURTHEST, shortest(bowler)))
     }
 }
 
@@ -599,7 +614,7 @@ impl Delivery {
     ) -> Delivery {
         let Release { grip, action, .. } = release;
         let bowler = style.kind;
-        let bounce = release.lands(rng, window);
+        let bounce = release.lands(rng, bowler, window);
         let kmh = rng.range(style.kmh.0, style.kmh.1) * grip.pace;
         let swing = rng.range(0.8, 1.2) * grip.swing * hand.side();
         let turn = rng.range(0.8, 1.2) * grip.turn * action.arm.side() + normal(rng) * grip.seam;

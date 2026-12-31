@@ -230,11 +230,17 @@ pub struct Spec {
 
 /// Where each of `Spec::lengths` pitches, metres from the striker.
 const PITCHED_AT: [f32; 4] = [1.0, 2.6, 5.0, 8.5];
+/// One that would pitch nearer than this has not bounced when it meets the
+/// bat: a full toss, as good to hit as a full ball.
+const UNBOUNCED: f32 = 0.6;
 
 impl Spec {
     /// The share of its power the stroke finds off a ball `pitched`
     /// metres from the striker.
     pub fn suits_length(&self, pitched: f32) -> f32 {
+        if pitched < UNBOUNCED {
+            return self.lengths[1];
+        }
         let k = PITCHED_AT.iter().filter(|&&z| z <= pitched).count();
         match k {
             0 => self.lengths[0],

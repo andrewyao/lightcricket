@@ -165,9 +165,17 @@ impl Difficulty {
         }
     }
 
-    /// The runs a player who bowls has to defend in `format`.
+    /// What the other side chases in `format` against a player who bowls: set
+    /// with `examples/spell.rs`, for one who mixes it up and lets go on time to
+    /// win about six games in ten when easy and four or five when hard.
     pub fn defends(self, format: Format) -> u16 {
-        self.flipped().target(format)
+        let per_over = match self {
+            Difficulty::Easy => [10.5, 10.5, 10.4],
+            Difficulty::Medium => [11.5, 11.6, 11.8],
+            Difficulty::Hard => [13.0, 13.0, 13.4],
+        };
+        let k = Format::OVERS.iter().position(|&n| n >= format.overs);
+        (per_over[k.unwrap_or(2)] * f32::from(format.overs)).round() as u16
     }
 
     pub fn name(self) -> &'static str {
