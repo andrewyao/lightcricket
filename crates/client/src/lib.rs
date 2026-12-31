@@ -10,6 +10,7 @@ pub mod fixture;
 pub mod frame;
 pub mod kit;
 pub mod map;
+mod motion;
 pub mod nation;
 #[cfg(target_arch = "wasm32")]
 pub mod native;

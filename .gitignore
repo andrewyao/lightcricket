@@ -7,3 +7,4 @@ dist/
 scripts/demo/node_modules/
 # What finds the player in the camera, from scripts/fetch-vision.sh.
 crates/client/vision/
+*.blend1

@@ -58,10 +58,10 @@ final class PlayTests: XCTestCase {
         snap("6 paused")
     }
 
-    func testFieldTapsChooseASide() {
+    func testTheHitButtonHitsToTheSideItIsTapped() {
         continueAfterFailure = false
         open()
-        let left = ["On drive", "Pull", "Hook", "Sweep"]
+        let left = ["On drive", "Flick", "Pull", "Hook", "Sweep"]
         let right = ["Off drive", "Cover drive", "Square drive", "Square cut"]
         app.buttons["1 Player"].firstMatch.tap()
         for (level, x) in [("Medium", 0.25), ("Hard", 0.75)] {
@@ -72,14 +72,15 @@ final class PlayTests: XCTestCase {
             let pause = app.buttons["Pause"].firstMatch
             XCTAssertTrue(pause.waitForExistence(timeout: 10))
             XCTAssertTrue(pause.isHittable)
-            XCTAssertTrue(app.buttons["Hit"].firstMatch.isHittable)
+            let hit = app.buttons["Hit"].firstMatch
+            XCTAssertTrue(hit.isHittable)
 
-            // Tap the field above the buttons through the run-up until a swing registers.
-            let field = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.45))
+            // Tap through the run-up until a swing registers.
+            let side = hit.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
             let shot = app.staticTexts.matching(NSPredicate(
-                format: "label CONTAINS ', ' AND NOT label CONTAINS 'km/h'")).firstMatch
+                format: "label MATCHES %@", "(\((left + right + ["Straight drive"]).joined(separator: "|"))), .*")).firstMatch
             let deadline = Date(timeIntervalSinceNow: 20)
-            while !shot.exists, Date() < deadline { field.tap() }
+            while !shot.exists, Date() < deadline { side.tap() }
             XCTAssertTrue(shot.exists)
             let strokes = x < 0.5 ? left : right
             let caption = shot.label

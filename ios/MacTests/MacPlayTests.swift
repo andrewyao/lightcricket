@@ -102,17 +102,18 @@ final class MacPlayTests: XCTestCase {
         XCTAssertEqual(quit, true, "the menu bar can quit")
     }
 
-    /// One button is enough: where it clicks is the way it hits.
-    func testClicksHitToTheirOwnHalf() async throws {
-        let left = ["On drive", "Pull", "Hook", "Sweep"]
+    /// The left button hits left and the right one right.
+    func testEachButtonHitsItsOwnWayWhereverItIsPressed() async throws {
+        let left = ["On drive", "Flick", "Pull", "Hook", "Sweep"]
         let right = ["Off drive", "Cover drive", "Square drive", "Square cut", "Cut"]
-        for (across, second, way) in [(0.3, false, left), (0.7, false, right), (0.3, true, right)] {
+        for (across, second, way) in [(0.3, false, left), (0.7, false, left), (0.3, true, right)] {
             try await reload()
             try await level("medium")
             try await startPlay()
             // A straight drive can come from either side, so bat on until
             // one goes to a side.
             var shot = "Straight drive"
+            var leftHanded = false
             while shot.contains("Straight drive") {
                 try await until("the marker is on the green") {
                     if try await self.js("!!document.querySelector('#replay-tag:not(.hidden), #paused:not(.hidden), #next-batter:not(.hidden)')") { self.press(.space) }
@@ -122,14 +123,17 @@ final class MacPlayTests: XCTestCase {
                             && parseFloat(document.getElementById('meter-mark').style.top) > 71
                         """)
                 }
+                leftHanded = try await text("facing").contains("Left")
                 click(across: across, second: second)
                 try await until("a shot is played") {
                     shot = try await self.text("caption")
                     return shot.contains(", ") && !shot.contains("km/h")
                 }
-                print("SAVED shot", across, second ? "second button" : "main button", shot)
+                print("SAVED shot", across, second ? "second button" : "main button", leftHanded ? "left-hander" : "right-hander", shot)
             }
-            XCTAssertTrue(way.contains { shot.localizedCaseInsensitiveContains($0) }, "\(across), \(second): \(shot)")
+            // A left-hander's sides are the other way round.
+            let way = leftHanded ? (way == left ? right : left) : way
+            XCTAssertTrue(way.contains { shot.localizedCaseInsensitiveContains($0) }, "\(across), \(second), left-hander \(leftHanded): \(shot)")
         }
         try await reload()
         try await level("easy")

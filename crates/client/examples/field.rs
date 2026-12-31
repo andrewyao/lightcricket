@@ -1,6 +1,6 @@
 //! Strips of frames of what the field does, headless, one PNG for each: a throw
-//! from close by, the umpire's four, a run made safely, and a batter run out at
-//! each end.
+//! from close by, the bowler's action, the keeper taking one, the umpire's
+//! four, a run made safely, and a batter run out at each end.
 //!
 //! cargo run --release -p client --example field -- target/field
 
@@ -122,6 +122,23 @@ fn main() {
             let view = lens(at + eye * 5.5 + Vec3::Y * 0.4, at, aspect, 36.0);
             let name = format!("throw-{n}-{side}");
             strip(&name, &ball, throw.released - 0.65, 0.09, 12, &|_| view);
+        }
+    }
+
+    let ball = balls(0).next().expect("a ball is bowled");
+    let at = people::bowler(&ball.0.delivery, 0.0).feet.with_y(1.15);
+    for (side, eye) in [("side", Vec3::X), ("front", Vec3::NEG_Z)] {
+        let view = lens(at + eye * 7.0, at, aspect, 36.0);
+        strip(&format!("bowl-{side}"), &ball, -0.5, 0.075, 12, &|_| view);
+    }
+
+    let left = balls(0).find(|(p, _)| p.bat.is_none() && p.outcome == Outcome::Dot);
+    if let Some(ball) = left {
+        let keeper = ball.0.delivery.field[0].at;
+        let at = Vec3::new(keeper.x, 0.9, keeper.y);
+        for (side, eye) in [("side", Vec3::X), ("front", Vec3::Z)] {
+            let view = lens(at + eye * 7.0, at, aspect, 36.0);
+            strip(&format!("keeper-{side}"), &ball, 0.0, 0.12, 12, &|_| view);
         }
     }
 
