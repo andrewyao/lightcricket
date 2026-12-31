@@ -1,13 +1,13 @@
 //! The batter's eyes, and the broadcast cameras the replay cuts between.
 
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::FRAC_PI_2;
 
 use glam::camera::rh::proj::directx;
 use glam::{Quat, Vec2, Vec3};
 use lightrender::View;
 use lightrender::camera::NEAR;
 
-use game::ground::MID;
+use game::ground::{self, MID};
 use game::play::Played;
 use game::stance::Stance;
 
@@ -38,8 +38,6 @@ pub struct Eyes {
 
 /// The batter's field of view, degrees.
 const EYES_FOV: f32 = 58.0;
-/// And once a ball they hit is far away.
-const EYES_FAR_FOV: f32 = 30.0;
 /// The furthest the batter looks down, radians below level: enough to
 /// see the bat meet the ball low in the picture.
 const LOOK_DOWN: f32 = 0.96;
@@ -92,12 +90,10 @@ impl Eyes {
     }
 
     /// Through the batter's eyes, `moved` from where they are in the
-    /// stance as the body strides, crouches and leans. `closer`, from 0 to 1,
-    /// is how far they have fixed on a ball a long way off.
-    pub fn view(&self, stance: &Stance, moved: Vec3, closer: f32, aspect: f32) -> View {
+    /// stance as the body strides, crouches and leans.
+    pub fn view(&self, stance: &Stance, moved: Vec3, aspect: f32) -> View {
         let eye = stance.eyes() + moved;
-        let fov = EYES_FOV + (EYES_FAR_FOV - EYES_FOV) * closer;
-        lens(eye, eye + self.direction(), aspect, fov)
+        lens(eye, eye + self.direction(), aspect, EYES_FOV)
     }
 }
 
@@ -208,9 +204,9 @@ pub fn at(cuts: &[Cut], mut r: f32) -> Option<(Cut, f32)> {
     None
 }
 
-/// What `angle` sees with the ball at `ball`, keeping `still` or not as
-/// `from_behind` does.
-pub fn replay(angle: Angle, played: &Played, ball: Vec3, still: bool, aspect: f32) -> View {
+/// What `angle` sees at `t` with the ball at `ball`, keeping `still` or not
+/// as `from_behind` does.
+pub fn replay(angle: Angle, played: &Played, t: f32, ball: Vec3, still: bool, aspect: f32) -> View {
     let side = played.stance.hand.side();
     match angle {
         Angle::Broadcast => lens(
@@ -232,7 +228,10 @@ pub fn replay(angle: Angle, played: &Played, ball: Vec3, still: bool, aspect: f3
                 fov.to_degrees().max(22.0),
             )
         }
-        Angle::Chase => Shot::of(played).view(1.0, ball, still, aspect),
+        Angle::Chase => match with_the_ball(played, t, ball, aspect) {
+            Some(view) if !still => view,
+            _ => Shot::of(played).view(1.0, ball, aspect),
+        },
     }
 }
 
@@ -268,19 +267,50 @@ const AFTER_DOWN: f32 = 0.14;
 const AFTER_TAKES: f32 = 0.45;
 const AFTER_SWING: f32 = 0.1;
 const AFTER_ROUND: f32 = 0.45;
-/// Its field of view once the ball is far away, degrees.
-const AFTER_FAR_FOV: f32 = 24.0;
 /// Where a viewer who asks for less motion is cut to it, in seconds after
 /// contact.
 pub const AFTER_CUT: f32 = 0.35;
-/// How far off a ball starts to be looked at more closely, and is watched as
-/// closely as can be, in metres.
-const CLOSER: (f32, f32) = (22.0, 62.0);
 
-/// How much more closely a ball at `ball`, off the bat, is watched, 0 to 1.
-pub fn closer(ball: Vec3) -> f32 {
-    let far = Vec2::new(ball.x, ball.z).length();
-    smooth((far - CLOSER.0) / (CLOSER.1 - CLOSER.0))
+/// How far behind a ball out of the infield its camera follows, and how high
+/// over the turf, with this share of the ball's own height added.
+const WITH_BACK: f32 = 14.0;
+const WITH_UP: f32 = 6.0;
+const WITH_RISE: f32 = 0.7;
+const WITH_FOV: f32 = 40.0;
+/// It stays this far inside the rope.
+const WITH_INSIDE: f32 = 5.0;
+/// And is steadied over this long either side of a bounce, in seconds.
+const WITH_STEADY: f32 = 0.25;
+
+/// When the ball `played` hit leaves the inner field, if it does: as far from
+/// the striker as the ring is square of them. The ring itself runs on past
+/// the bowler, where a ball is a speck before it is out of it.
+pub fn leaves_the_infield(played: &Played) -> Option<f32> {
+    let path = &played.path;
+    let from = ((played.bat? - path.start) / game::ball::DT).ceil() as usize;
+    (from..path.samples.len())
+        .find(|&i| path.samples[i].with_y(0.0).length() > ground::RING)
+        .map(|i| path.time(i))
+}
+
+/// Behind and above the ball `played` hit, now at `ball`, going the way it
+/// was hit: from the moment it leaves the infield.
+pub fn with_the_ball(played: &Played, t: f32, ball: Vec3, aspect: f32) -> Option<View> {
+    let left = leaves_the_infield(played).filter(|&left| t >= left)?;
+    let flat = |p: Vec3| p.with_y(0.0);
+    let path = &played.path;
+    let way = flat(path.at(left) - path.at(played.bat?)).normalize_or(Vec3::Z);
+    const STEPS: i32 = 6;
+    let steady = (-STEPS..=STEPS)
+        .map(|i| path.at((t + WITH_STEADY * i as f32 / STEPS as f32).max(left)))
+        .sum::<Vec3>()
+        / (2 * STEPS + 1) as f32;
+    let mid = Vec3::new(0.0, 0.0, MID);
+    let off = flat(steady) - way * WITH_BACK - mid;
+    let eye = mid
+        + off.clamp_length_max(ground::ROPE - WITH_INSIDE)
+        + Vec3::Y * (WITH_UP + WITH_RISE * steady.y);
+    Some(lens(eye, ball, aspect, WITH_FOV))
 }
 
 impl Shot {
@@ -299,9 +329,8 @@ impl Shot {
         AFTER_TAKES + AFTER_SWING * way + AFTER_ROUND * (way - FRAC_PI_2).max(0.0)
     }
 
-    /// `u` of the way, 0 to 1, from the view the ball was faced in. Unless it
-    /// is to keep `still`, it looks in on a ball far away.
-    fn view(&self, u: f32, ball: Vec3, still: bool, aspect: f32) -> View {
+    /// `u` of the way, 0 to 1, from the view the ball was faced in.
+    fn view(&self, u: f32, ball: Vec3, aspect: f32) -> View {
         let half = 0.5 * BEHIND_FOV.to_radians();
         let wide = 2.0 * (half.tan() * aspect).atan();
         // The batter and the ball this far apart, seen from the batter's side.
@@ -318,12 +347,9 @@ impl Shot {
         let there = Vec2::new((round + self.way) / 2.0, -AFTER_DOWN);
         let faced = angles(BEHIND_LOOKS - BEHIND);
         let mut look = faced + (there - faced) * u;
-        let closer = if still { 0.0 } else { closer(ball) * u };
-        let mut to = angles(ball - eye);
-        to.x = look.x + (to.x - look.x + PI).rem_euclid(2.0 * PI) - PI;
-        look += (to - look) * closer;
+        let to = angles(ball - eye);
         // A ball hit high stays under the top of the picture.
-        let fov = BEHIND_FOV + (AFTER_FAR_FOV - BEHIND_FOV) * closer;
+        let fov = BEHIND_FOV;
         look.y = look
             .y
             .max((to.y - 0.36 * fov.to_radians()) * u + look.y * (1.0 - u));
@@ -334,8 +360,8 @@ impl Shot {
 
 /// From behind the batter in play: still while the ball comes, so that it is
 /// always judged from the same place, then drawing back to show where it was
-/// hit. With `still`, for a viewer who asks for less motion, it cuts there
-/// instead.
+/// hit, and going with it once it is out of the infield. With `still`, for a
+/// viewer who asks for less motion, it cuts to the view of both and stays.
 pub fn from_behind(hit: Option<(&Played, f32)>, ball: Vec3, still: bool, aspect: f32) -> View {
     let ahead = (BEHIND_LOOKS - BEHIND).normalize();
     let faced = lens(BEHIND, BEHIND + ahead, aspect, BEHIND_FOV);
@@ -347,10 +373,12 @@ pub fn from_behind(hit: Option<(&Played, f32)>, ball: Vec3, still: bool, aspect:
         return if since < AFTER_CUT {
             faced
         } else {
-            shot.view(1.0, ball, true, aspect)
+            shot.view(1.0, ball, aspect)
         };
     }
-    shot.view(smooth(since / shot.takes()), ball, false, aspect)
+    let t = played.bat.unwrap_or(0.0) + since;
+    with_the_ball(played, t, ball, aspect)
+        .unwrap_or_else(|| shot.view(smooth(since / shot.takes()), ball, aspect))
 }
 
 fn smooth(x: f32) -> f32 {
@@ -389,7 +417,7 @@ mod tests {
                 let turned = previous.angle_between(eyes.look);
                 assert!(turned < 9.0 / 60.0, "{turned}");
             }
-            let view = eyes.view(&stance, Vec3::ZERO, 0.0, 16.0 / 9.0);
+            let view = eyes.view(&stance, Vec3::ZERO, 16.0 / 9.0);
             let [u, v] = view.project(ball, [1280, 720]).unwrap();
             assert!(eyes.look.x > 0.0 && (0.0..1280.0).contains(&u) && (0.0..720.0).contains(&v));
         }
@@ -458,6 +486,8 @@ mod tests {
                 let bat = p.bat.unwrap();
                 let batter = p.stance.feet() + Vec3::Y * 1.2;
                 let takes = Shot::of(&p).takes();
+                let cut = leaves_the_infield(&p).unwrap_or(f32::INFINITY);
+                let gone = |s: f32| bat + s >= cut;
                 for still in [false, true] {
                     let mut was: Option<View> = None;
                     let end = (p.dead - bat + 0.5).min(8.0);
@@ -467,26 +497,62 @@ mod tests {
                         let view = from_behind(Some((&p, s)), ball, still, aspect);
                         let way = |v: &View| -v.view.row(2).truncate();
                         let why = format!("{size:?} still={still} {:?} at {s:.2}", p.outcome);
-                        if s > takes {
+                        if s > takes || (gone(s) && !still) {
                             assert!(sees(&view, ball, size), "{why}: no ball at {ball}");
                         }
-                        // Both, until the ball is too far off to see so wide.
-                        if s < takes || still || closer(ball) < 0.05 {
-                            assert!(sees(&view, batter, size), "{why}: no batter");
+                        // Both, until the camera goes with the ball. It
+                        // looks up from the batter to one hit high.
+                        if (!gone(s) || still) && (s < takes || ball.y < 6.0) {
+                            assert!(sees(&view, batter, size), "{why}: no batter, ball {ball}");
                         }
+                        if !still && gone(s) {
+                            let out = ground::from_centre(view.eye);
+                            assert!(
+                                out < ground::ROPE && view.eye.y > 2.0,
+                                "{why}: {}",
+                                view.eye
+                            );
+                        }
+                        // One cut, as the ball leaves the infield.
+                        let cuts = gone(s) && !gone((i - 1) as f32 / 60.0);
                         if let Some(was) = was
                             && !still
+                            && !cuts
                         {
                             let turned = way(&was).angle_between(way(&view));
                             assert!(turned < 4.0 / 60.0, "{why}: turns {turned}");
                             let moved = was.eye.distance(view.eye);
-                            assert!(moved < 0.45, "{why}: moves {moved}");
+                            // With the ball it goes as fast as the ball.
+                            let most = if gone(s) { 0.9 } else { 0.45 };
+                            assert!(moved < most, "{why}: moves {moved}");
                         }
                         was = Some(view);
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_ball_looks_smaller_the_further_it_goes_until_the_cut() {
+        let mut far = 0;
+        for p in hits() {
+            let bat = p.bat.unwrap();
+            let takes = Shot::of(&p).takes();
+            let until = leaves_the_infield(&p).unwrap_or(p.dead).min(p.dead) - bat - 0.02;
+            // As it shows: its size over how deep in the picture it is.
+            let size = |s: f32| {
+                let ball = p.path.at(bat + s);
+                let view = from_behind(Some((&p, s)), ball, false, 1.6);
+                1.0 / ball.distance(view.eye)
+            };
+            if until < takes + 0.3 || p.path.vel(bat + 0.1).z < 0.0 {
+                continue;
+            }
+            far += 1;
+            assert!(size(until) < size(takes), "{:?}", p.outcome);
+        }
+        assert!(far > 20, "{far}");
     }
 
     #[test]
@@ -552,6 +618,7 @@ mod tests {
                     let view = replay(
                         cut.angle,
                         &played,
+                        at,
                         played.path.at(at),
                         false,
                         size[0] as f32 / size[1] as f32,

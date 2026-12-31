@@ -16,7 +16,7 @@ use game::difficulty::Difficulty;
 use game::innings::{Format, Innings};
 use game::play::Outcome;
 use game::rand::{Rng, normal};
-use game::shot::{Contact, Key, Manner, Shot, ideal, late_window};
+use game::shot::{Contact, Key, Manner, Shot, Stroke, ideal, ideal_on, late_window};
 use game::stance::{Hand, Stance};
 use game::umpire::Dismissal;
 
@@ -26,6 +26,9 @@ const JITTER: f32 = 0.07;
 const REACTION: f32 = 0.3;
 /// Off the bat, landing farther than this is in the air.
 const AERIAL: f32 = 12.0;
+
+/// Closer to straight than this, in radians, a hit is on neither side.
+const STRAIGHT: f32 = 0.2;
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -279,6 +282,58 @@ fn main() {
         scores[scores.len() / 2],
         scores[scores.len() * 7 / 10],
     );
+    sides(difficulty, balls / 3, jitter);
     let line: Vec<String> = strokes.iter().map(|(k, c)| format!("{k} {c}")).collect();
     println!("strokes: {}", line.join(", "));
+}
+
+/// How evenly the ball goes left and right: for the game's own pick of the
+/// stroke, from steps across, then for each side's key.
+fn sides(difficulty: Difficulty, balls: usize, jitter: f32) {
+    println!("to the left and right, of hits not back past the bowler:");
+    for (name, key, across) in [
+        ("any, stepped left", Key::Any, 0.3),
+        ("any", Key::Any, 0.0),
+        ("any, stepped right", Key::Any, -0.3),
+        ("left key", Key::Left, 0.0),
+        ("right key", Key::Right, 0.0),
+    ] {
+        let mut stance = Stance::new(Hand::Right);
+        stance.stand(across, 0.0);
+        let mut rng = Rng::new(17);
+        let mut inn = Innings::new(difficulty, Hand::Right, 3);
+        let (mut left, mut right, mut middled, mut pulls, mut runs, mut outs) = (0, 0, 0, 0, 0, 0);
+        for n in 0..balls {
+            if n % 60 == 0 {
+                inn = Innings::new(difficulty, Hand::Right, 500 + n as u64);
+            }
+            let d = inn.bowl();
+            let shot = ideal_on(&d.flight, &stance, Some(key)).map(|(at, _)| Shot {
+                how: Manner::FULL,
+                key,
+                soft: false,
+                pressed: at + normal(&mut rng) * jitter,
+            });
+            let p = inn.play(&d, stance, shot);
+            runs += u32::from(p.outcome.runs());
+            outs += u32::from(matches!(p.outcome, Outcome::Out(_)));
+            let Some(s) = p.stroked else { continue };
+            pulls += u32::from(matches!(s.stroke, Stroke::Pull | Stroke::Hook));
+            let Some(hit) = s.hit else { continue };
+            middled += u32::from(matches!(hit.contact, Contact::Middled { .. }));
+            let way = hit.vel.x.atan2(hit.vel.z);
+            left += u32::from(way > STRAIGHT);
+            right += u32::from(way < -STRAIGHT);
+        }
+        let pc = |n: u32, of: u32| 100.0 * n as f32 / of.max(1) as f32;
+        let n = balls as u32;
+        println!(
+            "  {name:20} left {:3.0}%  middled {:3.0}%  pulled {:4.1}%  {:5.2} an over  out {:4.1}%",
+            pc(left, left + right),
+            pc(middled, n),
+            pc(pulls, n),
+            6.0 * pc(runs, n) / 100.0,
+            pc(outs, n),
+        );
+    }
 }

@@ -54,6 +54,15 @@ pub fn seats(out: f32, y: f32) -> Option<f32> {
         .or_else(|| tier(STANDS, TIER_LIFT, TIER_DEPTH, TIER_RISE))
 }
 
+/// The ring marked on the grass: this far from the nearest point of the
+/// pitch, stumps to stumps.
+pub const RING: f32 = 27.432;
+
+/// Whether `p` is over the ground inside the ring.
+pub fn in_ring(p: Vec3) -> bool {
+    Vec2::new(p.x, p.z - p.z.clamp(0.0, PITCH)).length() <= RING
+}
+
 /// The middle of the ground on the ground plane (x, z).
 pub const CENTRE: Vec2 = Vec2::new(0.0, MID);
 

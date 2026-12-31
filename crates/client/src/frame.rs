@@ -377,6 +377,11 @@ pub fn build(
                     scene(ground, &m, seconds),
                 );
             }
+            if let Some((p, _)) = hit.filter(|_| !session.still)
+                && let Some(view) = camera::with_the_ball(p, t, seen(&m), aspect)
+            {
+                return (view, scene(ground, &m, seconds));
+            }
             match hit {
                 // For less motion the head stays down, then is up at once.
                 Some((_, since)) if session.still => {
@@ -386,12 +391,8 @@ pub fn build(
                 }
                 _ => track(&mut session.eyes, &m, dt),
             }
-            let closer = match hit {
-                Some(_) if !session.still => camera::closer(seen(&m)),
-                _ => 0.0,
-            };
             (
-                session.eyes.view(&stance, head_moved(&m), closer, aspect),
+                session.eyes.view(&stance, head_moved(&m), aspect),
                 scene(ground, &m, seconds),
             )
         }
@@ -424,7 +425,7 @@ pub fn build(
             );
             s.env = Some(env);
             (
-                camera::replay(cut.angle, p, seen(&m), session.still, aspect),
+                camera::replay(cut.angle, p, t, seen(&m), session.still, aspect),
                 s,
             )
         }
@@ -580,7 +581,7 @@ mod tests {
                     assert_ne!(watching(&m).1, Focus::Shot);
                 } else if m.t > bat + 0.45 {
                     // Check the rendered view, including its limits on turning.
-                    let view = eyes.view(&stance, head_moved(&m), 0.0, 16.0 / 9.0);
+                    let view = eyes.view(&stance, head_moved(&m), 16.0 / 9.0);
                     let [x, y] = view.project(p.path.at(m.t), [1280, 720]).unwrap();
                     let off = (x - 640.0).hypot(y - 360.0);
                     assert!(off < 240.0, "{hand:?} {stroke:?} {off}");

@@ -467,7 +467,7 @@ mod tests {
             let views = [
                 (
                     Person::First,
-                    Eyes::new().view(&s.stance, Vec3::ZERO, 0.0, aspect),
+                    Eyes::new().view(&s.stance, Vec3::ZERO, aspect),
                 ),
                 (
                     Person::Third,
