@@ -136,8 +136,8 @@ pub const ATTACK: [Style; 5] = [
         seam: 0.3,
         turn: 0.0,
         turn_away: 0.0,
-        lengths: [0.1, 0.2, 0.45, 0.15, 0.1],
-        lines: [0.2, 0.5, 0.2, 0.1],
+        lengths: [0.1, 0.2, 0.4, 0.2, 0.1],
+        lines: [0.18, 0.42, 0.28, 0.12],
         slower: 0.05,
     },
     Style {
@@ -149,8 +149,8 @@ pub const ATTACK: [Style; 5] = [
         seam: 0.15,
         turn: 0.0,
         turn_away: 0.0,
-        lengths: [0.12, 0.38, 0.35, 0.12, 0.03],
-        lines: [0.15, 0.45, 0.25, 0.15],
+        lengths: [0.12, 0.35, 0.34, 0.16, 0.03],
+        lines: [0.14, 0.41, 0.29, 0.16],
         slower: 0.1,
     },
     Style {
@@ -162,8 +162,8 @@ pub const ATTACK: [Style; 5] = [
         seam: 0.6,
         turn: 0.0,
         turn_away: 0.0,
-        lengths: [0.08, 0.15, 0.55, 0.17, 0.05],
-        lines: [0.15, 0.55, 0.2, 0.1],
+        lengths: [0.08, 0.15, 0.5, 0.22, 0.05],
+        lines: [0.12, 0.43, 0.3, 0.15],
         slower: 0.1,
     },
     Style {
@@ -176,7 +176,7 @@ pub const ATTACK: [Style; 5] = [
         turn: 0.8,
         turn_away: 0.1,
         lengths: [0.03, 0.35, 0.5, 0.12, 0.0],
-        lines: [0.1, 0.45, 0.3, 0.15],
+        lines: [0.22, 0.52, 0.19, 0.07],
         slower: 0.0,
     },
     Style {
@@ -189,7 +189,7 @@ pub const ATTACK: [Style; 5] = [
         turn: 1.1,
         turn_away: 0.75,
         lengths: [0.05, 0.3, 0.4, 0.25, 0.0],
-        lines: [0.15, 0.35, 0.3, 0.2],
+        lines: [0.25, 0.44, 0.22, 0.09],
         slower: 0.0,
     },
 ];
@@ -213,11 +213,13 @@ const LENGTHS: [Length; 5] = [
 ];
 const LINES: [Line; 4] = [Line::WideOff, Line::Off, Line::Middle, Line::Leg];
 
-/// A bad ball: a half-volley, short and wide, or on the pads.
-const LOOSE: [(Length, Line, f32); 3] = [
-    (Length::Full, Line::Off, 0.45),
-    (Length::Short, Line::WideOff, 0.3),
-    (Length::Full, Line::Leg, 0.25),
+/// A bad ball: a half-volley, short and wide, short and straight, or on the
+/// pads.
+const LOOSE: [(Length, Line, f32); 4] = [
+    (Length::Full, Line::Off, 0.32),
+    (Length::Short, Line::WideOff, 0.2),
+    (Length::Short, Line::Middle, 0.35),
+    (Length::Full, Line::Leg, 0.13),
 ];
 
 impl Delivery {

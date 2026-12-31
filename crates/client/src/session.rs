@@ -1440,7 +1440,7 @@ mod tests {
             (0.2, 0.35, 0.0, true),
             (0.0, 0.5, 0.0, false),
         ] {
-            let mut s = Session::new(5);
+            let mut s = Session::new(7);
             s.hears_after(word);
             s.input(Input::Batting(Batting::Phone), 0.0);
             s.input(Input::Lag(Some(0.0)), 0.0);
@@ -1580,7 +1580,7 @@ mod tests {
     #[test]
     fn a_phone_swing_settles_until_the_ball_is_away() {
         for (delay, lofts) in [(0.2, true), (0.5, false)] {
-            let mut s = Session::new(5);
+            let mut s = Session::new(4);
             s.input(Input::Batting(Batting::Phone), 0.0);
             s.input(Input::Lag(Some(0.0)), 0.0);
             s.input(Input::Go, 0.0);

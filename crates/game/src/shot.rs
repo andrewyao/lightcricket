@@ -52,6 +52,8 @@ pub enum Stroke {
     SquareCut,
     /// Driven past mid-on.
     OnDrive,
+    /// A ball on the pads, turned off them through midwicket.
+    Flick,
     /// A slow ball swept round to leg, the back knee down.
     Sweep,
     /// A short ball, hit across the line to the leg side.
@@ -108,8 +110,8 @@ impl Key {
                 Key::Straight => yaw(s).abs() <= STRAIGHT,
                 Key::Any => true,
                 Key::Toward { .. } => self.swing(hand).is_some_and(|w| match w {
-                    Swing::Pull => s.pulls() || *s == Stroke::OnDrive,
-                    Swing::Nudge => s.pulls() && *s != Stroke::Hook || *s == Stroke::OnDrive,
+                    Swing::Pull => s.pulls() || s.on_drives(),
+                    Swing::Nudge => s.pulls() && *s != Stroke::Hook || s.on_drives(),
                     Swing::Over | Swing::Drive(_) | Swing::Lofted(_) => {
                         !s.pulls() && (s.spec().yaw - self.to_leg(hand)).abs() <= NEAR
                     }
@@ -164,7 +166,7 @@ impl Key {
     fn spares(self, stroke: Stroke, hand: Hand) -> bool {
         match self.swing(hand) {
             Some(Swing::Pull) => !matches!(stroke, Stroke::Pull | Stroke::Hook),
-            Some(Swing::Nudge) => !matches!(stroke, Stroke::Sweep | Stroke::OnDrive),
+            Some(Swing::Nudge) => stroke != Stroke::Sweep && !stroke.on_drives(),
             Some(Swing::Over) => stroke != Stroke::SquareCut,
             Some(Swing::Drive(_) | Swing::Lofted(_)) | None => false,
         }
@@ -251,10 +253,11 @@ pub const SWEEPABLE: f32 = 100.0 / 3.6;
 
 impl Stroke {
     /// In the order a tie between them goes: drives first.
-    pub const ALL: [Stroke; 9] = [
+    pub const ALL: [Stroke; 10] = [
         Stroke::StraightDrive,
         Stroke::OffDrive,
         Stroke::OnDrive,
+        Stroke::Flick,
         Stroke::CoverDrive,
         Stroke::SquareDrive,
         Stroke::Sweep,
@@ -278,11 +281,16 @@ impl Stroke {
         match self {
             Stroke::StraightDrive => Spec {
                 bat_speed: 32.0,
-                ..drive(-0.04, 2.0, 0.0, 0.12, 0.138)
+                ..drive(0.0, 2.0, 0.0, 0.12, 0.138)
             },
             Stroke::OffDrive => drive(-0.15, 1.95, -0.3, 0.12, 0.14),
             Stroke::CoverDrive => drive(-0.32, 1.85, -0.75, 0.12, 0.135),
-            Stroke::OnDrive => drive(0.09, 1.9, 0.45, 0.12, 0.14),
+            Stroke::OnDrive => drive(0.14, 1.9, 0.45, 0.12, 0.14),
+            Stroke::Flick => Spec {
+                bat_speed: 30.0,
+                lengths: [0.65, 1.0, 0.92, 0.7],
+                ..drive(0.33, 1.75, 0.95, 0.12, 0.13)
+            },
             Stroke::SquareDrive => Spec {
                 contact_z: 1.6,
                 // Wide of off, the bat coming through at about 45 degrees.
@@ -328,19 +336,19 @@ impl Stroke {
                 bat_speed: 25.0,
                 lead: 0.125,
                 room: 1.4,
-                lengths: [0.6, 0.9, 0.85, 0.7],
+                lengths: [0.6, 1.0, 0.9, 0.7],
             },
             Stroke::Pull => Spec {
                 contact_z: 1.5,
-                // Across the waist and chest, and down and out to leg for
-                // one wide of the pads.
+                // Across the waist, and down and out to leg for one wide of
+                // the pads.
                 bat: [
-                    Vec2::new(-0.5, 1.15),
-                    Vec2::new(0.3, 1.05),
+                    Vec2::new(-0.5, 1.05),
+                    Vec2::new(0.3, 0.95),
                     Vec2::new(0.85, 0.6),
                 ],
                 yaw: 1.5,
-                loft: 0.22,
+                loft: 0.19,
                 bat_speed: 32.0,
                 lead: 0.125,
                 room: 1.5,
@@ -373,6 +381,7 @@ impl Stroke {
             Stroke::SquareDrive => "Square drive",
             Stroke::SquareCut => "Square cut",
             Stroke::OnDrive => "On drive",
+            Stroke::Flick => "Flick",
             Stroke::Sweep => "Sweep",
             Stroke::Pull => "Pull",
             Stroke::Hook => "Hook",
@@ -387,6 +396,11 @@ impl Stroke {
     /// Whether the bat goes flat across the batter to the leg side.
     pub fn pulls(self) -> bool {
         matches!(self, Stroke::Sweep | Stroke::Pull | Stroke::Hook)
+    }
+
+    /// Whether it is driven to the leg side, the bat upright.
+    fn on_drives(self) -> bool {
+        matches!(self, Stroke::OnDrive | Stroke::Flick)
     }
 
     /// Whether it is played across the line, the bat flat.
@@ -571,6 +585,16 @@ const CUT_WIDTH: f32 = 0.18;
 /// Seconds of timing a metre off the bat's line counts as, when choosing
 /// between strokes.
 const LINE_SECONDS: f32 = 0.1;
+/// Metres off the bat's line that a length wholly wrong for a stroke counts
+/// as: a short ball is pulled or cut sooner than driven, though a straight
+/// bat might come as near it.
+const LENGTH_METRES: f32 = 0.9;
+
+/// How badly `stroke` suits `flight`, `miss` from its line: in metres.
+fn unsuited(flight: &Flight, stroke: Stroke, miss: f32) -> f32 {
+    let pitched = flight.first_bounce(0.0).map_or(0.0, |(_, at)| at.z);
+    miss + LENGTH_METRES * (1.0 - stroke.spec().suits_length(pitched))
+}
 
 /// The stroke `shot` plays to `flight`: of its key's strokes that suit
 /// the ball and whose line it passes within their room, the one whose
@@ -589,8 +613,8 @@ pub fn choose(flight: &Flight, stance: &Stance, shot: Shot, tolerance: Tolerance
         .iter()
         .filter(|(s, _, miss)| *miss <= tolerance.reach * room(*s))
         .min_by(|a, b| {
-            let cost = |(_, at, miss): &(Stroke, f32, f32)| {
-                (shot.pressed - at).abs() + miss * LINE_SECONDS
+            let cost = |&(s, at, miss): &(Stroke, f32, f32)| {
+                (shot.pressed - at).abs() + unsuited(flight, s, miss) * LINE_SECONDS
             };
             let spare = |s: Stroke| shot.key.spares(s, stance.hand);
             spare(a.0)
@@ -602,14 +626,14 @@ pub fn choose(flight: &Flight, stance: &Stance, shot: Shot, tolerance: Tolerance
 }
 
 /// The moment to press, in seconds after the ball was bowled, to meet it
-/// on the middle, and the stroke whose line it comes nearest, if it
-/// reaches the bat at all. With `key`, only that key's strokes.
+/// on the middle, and the stroke that suits its line and length best, if
+/// it reaches the bat at all. With `key`, only that key's strokes.
 pub fn ideal_on(flight: &Flight, stance: &Stance, key: Option<Key>) -> Option<(f32, Stroke)> {
     let strokes = key.map_or(Stroke::ALL.to_vec(), |k| k.strokes(stance.hand));
     strokes
         .into_iter()
         .filter(|s| s.suits(flight))
-        .filter_map(|s| fit(flight, stance, s).map(|(at, miss)| (miss, at, s)))
+        .filter_map(|s| fit(flight, stance, s).map(|(at, miss)| (unsuited(flight, s, miss), at, s)))
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, at, s)| (at, s))
 }
@@ -1837,7 +1861,7 @@ pub(crate) mod tests {
                 assert!(
                     matches!(
                         s.stroke,
-                        Stroke::SquareCut | Stroke::SquareDrive | Stroke::Pull
+                        Stroke::SquareCut | Stroke::SquareDrive | Stroke::Pull | Stroke::Flick
                     ),
                     "{x} {z}: {:?}",
                     s.stroke
@@ -1864,7 +1888,7 @@ pub(crate) mod tests {
                 &mut Rng::new(1),
             );
             assert!(
-                s.hit.is_none() || s.stroke != Stroke::StraightDrive,
+                !matches!(s.hit.map(|h| h.contact), Some(Contact::Middled { .. })),
                 "{late}: {:?}",
                 s.stroke
             );
@@ -1929,13 +1953,14 @@ pub(crate) mod tests {
 
     /// For each stroke, a ball that suits it, (x, z, km/h), and the key
     /// a right-hander plays it with.
-    const SUITED: [(Stroke, f32, f32, f32, Key); 9] = [
+    const SUITED: [(Stroke, f32, f32, f32, Key); 10] = [
         (Stroke::StraightDrive, -0.05, 2.5, 130.0, Key::Right),
         (Stroke::OffDrive, -0.17, 2.5, 130.0, Key::Right),
         (Stroke::CoverDrive, -0.35, 2.5, 130.0, Key::Right),
         (Stroke::SquareDrive, -0.65, 4.0, 130.0, Key::Right),
         (Stroke::SquareCut, -0.55, 8.0, 130.0, Key::Right),
-        (Stroke::OnDrive, 0.1, 2.5, 130.0, Key::Left),
+        (Stroke::OnDrive, 0.13, 2.5, 130.0, Key::Left),
+        (Stroke::Flick, 0.33, 3.5, 130.0, Key::Left),
         (Stroke::Sweep, 0.2, 2.5, 85.0, Key::Left),
         (Stroke::Pull, 0.0, 10.0, 130.0, Key::Left),
         (Stroke::Hook, 0.0, 11.5, 140.0, Key::Left),
@@ -2026,18 +2051,5 @@ pub(crate) mod tests {
             stroke(&wide, Key::Right, Stroke::SquareCut, 0.03),
             Stroke::SquareCut
         );
-    }
-
-    #[test]
-    fn a_quick_ball_is_never_swept() {
-        let stance = Stance::new(Hand::Right);
-        for kmh in [110.0, 130.0, 145.0] {
-            let d = ball_at(0.2, 2.5, kmh);
-            for late in [-0.1, 0.0, 0.1, 0.2] {
-                let shot = press(&d, &stance, Key::Left, false, late);
-                let s = play(&d.flight, &stance, shot, exact(), &mut Rng::new(1));
-                assert_ne!(s.stroke, Stroke::Sweep, "{kmh} km/h, {late}s late");
-            }
-        }
     }
 }

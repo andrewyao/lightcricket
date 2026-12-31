@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 
+use game::delivery::Bowler;
 use game::difficulty::Difficulty;
 use game::innings::{Format, Innings};
 use game::play::Outcome;
@@ -291,18 +292,21 @@ fn main() {
 /// stroke, from steps across, then for each side's key.
 fn sides(difficulty: Difficulty, balls: usize, jitter: f32) {
     println!("to the left and right, of hits not back past the bowler:");
-    for (name, key, across) in [
-        ("any, stepped left", Key::Any, 0.3),
-        ("any", Key::Any, 0.0),
-        ("any, stepped right", Key::Any, -0.3),
-        ("left key", Key::Left, 0.0),
-        ("right key", Key::Right, 0.0),
+    for (name, key, across, late) in [
+        ("any, stepped left", Key::Any, 0.3, 0.0),
+        ("any", Key::Any, 0.0, 0.0),
+        ("any, 60 ms late", Key::Any, 0.0, 0.06),
+        ("any, stepped right", Key::Any, -0.3, 0.0),
+        ("left key", Key::Left, 0.0, 0.0),
+        ("right key", Key::Right, 0.0, 0.0),
     ] {
         let mut stance = Stance::new(Hand::Right);
         stance.stand(across, 0.0);
         let mut rng = Rng::new(17);
         let mut inn = Innings::new(difficulty, Hand::Right, 3);
-        let (mut left, mut right, mut middled, mut pulls, mut runs, mut outs) = (0, 0, 0, 0, 0, 0);
+        let (mut middled, mut pulls, mut runs, mut outs) = (0, 0, 0, 0);
+        // Left and right, off pace and off spin.
+        let mut ways = [[0; 2]; 2];
         for n in 0..balls {
             if n % 60 == 0 {
                 inn = Innings::new(difficulty, Hand::Right, 500 + n as u64);
@@ -312,7 +316,7 @@ fn sides(difficulty: Difficulty, balls: usize, jitter: f32) {
                 how: Manner::FULL,
                 key,
                 soft: false,
-                pressed: at + normal(&mut rng) * jitter,
+                pressed: at + late + normal(&mut rng) * jitter,
             });
             let p = inn.play(&d, stance, shot);
             runs += u32::from(p.outcome.runs());
@@ -322,14 +326,16 @@ fn sides(difficulty: Difficulty, balls: usize, jitter: f32) {
             let Some(hit) = s.hit else { continue };
             middled += u32::from(matches!(hit.contact, Contact::Middled { .. }));
             let way = hit.vel.x.atan2(hit.vel.z);
-            left += u32::from(way > STRAIGHT);
-            right += u32::from(way < -STRAIGHT);
+            if way.abs() > STRAIGHT {
+                ways[usize::from(d.bowler == Bowler::Spin)][usize::from(way < 0.0)] += 1;
+            }
         }
         let pc = |n: u32, of: u32| 100.0 * n as f32 / of.max(1) as f32;
         let n = balls as u32;
         println!(
-            "  {name:20} left {:3.0}%  middled {:3.0}%  pulled {:4.1}%  {:5.2} an over  out {:4.1}%",
-            pc(left, left + right),
+            "  {name:20} left {:3.0}% off pace, {:3.0}% off spin  middled {:3.0}%  pulled {:4.1}%  {:5.2} an over  out {:4.1}%",
+            pc(ways[0][0], ways[0][0] + ways[0][1]),
+            pc(ways[1][0], ways[1][0] + ways[1][1]),
             pc(middled, n),
             pc(pulls, n),
             6.0 * pc(runs, n) / 100.0,

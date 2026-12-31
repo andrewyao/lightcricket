@@ -294,7 +294,7 @@ pub fn head_moved(m: &Moment) -> Vec3 {
         return moved;
     };
     let lean = match m.shot.map(|(_, stroke)| stroke) {
-        Some(Stroke::StraightDrive | Stroke::OnDrive) => Vec3::X,
+        Some(Stroke::StraightDrive | Stroke::OnDrive | Stroke::Flick) => Vec3::X,
         Some(Stroke::OffDrive | Stroke::CoverDrive) => Vec3::NEG_X,
         Some(Stroke::SquareDrive) => Vec3::NEG_Z,
         _ => return moved,
@@ -543,17 +543,17 @@ mod tests {
     fn the_view_follows_the_shot_only_after_contact() {
         art::installed();
         for (seed, hand, key, expected) in [
-            (0, Hand::Right, Key::Right, Stroke::SquareCut),
+            (2, Hand::Right, Key::Right, Stroke::SquareCut),
             (4, Hand::Right, Key::Right, Stroke::StraightDrive),
-            (76, Hand::Right, Key::Left, Stroke::Pull),
+            (0, Hand::Right, Key::Left, Stroke::Pull),
             (0, Hand::Left, Key::Left, Stroke::SquareCut),
-            (47, Hand::Left, Key::Right, Stroke::Pull),
+            (38, Hand::Left, Key::Right, Stroke::Pull),
         ] {
             let mut rng = Rng::new(seed);
             let d = Delivery::bowl(&mut rng, Difficulty::Medium, Bowler::Pace, hand);
             let stance = Stance::new(hand);
             let (pressed, stroke) = shot::ideal(&d.flight, &stance).unwrap();
-            assert_eq!(stroke, expected);
+            assert_eq!(stroke, expected, "{seed} {hand:?}");
             let shot = Shot {
                 how: game::shot::Manner::FULL,
                 key,

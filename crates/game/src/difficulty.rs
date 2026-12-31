@@ -133,7 +133,7 @@ impl Difficulty {
         match self {
             Difficulty::Easy => 0.35,
             Difficulty::Medium => 0.2,
-            Difficulty::Hard => 0.1,
+            Difficulty::Hard => 0.08,
         }
     }
 

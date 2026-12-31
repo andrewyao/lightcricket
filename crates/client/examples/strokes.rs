@@ -24,13 +24,14 @@ use game::stance::{Hand, Stance};
 
 /// For each stroke, a ball that suits it, (x, z, km/h), and the key a
 /// right-hander plays it with.
-const SUITED: [(Stroke, f32, f32, f32, Key); 9] = [
+const SUITED: [(Stroke, f32, f32, f32, Key); 10] = [
     (Stroke::StraightDrive, -0.05, 2.5, 130.0, Key::Right),
     (Stroke::OffDrive, -0.17, 2.5, 130.0, Key::Right),
     (Stroke::CoverDrive, -0.35, 2.5, 130.0, Key::Right),
     (Stroke::SquareDrive, -0.65, 4.0, 130.0, Key::Right),
     (Stroke::SquareCut, -0.55, 8.0, 130.0, Key::Right),
     (Stroke::OnDrive, 0.1, 2.5, 130.0, Key::Left),
+    (Stroke::Flick, 0.25, 3.0, 130.0, Key::Left),
     (Stroke::Sweep, 0.2, 2.5, 85.0, Key::Left),
     (Stroke::Pull, 0.0, 10.0, 130.0, Key::Left),
     (Stroke::Hook, 0.0, 11.5, 140.0, Key::Left),

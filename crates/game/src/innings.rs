@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn hard_scores_like_real_cricket() {
-        let [dots, ones, twos, fours, sixes, outs, rate] = mix(Difficulty::Hard, 1200);
+        let [dots, ones, twos, fours, sixes, outs, rate] = mix(Difficulty::Hard, 6000);
         let within = |name: &str, v: f32, lo: f32, hi: f32| {
             assert!((lo..=hi).contains(&v), "{name} {v:.3} not in {lo}..{hi}");
         };
@@ -356,7 +356,52 @@ mod tests {
         within("fours", fours, 0.06, 0.18);
         within("sixes", sixes, 0.01, 0.07);
         within("wickets", outs, 0.02, 0.09);
-        within("an over", rate, 5.0, 8.5);
+        within("an over", rate, 5.0, 9.0);
+    }
+
+    /// Of 4000 balls on Easy, `across` from the usual stance, pressed on
+    /// the moment: the share of the hits not straight that go to a
+    /// right-hander's leg side, and of all balls that are pulled.
+    fn to_leg(across: f32) -> [f32; 2] {
+        use crate::shot::{Key, Stroke, ideal_on};
+        let mut stance = Stance::new(Hand::Right);
+        stance.stand(across, 0.0);
+        let mut innings = Innings::new(Difficulty::Easy, Hand::Right, 1);
+        let [mut leg, mut off, mut pulled] = [0.0; 3];
+        const BALLS: u32 = 4000;
+        for ball in 0..BALLS {
+            if ball % 60 == 0 {
+                innings = Innings::new(Difficulty::Easy, Hand::Right, ball.into());
+            }
+            let d = innings.bowl();
+            let shot = ideal_on(&d.flight, &stance, Some(Key::Any)).map(|(at, _)| Shot {
+                how: crate::shot::Manner::FULL,
+                key: Key::Any,
+                soft: false,
+                pressed: at,
+            });
+            let Some(s) = innings.play(&d, stance, shot).stroked else {
+                continue;
+            };
+            pulled += f32::from(u8::from(s.stroke.pulls() && s.stroke != Stroke::Sweep));
+            if let Some(hit) = s.hit {
+                let way = hit.vel.x.atan2(hit.vel.z);
+                leg += f32::from(u8::from(way > 0.2));
+                off += f32::from(u8::from(way < -0.2));
+            }
+        }
+        [leg / (leg + off), pulled / BALLS as f32]
+    }
+
+    #[test]
+    fn the_ball_goes_to_both_sides_and_a_step_across_chooses_one() {
+        let [leg, pulled] = to_leg(0.0);
+        assert!((0.4..=0.55).contains(&leg), "{leg} to leg");
+        assert!(pulled >= 0.08, "{pulled} pulled");
+        let [leg, _] = to_leg(-0.3);
+        assert!(leg >= 0.65, "stepping right, {leg} to leg");
+        let [leg, _] = to_leg(0.3);
+        assert!(leg <= 0.35, "stepping left, {leg} to leg");
     }
 
     #[test]

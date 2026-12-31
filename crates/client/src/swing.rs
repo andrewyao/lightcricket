@@ -27,9 +27,9 @@ const fn key(grip: [f32; 3], along: [f32; 3]) -> Key {
 }
 
 /// Waiting for the ball: the hands at the waist, the bat already up and
-/// out to the off side.
+/// back, its blade over middle stump.
 pub const GUARD_GRIP: Vec3 = Vec3::new(-0.098, 0.928, 0.841);
-pub const GUARD_ALONG: Vec3 = Vec3::new(-0.714, 0.617, -0.331);
+pub const GUARD_ALONG: Vec3 = Vec3::new(0.1, 0.53, -0.84);
 const GUARD: Key = Key {
     grip: GUARD_GRIP,
     along: GUARD_ALONG,
@@ -46,7 +46,7 @@ const MIDDLE: f32 = 0.6;
 
 /// Ready to strike: the bat lifted behind, as the bowler gathers to
 /// bowl, so a press only brings it down.
-const READY: Key = key([-0.09, 1.11, 0.95], [-0.28, 0.65, -0.72]);
+const READY: Key = key([-0.09, 1.11, 0.95], [0.1, 0.68, -0.73]);
 /// Seconds before the release the lift begins, and ends.
 const LIFT: (f32, f32) = (-0.9, -0.3);
 
@@ -93,6 +93,7 @@ fn through_within(stroke: Stroke) -> Vec3 {
         Stroke::OffDrive => Vec3::new(-0.17, -0.86, 0.49),
         Stroke::CoverDrive => Vec3::new(-0.30, -0.86, 0.42),
         Stroke::OnDrive => Vec3::new(0.06, -0.86, 0.51),
+        Stroke::Flick => Vec3::new(0.16, -0.84, 0.52),
         Stroke::SquareDrive => Vec3::new(-0.6, -0.7, 0.38),
         Stroke::SquareCut => Vec3::new(-0.88, -0.45, 0.15),
         Stroke::Pull => Vec3::new(-0.42, -0.18, 0.89),
@@ -289,14 +290,15 @@ fn at_contact(stroke: Stroke) -> Body {
         Stroke::OffDrive => drive(0.07, 0.64, 0.6, 0.12),
         Stroke::CoverDrive => drive(-0.07, 0.56, 0.5, 0.12),
         Stroke::OnDrive => drive(0.27, 0.6, 0.8, 0.15),
+        Stroke::Flick => drive(0.48, 0.42, 0.95, 0.25),
         Stroke::SquareDrive => drive(-0.24, 0.38, 0.4, 0.3),
         // Back and across, inside the line, then turning on the back foot
         // with the arms out in front.
         Stroke::Pull => Body::new(
             [0.02, 0.0, -0.02],
             [-0.52, 0.0, -0.2],
-            [-0.28, 0.0, -0.22],
-            [0.95, 1.35, 0.28, 0.16],
+            [-0.23, 0.0, -0.22],
+            [0.95, 1.35, 0.36, 0.16],
         ),
         Stroke::Hook => Body::new(
             [0.0, 0.0, -0.06],
@@ -323,6 +325,7 @@ fn through(stroke: Stroke) -> Vec3 {
         Stroke::OffDrive => Vec3::new(-0.17, -0.95, 0.2),
         Stroke::CoverDrive => Vec3::new(-0.28, -0.93, 0.2),
         Stroke::OnDrive => Vec3::new(0.02, -0.96, 0.2),
+        Stroke::Flick => Vec3::new(0.12, -0.94, 0.3),
         Stroke::Sweep => Vec3::new(-0.28, -0.42, 0.86),
         _ => through_within(stroke),
     }
@@ -345,6 +348,7 @@ fn at_contact_within(stroke: Stroke) -> Body {
         Stroke::OffDrive => drive(-0.13, 0.48, 0.05, 0.8),
         Stroke::CoverDrive => drive(-0.28, 0.42, 0.0, 0.85),
         Stroke::OnDrive => drive(0.12, 0.45, 0.3, 0.7),
+        Stroke::Flick => drive(0.22, 0.32, 0.45, 0.65),
         Stroke::SquareDrive => drive(-0.42, 0.3, 0.0, 0.8),
         // Back and across to off, weight back, the arms reaching out.
         Stroke::SquareCut => Body::new(
@@ -761,16 +765,20 @@ mod tests {
     }
 
     #[test]
-    fn the_bat_waits_up_and_out_to_the_off_side_then_lifts_ready_by_the_release() {
-        let stance = Stance::new(Hand::Left);
-        let early = bat(&stance, None, None, Backlift::Timed, -2.0);
-        let [grip, toe] = [0.0, TOE].map(|u| stance.local(early.grip + early.along * u));
-        assert!(toe.y > grip.y + 0.4, "up: {toe}");
-        assert!(toe.x < grip.x - 0.4, "to a left-hander's off side: {toe}");
-        assert!(toe.z < grip.z, "not out toward the bowler: {toe}");
-        let ready = bat(&stance, None, None, Backlift::Timed, 0.0);
-        assert!(ready.along.y > 0.5, "raised behind by the release");
-        assert!(ready.grip.y > early.grip.y + 0.1);
+    fn the_bat_waits_up_over_middle_stump_then_lifts_ready_by_the_release() {
+        for hand in [Hand::Right, Hand::Left] {
+            let stance = Stance::new(hand);
+            let early = bat(&stance, None, None, Backlift::Timed, -2.0);
+            let [grip, toe] = [0.0, TOE].map(|u| early.grip + early.along * u);
+            assert!(toe.y > grip.y + 0.35, "up: {toe}");
+            assert!(toe.x.abs() < 0.03, "over middle stump: {toe}");
+            assert!(toe.z < grip.z, "not out toward the bowler: {toe}");
+            let ready = bat(&stance, None, None, Backlift::Timed, 0.0);
+            let toe = ready.grip + ready.along * TOE;
+            assert!(toe.x.abs() < 0.03, "and still, when ready: {toe}");
+            assert!(ready.along.y > 0.5, "raised behind by the release");
+            assert!(ready.grip.y > early.grip.y + 0.1);
+        }
     }
 
     #[test]
