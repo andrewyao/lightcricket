@@ -115,6 +115,7 @@ fn main() {
             t: hit + dt,
             first_person: false,
             sides: client::nation::Sides::drawn(Default::default(), 0),
+            still: false,
         });
         let path = out.join(format!("{}-{stroke:?}.png", hand.name().to_lowercase()));
         sheet(&mut off, &ground, hand, &moments, &path);

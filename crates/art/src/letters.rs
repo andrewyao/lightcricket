@@ -183,7 +183,7 @@ pub fn colour(c: char, ink: u8) -> Option<[f32; 3]> {
 }
 
 /// The renderer takes colours in sRGB and hands surfaces linear ones.
-fn to_srgb(v: f32) -> f32 {
+pub fn to_srgb(v: f32) -> f32 {
     if v <= 0.0031308 {
         v * 12.92
     } else {

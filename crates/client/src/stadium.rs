@@ -1,6 +1,6 @@
 //! The ground: the outfield and the pitch, the rope and its boards, the
-//! stands and their crowd, sight screens, and the floodlights. It never
-//! changes, so it is built once.
+//! stands, sight screens, and the floodlights. It never changes, so it is
+//! built once, but for the crowd's mood (see `crowd`).
 
 use std::f32::consts::{PI, TAU};
 
@@ -118,7 +118,8 @@ pub fn stadium() -> Vec<Instance> {
 const STEEL: [f32; 3] = [0.29, 0.34, 0.39];
 const TRIM: [f32; 3] = [0.88, 0.88, 0.84];
 const FASCIA: [f32; 3] = [0.065, 0.22, 0.29];
-const SECTIONS: usize = 40;
+/// How many sections the stands are in, all the way round.
+pub const SECTIONS: usize = 40;
 
 /// One radial section of the bowl, looking out from the pitch.
 struct Bay {

@@ -306,6 +306,10 @@ const WITH_NEAREST: f32 = 7.0;
 const WITH_FARTHEST: f32 = 24.0;
 const WITH_RISE: f32 = 0.7;
 const WITH_FOV: f32 = 40.0;
+/// How much over a ball going for a boundary it looks, by the time it is at
+/// the rope, and how far from the rope it starts to.
+const WITH_CROWD: f32 = 2.4;
+const WITH_CROWD_FROM: f32 = 14.0;
 /// It stays this far inside the rope.
 const WITH_INSIDE: f32 = 5.0;
 /// And is steadied over this long either side of a bounce, in seconds.
@@ -347,7 +351,13 @@ pub fn with_the_ball(played: &Played, t: f32, ball: Vec3, aspect: f32) -> Option
     let eye = mid
         + off.clamp_length_max(ground::ROPE - WITH_INSIDE)
         + Vec3::Y * (WITH_UP * near + WITH_RISE * steady.y);
-    Some(lens(eye, ball, aspect, WITH_FOV))
+    // Up a little as it nears the rope, for the crowd to be in it too.
+    let out = ground::from_centre(steady) - (ground::ROPE - WITH_CROWD_FROM);
+    let lift = match played.throw {
+        Some(_) => 0.0,
+        None => WITH_CROWD * smooth(out / WITH_CROWD_FROM),
+    };
+    Some(lens(eye, ball + Vec3::Y * lift, aspect, WITH_FOV))
 }
 
 /// How far square of the stumps a throw is watched from, how high, and how

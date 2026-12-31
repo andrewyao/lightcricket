@@ -74,6 +74,7 @@ fn main() {
         t,
         first_person: fp,
         sides: SIDES,
+        still: false,
     };
 
     // The ground from the menu's orbit.
@@ -173,6 +174,7 @@ fn main() {
             t: ts + 0.15,
             first_person: false,
             sides: SIDES,
+            still: false,
         };
         shoot(
             "replay-bowled",
@@ -251,6 +253,7 @@ fn main() {
                 t,
                 first_person: false,
                 sides: SIDES,
+                still: false,
             };
             let view = lens(
                 Vec3::new(ball.x, 1.3, ball.z) + across * 5.5,

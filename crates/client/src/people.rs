@@ -534,19 +534,24 @@ fn leg_length(f: &Figure) -> f32 {
     }
 }
 
+/// When the fielders know they have a wicket, if they get one.
+pub fn celebrates(p: &Played) -> Option<f32> {
+    match p.outcome {
+        // Not before it is safe in the hands.
+        Outcome::Out(Dismissal::Caught { .. }) => p.chase.map(|c| c.arrive),
+        Outcome::Out(Dismissal::RunOut { .. }) => p.throw.map(|t| t.done() + 0.2),
+        Outcome::Out(_) => Some(p.bat.or(p.pads).or(p.stumps).unwrap_or(p.dead) + 0.5),
+        _ => None,
+    }
+}
+
 /// The field, the bowler among them, then the umpire and the non-striker,
 /// `t` seconds from release.
 pub fn others(delivery: &Delivery, played: Option<&Played>, sides: Sides, t: f32) -> Vec<Figure> {
     let fielding = sides.fielding.strip();
     let (field, bowler) = (&delivery.field, delivery.bowler);
     let mut out = Vec::new();
-    let celebrate = played.and_then(|p| match p.outcome {
-        // Not before it is safe in the hands.
-        Outcome::Out(Dismissal::Caught { .. }) => p.chase.map(|c| c.arrive),
-        Outcome::Out(Dismissal::RunOut { .. }) => p.throw.map(|t| t.done() + 0.2),
-        Outcome::Out(_) => Some(p.bat.or(p.pads).or(p.stumps).unwrap_or(p.dead) + 0.5),
-        _ => None,
-    });
+    let celebrate = played.and_then(celebrates);
     let chase = played.and_then(going);
     let striker = Vec3::new(0.0, 0.0, 1.0);
     // Off the bat, every eye goes to the ball.

@@ -3,6 +3,7 @@
 
 pub mod board;
 pub mod camera;
+pub mod crowd;
 pub mod eye;
 pub mod frame;
 pub mod kit;

@@ -146,38 +146,114 @@ const CUSTOM_SHIRTS = array<vec3<f32>, 8>(
     vec3<f32>(0.23, 0.34, 0.47), vec3<f32>(0.55, 0.52, 0.43)
 );
 
-// Stagger the rows, vary the height and lean of each spectator, and
-// let groups of empty seats show through. The stairs lead to a tunnel.
+// A row of seats, down the slope, and the space each has across. A slope is
+// seen nearly edge on, so a metre down it looks this high.
+const CUSTOM_ROW: f32 = 0.84;
+const CUSTOM_SEAT: f32 = 0.52;
+const CUSTOM_LOOKS: f32 = 0.47;
+
+fn custom_shirt(packed: u32) -> vec3<f32> {
+    let c = vec3<f32>(vec3<u32>(packed >> 10u, packed >> 5u, packed) & vec3<u32>(31u)) / 31.0;
+    return pow(c, vec3<f32>(2.2));
+}
+
+// People from the shoulders up over the row in front, as they look from the
+// middle. Whoever is glad gets up and waves. The colour packs what they are
+// to do and the two sides' shirts, as `crowd::colour` has it.
 fn custom_crowd(s: CustomIn) -> CustomOut {
     if s.n.y < 0.5 {
-        return CustomOut(s.base, vec3<f32>(0.0), 0.0);
+        return CustomOut(vec3<f32>(0.15, 0.17, 0.22), vec3<f32>(0.0), 0.0);
     }
-    let fw = max(0.01, s.fw * 0.52);
+    let packed = vec3<u32>(round(s.base * 32768.0));
+    let solid = packed.x >> 14u;
+    let batting = ((packed.x >> 13u) & 1u) == 1u;
+    let roused = f32((packed.x >> 9u) & 15u) / 15.0;
+    let beat = f32(packed.x & 511u) / 512.0;
+    let ours = custom_shirt(packed.y);
+    let theirs = custom_shirt(packed.z);
+
+    let fw = max(0.006, s.fw * 0.3);
     let z = s.p.z + s.size.z * 0.5;
-    let row = z / 0.84;
-    let seat = vec2<f32>(s.p.x / 0.52 + 0.5 * floor(row), row);
-    let id = vec2<i32>(floor(seat) + round(s.seed.xz));
-    let place = fract(seat);
-    let pick = custom_hash(id + vec2<i32>(3, 77));
-    let lean = custom_hash(id + vec2<i32>(7, 4)) - 0.5;
-    let height = custom_hash(id + vec2<i32>(31, 7));
+    let row = i32(floor(z / CUSTOM_ROW));
+    let high = CUSTOM_ROW * CUSTOM_LOOKS;
     let group = custom_noise(s.p.xz * 0.46 + round(s.seed.xz));
-    let f = place - vec2<f32>(0.5 + 0.28 * lean, 0.59 + 0.22 * height);
-    let shirt = CUSTOM_SHIRTS[min(u32(pick * 8.0), 7u)] * (0.56 + 0.8 * height);
-    let body = length(vec2<f32>(f.x * 1.25, f.y + 0.56));
-    let head = length(f * vec2<f32>(0.81, 1.0));
-    let skin = mix(vec3<f32>(0.49, 0.28, 0.17), vec3<f32>(0.09, 0.04, 0.02), height);
-    var col = s.base * (0.48 + 0.54 * place.y);
-    if custom_hash(id) > 0.03 + 0.26 * group {
-        col = mix(col, shirt * (0.52 + 0.6 * place.y), 1.0 - smoothstep(0.51 - fw, 0.51 + fw, body));
-        let hair = select(vec3<f32>(0.028, 0.018, 0.014), vec3<f32>(0.64), lean > 0.24);
-        let face = mix(skin, hair, smoothstep(0.045 - fw, 0.045 + fw, f.y));
-        col = mix(col, face, 1.0 - smoothstep(0.181 - fw, 0.181 + fw, head));
+    // The seats, and the dark between the rows.
+    let v = fract(z / CUSTOM_ROW) * high;
+    let along = fract(s.p.x / CUSTOM_SEAT + 0.5 * f32(row)) - 0.5;
+    let seat = custom_line(along * CUSTOM_SEAT, 0.2, fw) * custom_line(v - 0.13, 0.12, fw);
+    var col = mix(vec3<f32>(0.035, 0.037, 0.043), vec3<f32>(0.05, 0.085, 0.15), seat);
+    // Those in this row, then over them those up to three rows in front.
+    for (var k = 0; k < 4; k++) {
+        let r = row - k;
+        if r < i32(solid) { break; }
+        let place = s.p.x / CUSTOM_SEAT + 0.5 * f32(r);
+        let id = vec2<i32>(i32(floor(place)), r) + vec2<i32>(round(s.seed.xz));
+        if custom_hash(id) < 0.03 + 0.26 * group { continue; }
+        let pick = custom_hash(id + vec2<i32>(3, 77));
+        let lean = custom_hash(id + vec2<i32>(7, 4)) - 0.5;
+        let tall = custom_hash(id + vec2<i32>(31, 7));
+        let follows = custom_hash(id + vec2<i32>(19, 53));
+        var shirt = CUSTOM_SHIRTS[min(u32(pick * 8.0), 7u)];
+        var joins = 0.6;
+        if follows < 0.3 {
+            shirt = ours * 0.62;
+            joins = select(0.0, 1.0, batting);
+        } else if follows < 0.52 {
+            shirt = theirs * 0.62;
+            joins = select(1.0, 0.0, batting);
+        }
+        shirt *= 0.7 + 0.5 * tall;
+        let wave = sin(6.2832 * (beat + pick));
+        let up = smoothstep(0.5 * lean + 0.25, 0.5 * lean + 0.75, roused)
+            * step(custom_hash(id + vec2<i32>(43, 11)), joins);
+        let x = (fract(place) - 0.5) * CUSTOM_SEAT - 0.07 * lean;
+        let y = z * CUSTOM_LOOKS - f32(r) * high - 0.05 * tall - up * (0.27 + 0.05 * abs(wave));
+        let skin = mix(vec3<f32>(0.5, 0.29, 0.18), vec3<f32>(0.09, 0.042, 0.022), fract(tall * 7.0));
+
+        // Round shoulders, the light falling off down the back of the row.
+        let q = max(abs(vec2<f32>(x, y + 0.34)) - vec2<f32>(0.11, 0.41), vec2<f32>(0.0));
+        let body = 1.0 - smoothstep(0.09 - fw, 0.09 + fw, length(q));
+        let lit = 0.45 + 0.6 * smoothstep(-0.25, 0.16, y);
+        col = mix(col, shirt * lit, body);
+        if up > 0.0 {
+            // Both arms up, the sleeves to the elbow.
+            let a = vec2<f32>(0.17, 0.1);
+            let b = vec2<f32>(0.2 + 0.035 * wave, 0.1 + 0.42 * up);
+            let p = vec2<f32>(abs(x), y);
+            let u = clamp(dot(p - a, b - a) / dot(b - a, b - a), 0.0, 1.0);
+            let arm = 1.0 - smoothstep(0.036 - fw, 0.036 + fw, distance(p, mix(a, b, u)));
+            col = mix(col, mix(shirt, skin * 1.1, step(0.45, u)), arm);
+        }
+        let h = vec2<f32>(x, (y - 0.285) * 0.84);
+        let head = 1.0 - smoothstep(0.093 - fw, 0.093 + fw, length(h));
+        let hair = select(vec3<f32>(0.028, 0.018, 0.014), vec3<f32>(0.24, 0.13, 0.05), pick > 0.8);
+        // Down to the brow, or round the sides as well.
+        let sides = select(0.0, 1.0, lean > 0.2) * smoothstep(0.052, 0.07, abs(x));
+        var face = mix(skin * (1.0 - 0.25 * smoothstep(0.0, 0.09, abs(x))), hair,
+            max(sides, smoothstep(0.038 - fw, 0.038 + fw, h.y)));
+        let eyes = custom_line(abs(x) - 0.034, 0.012, fw) * custom_line(h.y - 0.008, 0.009, fw);
+        face *= 1.0 - 0.7 * eyes * (1.0 - smoothstep(0.012, 0.03, fw));
+        col = mix(col, face, head);
+        if fract(pick * 13.0) < 0.27 {
+            // A cap or a sun hat.
+            let hat = select(vec3<f32>(0.62, 0.6, 0.54), shirt, follows < 0.52);
+            let brim = custom_line(x, 0.135, fw) * custom_line(y - 0.325, 0.014, fw);
+            let crown = custom_line(x, 0.092, fw) * custom_span(y, 0.325, 0.41, fw);
+            col = mix(col, hat, max(brim, crown));
+        }
+        if follows < 0.52 && fract(follows * 97.0) < 0.05 {
+            // A flag held up, in the side's colours.
+            let stir = 0.02 * sin(x * 16.0 + 6.2832 * beat);
+            let cloth = custom_line(x, 0.23, fw) * custom_line(y - 0.56 - stir, 0.12, fw);
+            let band = custom_line(y - 0.56 - stir, 0.035, fw);
+            col = mix(col, mix(shirt * 1.5, vec3<f32>(0.75), band), cloth);
+        }
     }
-    col = mix(col, vec3<f32>(0.115, 0.115, 0.124), smoothstep(0.24, 0.79, s.fw));
-    col *= (0.56 + 0.6 * group) * (1.0 - 0.55 * smoothstep(0.63, 1.0, z / s.size.z));
+    let crowd = (ours * 0.3 + theirs * 0.22) * 0.25 + vec3<f32>(0.085, 0.085, 0.092);
+    col = mix(col, crowd, smoothstep(0.18, 0.6, fw));
+    col *= (0.66 + 0.6 * group) * (1.0 - 0.55 * smoothstep(0.63, 1.0, z / s.size.z));
     let stairs = custom_line(s.p.x, 0.52, fw);
-    let step_edge = custom_line(fract(row * 2.0) - 0.5, 0.12, fw * 2.4);
+    let step_edge = custom_line(fract(z / CUSTOM_ROW * 2.0) - 0.5, 0.12, fw * 2.4);
     col = mix(col, vec3<f32>(0.21 + 0.16 * step_edge), stairs);
     let tunnel = custom_line(s.p.x, 1.18, fw) * custom_span(z, 2.1, 4.68, fw);
     col = mix(col, vec3<f32>(0.009, 0.011, 0.017), tunnel);

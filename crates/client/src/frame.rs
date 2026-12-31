@@ -11,6 +11,7 @@ use game::shot::{self, Shot, Stroke};
 use game::stance::Stance;
 
 use crate::camera::{self, Angle, Eyes, Focus};
+use crate::crowd;
 use crate::kit::{BatPose, ball, bat, wicket};
 use crate::nation::Sides;
 use crate::people;
@@ -62,11 +63,15 @@ pub struct Moment<'a> {
     /// Seen through the batter's eyes: no batter drawn.
     pub first_person: bool,
     pub sides: Sides,
+    /// For someone who asks for less motion.
+    pub still: bool,
 }
 
 /// Everything at `m`, the ground included.
 pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     let mut instances = ground.to_vec();
+    let mood = crowd::mood(m);
+    crowd::tell(&mood, &mut instances);
     let broken = m
         .played
         .and_then(|p| p.stumps)
@@ -138,6 +143,7 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     people::cuffs(&mut instances, &striker, &gloves);
     models.extend(gloves);
     figures.push(striker);
+    crowd::front_rows(&mood, &mut instances);
     Scene {
         instances,
         veils,
@@ -367,6 +373,7 @@ pub fn build(
                 t: -3.5 + (seconds % 1.0) * 0.0,
                 first_person: false,
                 sides: session.sides,
+                still: session.still,
             };
             (camera::orbit(seconds, aspect), scene(ground, &m, seconds))
         }
@@ -381,6 +388,7 @@ pub fn build(
                 t: session.ball_time(now),
                 first_person: false,
                 sides: session.sides,
+                still: session.still,
             };
             (camera::behind(aspect), scene(ground, &m, seconds))
         }
@@ -400,6 +408,7 @@ pub fn build(
                 t,
                 first_person: fp,
                 sides: session.sides,
+                still: session.still,
             };
             let hit = off_the_bat(&m);
             let outside = Moment {
@@ -461,6 +470,7 @@ pub fn build(
                 t,
                 first_person: false,
                 sides: session.sides,
+                still: session.still,
             };
             let mut s = scene(ground, &m, seconds);
             let mut env = stadium::environment();
@@ -618,6 +628,7 @@ mod tests {
                 t: pressed,
                 first_person: true,
                 sides: Sides::drawn(Default::default(), 0),
+                still: false,
             };
             let mut eyes = Eyes::new();
             let dt = 1.0 / 60.0;
@@ -673,6 +684,7 @@ mod tests {
                 t,
                 first_person: true,
                 sides: Sides::drawn(Default::default(), 0),
+                still: false,
             };
             swung(&m, true).0.grip
         };
@@ -712,6 +724,7 @@ mod tests {
                     t,
                     first_person: true,
                     sides: Sides::drawn(Default::default(), 0),
+                    still: false,
                 };
                 track(&mut eyes, &m, dt);
                 if (-1.2..-TO_THE_HAND).contains(&t) {
