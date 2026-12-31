@@ -128,6 +128,19 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     } else {
         people::batter(&m.stance, &pose, &body)
     };
+    // Running, the eyes are on the ball, not on what they carry.
+    if m.first_person && running(m, &striker).is_some() {
+        crowd::front_rows(&mood, &mut instances);
+        return Scene {
+            instances,
+            veils,
+            figures,
+            models,
+            env: None,
+            seconds,
+            ball: at,
+        };
+    }
     let mut gloves = None;
     if let Some((run, since)) = running(m, &striker) {
         // One hand comes off the bat as they go.
@@ -322,10 +335,25 @@ fn swung(m: &Moment, within: bool) -> (BatPose, Body) {
 }
 
 /// How far the batter's head has moved from the stance at `m`: the eye
-/// goes with it.
+/// goes with it, down the pitch and back on a run.
 pub fn head_moved(m: &Moment) -> Vec3 {
     let (pose, body) = swung(m, true);
     let moved = people::head_moved(&m.stance, &pose, &body);
+    let was = people::batter_within(&m.stance, &pose, &body);
+    let Some((run, since)) = running(m, &was) else {
+        return in_the_swing(m, &pose, moved);
+    };
+    // For less motion the eyes stay at the crease.
+    if m.still {
+        return Vec3::ZERO;
+    }
+    // Level, as one who runs sees it, and not as the head bobs.
+    let up = (since / LETS_GO).min(1.0);
+    in_the_swing(m, &pose, moved) * (1.0 - up) + (run.feet - was.feet)
+}
+
+/// `moved`, and out of the way of the hands and the bat.
+fn in_the_swing(m: &Moment, pose: &BatPose, moved: Vec3) -> Vec3 {
     // Look around the gloves as the hands rise in a drive's follow-through.
     let Some(bat) = m.played.and_then(|p| p.bat) else {
         return moved;
@@ -420,18 +448,7 @@ pub fn build(
             if let Some(view) = given.and_then(|p| camera::umpire(p, t, aspect)) {
                 return (view, scene(ground, &outside, seconds));
             }
-            if let Some((p, _)) = hit.filter(|_| !session.still) {
-                let view = camera::throw_in(p, t, aspect)
-                    .or_else(|| camera::with_the_ball(p, t, seen(&m), aspect));
-                if let Some(view) = view {
-                    return (view, scene(ground, &outside, seconds));
-                }
-            }
-            // Someone running is seen from behind the stumps they left.
-            let runs = m
-                .played
-                .is_some_and(|p| p.legs.iter().any(|l| t >= l.start));
-            if session.person == Person::Third || runs {
+            if session.person == Person::Third {
                 return (
                     camera::from_behind(hit, seen(&m), session.still, aspect),
                     scene(ground, &outside, seconds),
@@ -889,6 +906,49 @@ mod tests {
             }
         }
         assert_eq!(kinds.len(), 4, "{kinds:?}");
+    }
+
+    #[test]
+    fn the_batters_view_is_never_cut_away_from_until_the_runs_are_done() {
+        art::installed();
+        let mut ran = 0;
+        for (seed, person) in (0..60).flat_map(|s| [(s, Person::First), (s, Person::Third)]) {
+            let mut s = Session::new(seed);
+            s.person = person;
+            s.input(Input::Go, 0.0);
+            let Some((best, _)) = shot::ideal(&s.delivery.flight, &s.stance) else {
+                continue;
+            };
+            let mut was: Option<View> = None;
+            let mut now = s.release + f64::from(best) + 0.05;
+            s.tick(now);
+            let key = Key::Any;
+            s.input(Input::Shot { key, soft: false }, now);
+            // Mostly those that can be run on, and a few that carry.
+            if seed % 10 != 0 && s.played.as_ref().is_none_or(|p| p.throw.is_none()) {
+                continue;
+            }
+            while s.phase == Phase::Ball {
+                let p = s.played.clone().unwrap();
+                let t = s.ball_time(now);
+                if t > p.dead {
+                    break;
+                }
+                let view = build(&mut s, &[], now, 1.0 / 60.0, 1.6).0;
+                if let Some(was) = was.filter(|_| p.bat.is_some_and(|b| t > b + 0.1)) {
+                    let moved = was.eye.distance(view.eye);
+                    let why = format!("{seed} {person:?} at {t:.2} of {:?}", p.outcome);
+                    assert!(moved < 0.5, "{why}: jumps {moved}");
+                    let home = Vec3::new(view.eye.x, 0.0, view.eye.z.clamp(0.0, 20.2));
+                    assert!(view.eye.distance(home) < 9.0, "{why}: at {}", view.eye);
+                }
+                was = Some(view);
+                now += 1.0 / 60.0;
+                s.tick(now);
+            }
+            ran += usize::from(!s.played.is_none_or(|p| p.legs.is_empty()));
+        }
+        assert!(ran > 5, "{ran}");
     }
 
     #[test]

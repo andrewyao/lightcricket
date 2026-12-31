@@ -43,7 +43,7 @@ const INSETS = {
 // Each shot: the first ball, on Easy, of the game that `seed` starts, pressed
 // `off` seconds from the best moment, and what the game says of it. Either
 // hand plays it the same way. `calls` runs are called, each as soon as it can
-// be.
+// be, besides those the batters take by themselves.
 const SHOTS = {
   drive: { seed: 157, off: 0.05, says: "Square drive, middled", ends: "FOUR!" },
   pull: { seed: 62, off: 0, says: "Pull, middled", ends: "SIX!" },
@@ -51,7 +51,7 @@ const SHOTS = {
   six: { seed: 32, off: 0, says: "Straight drive, middled", ends: "SIX!" },
   defend: { seed: 32, off: 0, soft: true, says: "soft Straight drive, middled", ends: "Dot ball" },
   miss: { seed: 95, off: -0.42, says: "Off drive, beaten", ends: "Dot ball" },
-  runs: { seed: 83, off: 0.1, calls: 2, says: "Square drive", ends: "2 runs" },
+  runs: { seed: 83, off: 0.1, says: "Square drive", ends: "3 runs" },
   caught: { seed: 17, off: 0.05, says: "Pull", ends: /^OUT! Caught/ },
   lbw: { seed: 8, off: 0.16, says: /, beaten/, ends: /^OUT! (LBW|Bowled)/i },
   runout: { seed: 39, off: 0.05, calls: 1, says: "Square drive", ends: "OUT! Run out" },

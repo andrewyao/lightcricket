@@ -8,6 +8,7 @@ use game::delivery::Delivery;
 use game::difficulty::Difficulty;
 use game::innings::{BALLS_PER_OVER, Format, Innings, Status};
 use game::play::{Outcome, Played};
+use game::running::{self, Judgement};
 use game::shot::{self, Contact, Key, Manner, Shot, Stroke};
 use game::stance::{Hand, Stance};
 use game::umpire::{self, Dismissal};
@@ -48,7 +49,7 @@ pub enum Input {
     Repose,
     /// Space or Enter: start, skip the replay, carry on.
     Go,
-    /// Enter or the button, with the ball hit: run, or run one more.
+    /// Space, Enter or the button, with the ball hit: run, or run one more.
     Run,
     /// Quit to the menu.
     Back,
@@ -180,7 +181,14 @@ pub struct Running {
     pub called: usize,
     /// Whether another can be yet: not until the batters have crossed.
     pub ready: bool,
+    /// What the batters make of it.
+    pub call: Judgement,
+    /// Whether they have just turned one down.
+    pub refused: bool,
 }
+
+/// Seconds the batters are seen to turn a run down.
+const REFUSES: f32 = 0.8;
 
 /// Something to hear, or on the iPhone to feel.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -262,6 +270,8 @@ pub struct Session {
     pub played: Option<Played>,
     /// When each run was called, by ball time.
     calls: Vec<f32>,
+    /// When the batters last turned one down, by ball time.
+    refused: Option<f32>,
     pub phase: Phase,
     pub eyes: Eyes,
     pub person: Person,
@@ -319,6 +329,7 @@ impl Session {
             shot: None,
             played: None,
             calls: Vec::new(),
+            refused: None,
             phase: Phase::Menu,
             eyes: Eyes::new(),
             person: Person::default(),
@@ -494,6 +505,7 @@ impl Session {
         self.eyes = Eyes::new();
         self.backlift = Backlift::Timed;
         self.calls.clear();
+        self.refused = None;
         self.held.clear();
         self.passing = None;
         self.heard = f32::NEG_INFINITY;
@@ -584,12 +596,11 @@ impl Session {
             (Phase::Ball, Input::Stand(across, forward)) if self.played.is_none() => {
                 self.step_to.stand(across, forward);
             }
-            (Phase::Ball, Input::Run) if self.running(now).is_some_and(|r| r.ready) => {
-                self.calls.push(t);
-                if let Some(played) = &mut self.played {
-                    self.innings.call(played, &self.calls);
-                }
-            }
+            (Phase::Ball, Input::Run) => match self.running(now) {
+                Some(r) if r.call == Judgement::Never => self.refused = Some(t),
+                Some(r) if r.ready => self.run(t),
+                _ => {}
+            },
             (Phase::Ball, Input::Shot { key, soft }) => {
                 self.shoot(key, soft, Manner::FULL, t + self.ahead(), now);
             }
@@ -640,6 +651,7 @@ impl Session {
         if played.bat.is_some_and(|at| told <= at + STILL) {
             self.innings = innings;
             self.calls.clear();
+            self.refused = None;
             self.shot = Some(shot);
             self.played = Some(played);
         }
@@ -675,6 +687,14 @@ impl Session {
         self.played = Some(played);
     }
 
+    /// Sets the batters off on a run, or one more, at `t`.
+    fn run(&mut self, t: f32) {
+        self.calls.push(t);
+        if let Some(played) = &mut self.played {
+            self.innings.call(played, &self.calls);
+        }
+    }
+
     /// Seconds since the bat met this ball, if it has.
     pub fn since_the_hit(&self, now: f64) -> Option<f32> {
         let since = self.ball_time(now) - self.played.as_ref()?.bat?;
@@ -691,6 +711,13 @@ impl Session {
         there.then(|| Running {
             called: played.legs.len(),
             ready: played.legs.last().is_none_or(|l| t >= l.halfway()),
+            // One in the air may be caught or carry: that is a call to make.
+            call: played.throw.map_or(Judgement::Close, |throw| {
+                running::judge(&throw, &played.legs, t)
+            }),
+            refused: self
+                .refused
+                .is_some_and(|at| (at..at + REFUSES).contains(&t)),
         })
     }
 
@@ -785,6 +812,14 @@ impl Session {
                             self.passing = Some(innings.play(&self.delivery, self.stance, None));
                         }
                     }
+                }
+                // A sure run needs no call.
+                if self.since_the_hit(now) >= Some(running::PROMPT)
+                    && let Some(r) = self.running(now)
+                    && r.ready
+                    && r.call == Judgement::Sure
+                {
+                    self.run(t);
                 }
                 self.held.push((t, self.stance, self.backlift));
                 let sounds = self.sounds(t);
@@ -1228,6 +1263,7 @@ mod tests {
             tried += 1;
             for calls in [0, 1] {
                 let mut s = s.clone();
+                // Not ticked, so that nobody goes by themselves.
                 assert_eq!(
                     s.running(hit - 0.01),
                     None,
@@ -1253,14 +1289,15 @@ mod tests {
 
     #[test]
     fn running_until_the_throw_beats_them_is_out_with_the_runs_before_it() {
-        let mut outs = 0;
-        for seed in 0..60 {
+        let (mut outs, mut tried) = (0, 0);
+        for seed in 0..240 {
             let Some((mut s, hit)) = hit_into_the_field(seed) else {
                 continue;
             };
             for i in 0..200 {
                 s.input(Input::Run, hit + 0.3 + f64::from(i) * 0.1);
             }
+            tried += 1;
             let p = s.played.clone().unwrap();
             let dead = s.release + f64::from(p.dead);
             let board = s.scoreboard(dead + 0.05);
@@ -1271,7 +1308,41 @@ mod tests {
                 assert_eq!(board.wickets, 1);
             }
         }
-        assert!(outs > 2, "{outs}");
+        // Pushing every ball as far as they will go is a risk, not a certainty.
+        println!("run out {outs} of {tried} pushed");
+        assert!(outs > 2 && outs * 2 < tried, "{outs} of {tried}");
+    }
+
+    #[test]
+    fn a_sure_run_needs_no_call_and_a_hopeless_one_is_refused() {
+        let (mut went, mut refusals) = (0, 0);
+        for seed in 0..120 {
+            let Some((mut s, hit)) = hit_into_the_field(seed) else {
+                continue;
+            };
+            let dead = |s: &Session| s.release + f64::from(s.played.as_ref().unwrap().dead);
+            let mut now = hit;
+            while now < dead(&s) {
+                s.tick(now);
+                if let Some(r) = s.running(now)
+                    && r.call == Judgement::Never
+                {
+                    let legs = s.played.as_ref().unwrap().legs.clone();
+                    s.input(Input::Run, now);
+                    assert_eq!(s.played.as_ref().unwrap().legs, legs, "{seed}: went");
+                    assert!(s.running(now).unwrap().refused);
+                    refusals += 1;
+                }
+                now += 1.0 / 60.0;
+            }
+            let p = s.played.as_ref().unwrap();
+            assert!(
+                !matches!(p.outcome, Outcome::Out(_)),
+                "{seed}: sent to be run out"
+            );
+            went += p.outcome.runs();
+        }
+        assert!(went > 10 && refusals > 10, "{went} {refusals}");
     }
 
     #[test]

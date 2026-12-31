@@ -1,6 +1,6 @@
 //! The batter's eyes, and the broadcast cameras the replay cuts between.
 
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::camera::rh::proj::directx;
 use glam::{Quat, Vec2, Vec3};
@@ -290,6 +290,8 @@ const AFTER_DOWN: f32 = 0.14;
 const AFTER_TAKES: f32 = 0.45;
 const AFTER_SWING: f32 = 0.1;
 const AFTER_ROUND: f32 = 0.45;
+/// Seconds it takes to turn from the field to the stumps a throw comes to.
+const TO_THE_STUMPS: f32 = 0.7;
 /// Where a viewer who asks for less motion is cut to it, in seconds after
 /// contact.
 pub const AFTER_CUT: f32 = 0.35;
@@ -386,21 +388,15 @@ pub fn umpire(played: &Played, t: f32, aspect: f32) -> Option<View> {
     let at = crate::people::UMPIRE_AT;
     there.then(|| {
         lens(
-            at + Vec3::new(2.7, 1.6, -3.1),
-            // Low in the picture, for the hand to be clear of the words.
-            at + Vec3::Y * 2.1,
+            // Past the batter in the crease in front of them.
+            at + Vec3::new(1.9, 1.6, -2.2),
+            // Low in the picture, for the hand to be clear of the words, and
+            // lower on a phone on its side, where they are bigger.
+            at + Vec3::Y * if aspect > 2.0 { 2.5 } else { 2.0 },
             aspect,
-            40.0,
+            54.0,
         )
     })
-}
-
-/// What a throw is watched from, once it is let go, if somebody is running
-/// or the ball had gone out of the infield.
-pub fn throw_in(played: &Played, t: f32, aspect: f32) -> Option<View> {
-    let throw = played.throw.filter(|throw| t >= throw.released)?;
-    let runs = played.legs.last().is_some_and(|l| l.end > throw.released);
-    (runs || leaves_the_infield(played).is_some()).then(|| at_the_stumps(&throw, aspect))
 }
 
 impl Shot {
@@ -421,6 +417,11 @@ impl Shot {
 
     /// `u` of the way, 0 to 1, from the view the ball was faced in.
     fn view(&self, u: f32, ball: Vec3, aspect: f32) -> View {
+        self.turned(u, ball, None, aspect)
+    }
+
+    /// That, turned `by` of the way to look at a place.
+    fn turned(&self, u: f32, ball: Vec3, towards: Option<(Vec3, f32)>, aspect: f32) -> View {
         let half = 0.5 * BEHIND_FOV.to_radians();
         let wide = 2.0 * (half.tan() * aspect).atan();
         // The batter and the ball this far apart, seen from the batter's side.
@@ -443,6 +444,11 @@ impl Shot {
         look.y = look
             .y
             .max((to.y - 0.36 * fov.to_radians()) * u + look.y * (1.0 - u));
+        if let Some((at, by)) = towards {
+            let off = angles(at - eye) - look;
+            // The short way round.
+            look += Vec2::new((off.x + PI).rem_euclid(TAU) - PI, off.y) * by;
+        }
         let dir = Quat::from_rotation_y(look.x) * Quat::from_rotation_x(-look.y) * Vec3::Z;
         lens(eye, eye + dir, aspect, fov)
     }
@@ -450,8 +456,9 @@ impl Shot {
 
 /// From behind the batter in play: still while the ball comes, so that it is
 /// always judged from the same place, then drawing back to show where it was
-/// hit, and going with it once it is out of the infield. With `still`, for a
-/// viewer who asks for less motion, it cuts to the view of both and stays.
+/// hit. It stays with the batter however far the ball goes, and turns to the
+/// stumps a throw comes in to if they are running. With `still`, for a viewer
+/// who asks for less motion, it cuts to the view of both and stays.
 pub fn from_behind(hit: Option<(&Played, f32)>, ball: Vec3, still: bool, aspect: f32) -> View {
     let ahead = (BEHIND_LOOKS - BEHIND).normalize();
     let faced = lens(BEHIND, BEHIND + ahead, aspect, BEHIND_FOV);
@@ -467,8 +474,12 @@ pub fn from_behind(hit: Option<(&Played, f32)>, ball: Vec3, still: bool, aspect:
         };
     }
     let t = played.bat.unwrap_or(0.0) + since;
-    with_the_ball(played, t, ball, aspect)
-        .unwrap_or_else(|| shot.view(smooth(since / shot.takes()), ball, aspect))
+    let throw = played.throw.filter(|_| !played.legs.is_empty());
+    let to = throw.map(|throw| {
+        let stumps = Vec3::new(0.0, 0.8, throw.end.z());
+        (stumps, smooth((t - throw.released) / TO_THE_STUMPS))
+    });
+    shot.turned(smooth(since / shot.takes()), ball, to, aspect)
 }
 
 fn smooth(x: f32) -> f32 {
@@ -576,8 +587,6 @@ mod tests {
                 let bat = p.bat.unwrap();
                 let batter = p.stance.feet() + Vec3::Y * 1.2;
                 let takes = Shot::of(&p).takes();
-                let cut = leaves_the_infield(&p).unwrap_or(f32::INFINITY);
-                let gone = |s: f32| bat + s >= cut;
                 for still in [false, true] {
                     let mut was: Option<View> = None;
                     let end = (p.dead - bat + 0.5).min(8.0);
@@ -587,34 +596,21 @@ mod tests {
                         let view = from_behind(Some((&p, s)), ball, still, aspect);
                         let way = |v: &View| -v.view.row(2).truncate();
                         let why = format!("{size:?} still={still} {:?} at {s:.2}", p.outcome);
-                        if s > takes || (gone(s) && !still) {
+                        if s > takes {
                             assert!(sees(&view, ball, size), "{why}: no ball at {ball}");
                         }
-                        // Both, until the camera goes with the ball. It
-                        // looks up from the batter to one hit high.
-                        if (!gone(s) || still) && (s < takes || ball.y < 6.0) {
+                        // Both, but it looks up from the batter to one hit high.
+                        if s < takes || ball.y < 6.0 {
                             assert!(sees(&view, batter, size), "{why}: no batter, ball {ball}");
                         }
-                        if !still && gone(s) {
-                            let out = ground::from_centre(view.eye);
-                            assert!(
-                                out < ground::ROPE && view.eye.y > 2.0,
-                                "{why}: {}",
-                                view.eye
-                            );
-                        }
-                        // One cut, as the ball leaves the infield.
-                        let cuts = gone(s) && !gone((i - 1) as f32 / 60.0);
+                        // Never a cut.
                         if let Some(was) = was
                             && !still
-                            && !cuts
                         {
                             let turned = way(&was).angle_between(way(&view));
                             assert!(turned < 4.0 / 60.0, "{why}: turns {turned}");
                             let moved = was.eye.distance(view.eye);
-                            // With the ball it goes as fast as the ball.
-                            let most = if gone(s) { 0.9 } else { 0.45 };
-                            assert!(moved < most, "{why}: moves {moved}");
+                            assert!(moved < 0.45, "{why}: moves {moved}");
                         }
                         was = Some(view);
                     }
@@ -624,12 +620,12 @@ mod tests {
     }
 
     #[test]
-    fn a_ball_looks_smaller_the_further_it_goes_until_the_cut() {
+    fn a_ball_looks_smaller_the_further_it_goes() {
         let mut far = 0;
         for p in hits() {
             let bat = p.bat.unwrap();
             let takes = Shot::of(&p).takes();
-            let until = leaves_the_infield(&p).unwrap_or(p.dead).min(p.dead) - bat - 0.02;
+            let until = p.live.unwrap_or(p.dead).min(p.dead) - bat - 0.02;
             // As it shows: its size over how deep in the picture it is.
             let size = |s: f32| {
                 let ball = p.path.at(bat + s);

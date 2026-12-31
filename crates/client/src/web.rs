@@ -28,6 +28,7 @@ use client::session::{
 };
 use game::difficulty::Difficulty;
 use game::innings::Format;
+use game::running::Judgement;
 use game::shot::{Key, Shot, Stroke};
 use game::stance::{ACROSS_MOST, FORWARD_RANGE, Hand};
 
@@ -913,9 +914,17 @@ fn field_key(button: i16, on_left: bool, level: Difficulty) -> Option<Key> {
     }
 }
 
-/// The input a key means while the session is in `phase` at `level`.
-fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase) -> Option<Input> {
+/// Seconds after the hit before Space means run, so that hitting it twice in a
+/// hurry to hit does not call one.
+const SPACE_RUNS: f32 = 0.25;
+
+/// The input a key means while the session is in `phase` at `level`, `hit`
+/// seconds after the ball was hit, if it has been.
+fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase, hit: Option<f32>) -> Option<Input> {
     let code = e.code();
+    if *phase == Phase::Ball && code == "Space" && hit >= Some(SPACE_RUNS) {
+        return Some(Input::Run);
+    }
     if *phase == Phase::Ball
         && let Some(key) = hit_key(&code, level)
     {
@@ -924,7 +933,7 @@ fn input(e: &KeyboardEvent, level: Difficulty, phase: &Phase) -> Option<Input> {
             soft: e.shift_key(),
         });
     }
-    // Space hits; Enter runs, and in play does nothing else.
+    // Enter runs, and in play does nothing else.
     if *phase == Phase::Ball && matches!(code.as_str(), "Enter" | "NumpadEnter") {
         return Some(Input::Run);
     }
@@ -1055,7 +1064,11 @@ fn keys_hint(level: Difficulty, batting: Batting) -> &'static str {
 
 /// What the button to run says.
 fn run_words(r: Running) -> String {
+    if r.refused {
+        return "No!".to_owned();
+    }
     match (r.called, r.ready) {
+        (_, true) if r.call == Judgement::Never => "No run".to_owned(),
         (0, _) => "Run".to_owned(),
         (n, true) => format!("Run {}", n + 1),
         (1, false) => "1 run…".to_owned(),
@@ -1211,7 +1224,8 @@ fn listen(app: &Rc<RefCell<App>>) {
             e.prevent_default();
             return;
         }
-        let Some(i) = input(&e, app.session.difficulty, &app.session.phase) else {
+        let hit = app.session.since_the_hit(app.clock.of(&e));
+        let Some(i) = input(&e, app.session.difficulty, &app.session.phase, hit) else {
             return;
         };
         // Keys go to the page, not to the country list.
@@ -1870,7 +1884,9 @@ fn hud(app: &mut App, now: f64) {
     if let Some(r) = running {
         put_html(app, "run-words", run_words(r));
         if let Some(e) = element("run") {
-            let _ = e.class_list().toggle_with_force("wait", !r.ready);
+            let never = r.call == Judgement::Never;
+            let _ = e.class_list().toggle_with_force("wait", !r.ready || never);
+            let _ = e.class_list().toggle_with_force("no", r.refused);
         }
     }
     show(

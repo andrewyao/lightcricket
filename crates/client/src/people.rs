@@ -1148,7 +1148,8 @@ fn cheer(mut f: Figure, since: f32) -> Figure {
 }
 
 pub const UMPIRE_AT: Vec3 = Vec3::new(0.45, 0.0, 21.6);
-const NON_STRIKER_AT: Vec3 = Vec3::new(1.1, 0.0, 18.4);
+/// Behind the popping crease at the bowler's end.
+const NON_STRIKER_AT: Vec3 = Vec3::new(1.1, 0.0, PITCH - POPPING + 0.3);
 
 /// Seconds after the ball is dead that the umpire gives a decision, and takes
 /// to raise an arm.
@@ -1206,16 +1207,14 @@ fn umpire(played: Option<&Played>, t: f32) -> Figure {
     }
 }
 
-/// The non-striker, backing up a step as the ball is bowled.
+/// The non-striker, waiting in their ground until they are called.
 fn non_striker(t: f32) -> Figure {
-    let step = smooth((t + 0.5) / 0.6) * 1.2;
     padded(person(
         5,
-        NON_STRIKER_AT - Vec3::Z * step,
+        NON_STRIKER_AT,
         PI,
         Pose {
-            speed: smooth_rate((t + 0.5) / 0.6) * 1.2 / 0.6,
-            phase: (SQUARE + (step - 1.2) * strides(1.8)).rem_euclid(1.0),
+            phase: SQUARE,
             clock: t,
             ..Pose::default()
         },
