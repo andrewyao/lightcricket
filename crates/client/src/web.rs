@@ -15,6 +15,7 @@ use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEven
 use client::board;
 use client::eye::{Poses, Seen, Stepping, Went};
 use client::frame;
+use client::map;
 use client::nation::Nation;
 use client::native;
 use client::phone::{self, Offset, Phone, Reading};
@@ -32,6 +33,9 @@ use game::stance::{ACROSS_MOST, FORWARD_RANGE, Hand};
 
 use crate::link::{self, Link, Said};
 use crate::watch::{self, Webcam};
+
+/// Seconds between one drawing of the map and the next.
+const MAP_EVERY: f64 = 0.05;
 
 /// The frame callback, which asks for itself again.
 type Frame = Closure<dyn FnMut()>;
@@ -237,6 +241,8 @@ struct App {
     /// When the readout last changed.
     perf_at: f64,
     bests: Bests,
+    /// When the map was last drawn, by the game's clock.
+    mapped: f64,
     /// The choices and bests as last written to the browser.
     saved: String,
     /// Whether the app was last told to keep the screen awake.
@@ -869,6 +875,7 @@ async fn run() -> Result<(), String> {
         shown: Vec::new(),
         frames: VecDeque::new(),
         perf_at: f64::NEG_INFINITY,
+        mapped: f64::NEG_INFINITY,
         bests,
         saved,
         awake: false,
@@ -1415,6 +1422,25 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             let covered = board::covered(session.person, aspect);
             scene.instances.extend(board::letters(session, t, covered));
             gpu.draw(&view, &scene.draw());
+            if t - app.mapped >= MAP_EVERY || t < app.mapped {
+                app.mapped = t;
+                let ball_time = app.session.ball_time(t);
+                let shows = matches!(app.session.phase, Phase::Ball | Phase::Replay { .. });
+                let hit = app.session.phase == Phase::Ball
+                    && app
+                        .session
+                        .played
+                        .as_ref()
+                        .and_then(|p| p.bat)
+                        .is_some_and(|bat| ball_time >= bat);
+                let map = if shows {
+                    map::svg(&scene, hit)
+                } else {
+                    String::new()
+                };
+                put_html(&mut app, "map", map);
+                show("map", shows);
+            }
             perf(&mut app, wall());
             keep(&mut app);
             hud(&mut app, t);

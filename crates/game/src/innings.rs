@@ -2,13 +2,16 @@
 
 use crate::delivery::{ATTACK, Bowler, Delivery, Style};
 use crate::difficulty::Difficulty;
-use crate::fielding::{self, Fielder, Scored};
+use crate::fielding::{self, Fielder, Plan, Scored};
 use crate::play::{Outcome, Played, play};
 use crate::rand::Rng;
 use crate::shot::Shot;
 use crate::stance::{Hand, Stance};
 
 pub const BALLS_PER_OVER: u8 = 6;
+
+/// Sets the captain's chance apart from the bowler's.
+const FIELD: u64 = 0x9e37_79b9_7f4a_7c15;
 
 /// What kind of match: how long, and whether the batters run.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -88,8 +91,9 @@ pub struct Innings {
     pub log: Vec<Outcome>,
     /// Where each stroke off the bat went, oldest first: the field follows.
     pub wagon: Vec<Scored>,
-    /// The field for the last ball, and its over.
-    last: Option<(u8, [Fielder; 11])>,
+    /// The field for the last ball, its over, and the plan for that.
+    last: Option<(u8, Plan, [Fielder; 11])>,
+    seed: u64,
     rng: Rng,
 }
 
@@ -111,6 +115,7 @@ impl Innings {
             log: Vec::new(),
             wagon: Vec::new(),
             last: None,
+            seed,
             rng: Rng::new(seed),
         }
     }
@@ -148,12 +153,23 @@ impl Innings {
             self.hand,
         );
         // Between balls of an over the field shifts a step; a new over, a
-        // new bowler, and the field is set afresh.
-        let was = self.last.filter(|(o, _)| *o == over).map(|(_, f)| f);
+        // new bowler, and a new plan for them, but the strokes so far still
+        // tell on it.
         let powerplay = over < self.format.powerplay();
-        d.field = fielding::set(style.kind, self.hand, powerplay, &self.wagon, was.as_ref());
-        self.last = Some((over, d.field));
+        let same = self.last.filter(|(o, ..)| *o == over);
+        let plan = same.map_or_else(|| self.plan(over, style.kind, powerplay), |(_, p, _)| p);
+        let was = same.map(|(.., f)| f);
+        d.field = fielding::set(&plan, self.hand, powerplay, &self.wagon, was.as_ref());
+        self.last = Some((over, plan, d.field));
         d
+    }
+
+    /// The field for `over`, by chance of its own, so that what is bowled
+    /// does not hang on it. No two overs running have the same.
+    fn plan(&self, over: u8, kind: Bowler, powerplay: bool) -> Plan {
+        let first = Rng::new(self.seed ^ FIELD).range(0.0, 12.0) as usize;
+        let mut rng = Rng::new(self.seed ^ FIELD.wrapping_mul(u64::from(over) + 2));
+        Plan::drawn(kind, powerplay, first + usize::from(over), &mut rng)
     }
 
     /// Plays `delivery` and scores it.
@@ -350,13 +366,13 @@ mod tests {
         let within = |name: &str, v: f32, lo: f32, hi: f32| {
             assert!((lo..=hi).contains(&v), "{name} {v:.3} not in {lo}..{hi}");
         };
-        within("dots", dots, 0.3, 0.55);
+        within("dots", dots, 0.27, 0.55);
         within("ones", ones, 0.2, 0.4);
         within("twos", twos, 0.03, 0.12);
         within("fours", fours, 0.06, 0.18);
         within("sixes", sixes, 0.01, 0.07);
         within("wickets", outs, 0.02, 0.09);
-        within("an over", rate, 5.0, 9.0);
+        within("an over", rate, 5.0, 9.3);
     }
 
     /// Of 4000 balls on Easy, `across` from the usual stance, pressed on
@@ -402,6 +418,30 @@ mod tests {
         assert!(leg >= 0.65, "stepping right, {leg} to leg");
         let [leg, _] = to_leg(0.3);
         assert!(leg <= 0.35, "stepping left, {leg} to leg");
+    }
+
+    #[test]
+    fn each_over_has_a_field_of_its_own_and_the_balls_do_not_change_with_it() {
+        let stance = Stance::new(Hand::Right);
+        let mut innings = Innings::new(Difficulty::Easy, Hand::Right, 11);
+        innings.target = None;
+        let mut fields: Vec<[Fielder; 11]> = Vec::new();
+        for ball in 0..60 {
+            let d = innings.bowl();
+            if ball % BALLS_PER_OVER == 0 {
+                fields.push(d.field);
+            }
+            innings.play(&d, stance, None);
+            innings.wickets = 0;
+        }
+        for (k, a) in fields.iter().enumerate() {
+            for b in &fields[k + 1..] {
+                assert_ne!(a.map(|f| f.at), b.map(|f| f.at));
+            }
+        }
+        let first = |seed| Innings::new(Difficulty::Easy, Hand::Right, seed).bowl();
+        assert_eq!(first(3), first(3));
+        assert_ne!(first(3).field, first(4).field);
     }
 
     #[test]

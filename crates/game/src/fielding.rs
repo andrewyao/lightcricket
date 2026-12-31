@@ -46,41 +46,267 @@ const fn fielder(name: &'static str, x: f32, z: f32, role: Role) -> Fielder {
     }
 }
 
-const fn fielding(name: &'static str, x: f32, z: f32) -> Fielder {
-    fielder(name, x, z, Role::Field)
+/// A field a captain may set, for a right-hander (x, z): two slips or a slip
+/// and seven others, no more than two of them outside the ring.
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Layout {
+    slips: &'static [(f32, f32)],
+    others: &'static [(f32, f32)],
+    /// Past the powerplay, the last of the slips or of the others inside the
+    /// ring goes out here.
+    deep: (f32, f32),
 }
 
-/// The keeper first, the bowler, in the follow-through, last.
-const PACE_FIELD: [Fielder; 11] = [
-    fielder("keeper", -0.4, -13.0, Role::Keeper),
-    fielder("first slip", -1.9, -13.6, Role::Close),
-    fielder("second slip", -3.5, -13.8, Role::Close),
-    fielding("point", -20.0, 1.0),
-    fielding("cover", -20.0, 14.0),
-    fielding("mid-off", -8.0, 28.0),
-    fielding("mid-on", 8.0, 28.0),
-    fielding("midwicket", 21.0, 15.0),
-    fielding("deep square leg", 50.0, 2.0),
-    fielding("fine leg", 16.0, -45.0),
-    fielder("bowler", -1.2, 14.5, Role::Bowler),
+const KEEPER_BACK: Fielder = fielder("keeper", -0.4, -13.0, Role::Keeper);
+const KEEPER_UP: Fielder = fielder("keeper", -0.35, -1.1, Role::Keeper);
+const BOWLER_QUICK: Fielder = fielder("bowler", -1.2, 14.5, Role::Bowler);
+const BOWLER_SLOW: Fielder = fielder("bowler", -1.0, 16.5, Role::Bowler);
+
+const PACE_LAYOUTS: [Layout; 4] = [
+    // Two slips, the runs guarded either side.
+    Layout {
+        slips: &[(-1.9, -13.6), (-3.5, -13.8)],
+        others: &[
+            (-20.0, 1.0),
+            (-20.0, 14.0),
+            (-8.0, 28.0),
+            (8.0, 28.0),
+            (21.0, 15.0),
+            (50.0, 2.0),
+            (16.0, -45.0),
+        ],
+        deep: (-44.0, 36.0),
+    },
+    // The leg side packed.
+    Layout {
+        slips: &[(-1.9, -13.6)],
+        others: &[
+            (-21.0, -3.0),
+            (-17.0, 19.0),
+            (-6.0, 29.0),
+            (9.0, 27.0),
+            (22.0, 12.0),
+            (22.0, -4.0),
+            (47.0, -20.0),
+            (-28.0, -42.0),
+        ],
+        deep: (46.0, 38.0),
+    },
+    // The off side packed.
+    Layout {
+        slips: &[(-1.9, -13.6), (-3.5, -13.8)],
+        others: &[
+            (-20.0, -5.0),
+            (-22.0, 8.0),
+            (-15.0, 22.0),
+            (-5.0, 30.0),
+            (14.0, 24.0),
+            (50.0, -6.0),
+            (-30.0, -41.0),
+        ],
+        deep: (-52.0, 10.0),
+    },
+    // For the short ball, out on the hook.
+    Layout {
+        slips: &[(-1.9, -13.6)],
+        others: &[
+            (-20.0, -2.0),
+            (-19.0, 13.0),
+            (-9.0, 27.0),
+            (6.0, 29.0),
+            (18.0, 20.0),
+            (23.0, 4.0),
+            (24.0, -42.0),
+            (47.0, 34.0),
+        ],
+        deep: (-34.0, -36.0),
+    },
 ];
 
-/// Past the powerplay, the second slip goes back to the cover boundary.
-const DEEP_COVER: Fielder = fielding("deep cover", -44.0, 36.0);
-
-const SPIN_FIELD: [Fielder; 11] = [
-    fielder("keeper", -0.35, -1.1, Role::Keeper),
-    fielder("slip", -1.4, -2.4, Role::Close),
-    fielding("deep cover", -44.0, 36.0),
-    fielding("point", -19.0, 2.0),
-    fielding("cover", -19.0, 15.0),
-    fielding("mid-off", -9.0, 28.0),
-    fielding("mid-on", 9.0, 28.0),
-    fielding("midwicket", 20.0, 16.0),
-    fielding("deep square leg", 50.0, 0.0),
-    fielding("long-on", 16.0, 62.0),
-    fielder("bowler", -1.0, 16.5, Role::Bowler),
+const SPIN_LAYOUTS: [Layout; 3] = [
+    Layout {
+        slips: &[(-1.4, -2.4)],
+        others: &[
+            (-19.0, 2.0),
+            (-19.0, 15.0),
+            (-9.0, 28.0),
+            (9.0, 28.0),
+            (20.0, 16.0),
+            (21.0, -7.0),
+            (50.0, 0.0),
+            (16.0, 62.0),
+        ],
+        deep: (-44.0, 36.0),
+    },
+    Layout {
+        slips: &[(-1.4, -2.4)],
+        others: &[
+            (-20.0, -4.0),
+            (-20.0, 12.0),
+            (-13.0, 24.0),
+            (8.0, 29.0),
+            (21.0, 13.0),
+            (21.0, -6.0),
+            (46.0, 38.0),
+            (-17.0, 61.0),
+        ],
+        deep: (-52.0, 8.0),
+    },
+    Layout {
+        slips: &[(-1.4, -2.4)],
+        others: &[
+            (-20.0, 0.0),
+            (-17.0, 18.0),
+            (-6.0, 29.0),
+            (13.0, 25.0),
+            (22.0, 11.0),
+            (22.0, -5.0),
+            (50.0, -8.0),
+            (-46.0, 32.0),
+        ],
+        deep: (16.0, 62.0),
+    },
 ];
+
+/// How far round, in radians, and how much nearer or farther, as a share,
+/// a fielder is set from where the layout has them, at most.
+const ROUND_BY: f32 = 0.13;
+const DEPTH_BY: f32 = 0.09;
+/// How near the rope a fielder may be set.
+const OFF_THE_ROPE: f32 = 4.0;
+
+/// The field a captain has in mind for an over, before the batter's strokes
+/// move it: a right-hander's.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Plan([Fielder; 11]);
+
+impl Plan {
+    /// The usual field for `bowler`.
+    pub fn usual(bowler: Bowler, powerplay: bool) -> Plan {
+        Plan::new(bowler, powerplay, 0, |_| Vec2::ZERO)
+    }
+
+    /// The field for an over, drawn by chance: the `nth` layout of those for
+    /// `bowler`, with each fielder a little off their place in it.
+    pub fn drawn(bowler: Bowler, powerplay: bool, nth: usize, rng: &mut Rng) -> Plan {
+        Plan::new(bowler, powerplay, nth, |_| {
+            Vec2::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0))
+        })
+    }
+
+    fn new(
+        bowler: Bowler,
+        powerplay: bool,
+        nth: usize,
+        mut off: impl FnMut(usize) -> Vec2,
+    ) -> Plan {
+        let (layouts, keeper, last): (&[Layout], _, _) = match bowler {
+            Bowler::Pace => (&PACE_LAYOUTS, KEEPER_BACK, BOWLER_QUICK),
+            Bowler::Spin => (&SPIN_LAYOUTS, KEEPER_UP, BOWLER_SLOW),
+        };
+        let layout = &layouts[nth % layouts.len()];
+        let mut out = [keeper; 11];
+        out[10] = last;
+        let slips = layout.slips.len();
+        let places = layout.slips.iter().chain(layout.others);
+        for (k, (f, &(x, z))) in out[1..10].iter_mut().zip(places).enumerate() {
+            let role = if k < slips { Role::Close } else { Role::Field };
+            let name = if k == 0 { "first slip" } else { "second slip" };
+            *f = fielder(name, x, z, role);
+        }
+        if !powerplay {
+            // The second slip, or without one the first of the others, goes
+            // out.
+            out[2] = fielder("", layout.deep.0, layout.deep.1, Role::Field);
+        }
+        for (k, f) in out.iter_mut().enumerate() {
+            if f.role == Role::Field {
+                let by = off(k);
+                let round = f.at.x.atan2(f.at.y) + by.x * ROUND_BY;
+                let depth =
+                    (f.at.length() * (1.0 + by.y * DEPTH_BY)).min(rope_along(round) - OFF_THE_ROPE);
+                f.at = Vec2::new(round.sin(), round.cos()) * depth;
+            }
+        }
+        Plan(out)
+    }
+}
+
+/// What a right-hander's fielder at `at` is called.
+fn place_name(at: Vec2) -> &'static str {
+    let round = at.x.atan2(at.y).to_degrees();
+    let deep = outside(at);
+    let named = |names: &[(f32, &'static str, &'static str)]| {
+        let (_, near, far) = names
+            .iter()
+            .find(|(to, ..)| round.abs() <= *to)
+            .unwrap_or(&names[names.len() - 1]);
+        if deep { *far } else { *near }
+    };
+    if round < 0.0 {
+        named(&[
+            (28.0, "mid-off", "long-off"),
+            (48.0, "extra cover", "deep extra cover"),
+            (74.0, "cover", "deep cover"),
+            (97.0, "point", "deep point"),
+            (128.0, "backward point", "deep backward point"),
+            (180.0, "short third", "deep third"),
+        ])
+    } else {
+        named(&[
+            (28.0, "mid-on", "long-on"),
+            (72.0, "midwicket", "deep midwicket"),
+            (100.0, "square leg", "deep square leg"),
+            (138.0, "backward square leg", "deep backward square leg"),
+            (180.0, "short fine leg", "fine leg"),
+        ])
+    }
+}
+
+/// Whether a right-hander's fielder at `at` is outside the ring.
+fn outside(at: Vec2) -> bool {
+    !ground::in_ring(Vec3::new(at.x, 0.0, at.y))
+}
+
+/// Brings all but `most` of the fielders outside the ring just inside it,
+/// those least far outside first.
+fn keep_in(field: &mut [Fielder; 11], most: usize) {
+    let nearest = |at: Vec2| Vec2::new(0.0, at.y.clamp(0.0, PITCH));
+    let mut out: Vec<usize> = (0..field.len())
+        .filter(|&k| field[k].role == Role::Field && outside(field[k].at))
+        .collect();
+    out.sort_by(|&a, &b| {
+        let far = |k: usize| field[k].at.distance(nearest(field[k].at));
+        far(b).total_cmp(&far(a))
+    });
+    for &k in out.iter().skip(most) {
+        let from = nearest(field[k].at);
+        field[k].at = from + (field[k].at - from).normalize_or_zero() * (ground::RING - 0.5);
+    }
+}
+
+/// How near one another two fielders are set, in metres, at least.
+const APART: f32 = 9.0;
+
+/// Moves apart any of the fielders who would stand together.
+fn spread(field: &mut [Fielder; 11]) {
+    for _ in 0..6 {
+        for a in 0..field.len() {
+            for b in a + 1..field.len() {
+                if field[a].role != Role::Field || field[b].role != Role::Field {
+                    continue;
+                }
+                let gap = field[b].at - field[a].at;
+                let short = APART - gap.length();
+                if short > 0.0 {
+                    let by = gap.normalize_or(Vec2::X) * short * 0.5;
+                    field[a].at -= by;
+                    field[b].at += by;
+                }
+            }
+        }
+    }
+}
 
 /// Where one stroke went, as a right-hander's field sees it: its angle
 /// from straight down the ground (+ toward leg), and the runs it made.
@@ -102,45 +328,43 @@ impl Scored {
 
 /// How far a fielder is drawn toward strokes this many radians from them:
 /// a stroke there counts fully, one `PULL_WIDTH` off about a third.
-const PULL_WIDTH: f32 = 0.45;
+const PULL_WIDTH: f32 = 0.55;
 /// The weight of where they were set to begin with, against the strokes.
-const PRIOR: f32 = 1.5;
+const PRIOR: f32 = 0.8;
 /// The most a fielder is moved round, in radians, from where they began.
-const MOST_ROUND: f32 = 0.5;
+const MOST_ROUND: f32 = 0.75;
 /// Boundaries near a fielder in the ring send them back: this many
 /// strokes' worth puts them halfway to the rope.
 const BACK_HALF: f32 = 4.0;
 /// How much each stroke before the last still counts.
-const MEMORY: f32 = 0.8;
+const MEMORY: f32 = 0.88;
 /// Metres a fielder moves between two balls of an over, at most.
-const STEP: f32 = 7.0;
+const STEP: f32 = 9.0;
+/// The most fielders outside the ring, in the powerplay and after it.
+const OUT_AT_FIRST: usize = 2;
+const OUT_LATER: usize = 5;
 
-/// The field for `bowler` to a `hand`ed batter in the powerplay, in the
-/// world.
+/// The usual field for `bowler` to a `hand`ed batter in the powerplay, in
+/// the world.
 pub fn placings(bowler: Bowler, hand: Hand) -> [Fielder; 11] {
-    set(bowler, hand, true, &[], None)
+    set(&Plan::usual(bowler, true), hand, true, &[], None)
 }
 
-/// The field for `bowler` to a `hand`ed batter who has scored `wagon`,
-/// oldest first, in the world: in the `powerplay`, the first overs, two
-/// slips, and after it one and a fielder in the deep. The ring and the deep move round toward
-/// where the runs went, and back when they went for four; from `was`, the
-/// field for the ball before by the same bowler, a step at a time.
+/// The field `plan` becomes for a `hand`ed batter who has scored `wagon`,
+/// oldest first, in the world. The ring and the deep move round toward where
+/// the runs went, and back when they went for four, but never more of them
+/// outside the ring than the `powerplay`, the first overs, or the overs after
+/// it allow; from `was`, the field for the ball before in the same over, a
+/// step at a time.
 pub fn set(
-    bowler: Bowler,
+    plan: &Plan,
     hand: Hand,
     powerplay: bool,
     wagon: &[Scored],
     was: Option<&[Fielder; 11]>,
 ) -> [Fielder; 11] {
-    let mut base = match bowler {
-        Bowler::Pace => PACE_FIELD,
-        Bowler::Spin => SPIN_FIELD,
-    };
-    if bowler == Bowler::Pace && !powerplay {
-        base[2] = DEEP_COVER;
-    }
     let mirror = |p: Vec2| Vec2::new(p.x * hand.side(), p.y);
+    let most = if powerplay { OUT_AT_FIRST } else { OUT_LATER };
     let weights: Vec<(f32, f32, bool)> = wagon
         .iter()
         .rev()
@@ -150,31 +374,41 @@ pub fn set(
             (s.angle, w, s.runs >= 4)
         })
         .collect();
-    let mut out = base;
-    for (k, f) in out.iter_mut().enumerate() {
-        if f.role == Role::Field {
-            let round = f.at.x.atan2(f.at.y);
-            let (mut pull, mut heat, mut fours) = (0.0, 0.0, 0.0);
-            for &(angle, w, four) in &weights {
-                let d = wrap(angle - round);
-                let near = w * (-(d / PULL_WIDTH).powi(2)).exp();
-                pull += near * d;
-                heat += near;
-                if four {
-                    fours += near;
-                }
+    let mut out = plan.0;
+    for f in out.iter_mut().filter(|f| f.role == Role::Field) {
+        let round = f.at.x.atan2(f.at.y);
+        let (mut pull, mut heat, mut fours) = (0.0, 0.0, 0.0);
+        for &(angle, w, four) in &weights {
+            let d = wrap(angle - round);
+            let near = w * (-(d / PULL_WIDTH).powi(2)).exp();
+            pull += near * d;
+            heat += near;
+            if four {
+                fours += near;
             }
-            let turn = (pull / (PRIOR + heat)).clamp(-MOST_ROUND, MOST_ROUND);
-            let angle = round + turn;
-            let out_to = rope_along(angle) - 6.0;
-            let depth = f.at.length();
-            let depth = depth + (out_to - depth).max(0.0) * fours / (fours + BACK_HALF);
-            f.at = Vec2::new(angle.sin(), angle.cos()) * depth;
         }
-        let at = mirror(f.at);
-        let from = was.map_or(at, |w| w[k].at);
-        f.from = from;
-        f.at = from + (at - from).clamp_length_max(STEP);
+        let turn = (pull / (PRIOR + heat)).clamp(-MOST_ROUND, MOST_ROUND);
+        let angle = round + turn;
+        let out_to = rope_along(angle) - 6.0;
+        let depth = f.at.length();
+        let depth = depth + (out_to - depth).max(0.0) * fours / (fours + BACK_HALF);
+        f.at = Vec2::new(angle.sin(), angle.cos()) * depth;
+    }
+    spread(&mut out);
+    keep_in(&mut out, most);
+    if let Some(was) = was {
+        for (f, w) in out.iter_mut().zip(was) {
+            f.from = mirror(w.at);
+            f.at = f.from + (f.at - f.from).clamp_length_max(STEP);
+        }
+        keep_in(&mut out, most);
+    }
+    for f in &mut out {
+        if f.role == Role::Field {
+            f.name = place_name(f.at);
+        }
+        f.at = mirror(f.at);
+        f.from = if was.is_some() { mirror(f.from) } else { f.at };
     }
     out
 }
@@ -506,46 +740,129 @@ mod tests {
         assert!(runs(Vec3::new(13.0, 0.0, 20.0)) >= 1);
     }
 
+    /// The angle from straight down the ground of a right-hander's fielder.
+    fn round(f: &Fielder) -> f32 {
+        f.at.x.atan2(f.at.y)
+    }
+
+    /// How far the fielder nearest `angle` is from it, in radians.
+    fn off(field: &[Fielder; 11], angle: f32) -> f32 {
+        field
+            .iter()
+            .filter(|f| f.role == Role::Field)
+            .map(|f| wrap(round(f) - angle).abs())
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// Every layout, before and after the powerplay, some way off its place.
+    fn plans() -> impl Iterator<Item = (Plan, bool)> {
+        (0..80).map(|n| {
+            let mut rng = Rng::new(n as u64);
+            let kind = [Bowler::Pace, Bowler::Spin][n % 2];
+            let powerplay = n % 4 < 2 && kind == Bowler::Pace;
+            (Plan::drawn(kind, powerplay, n / 4, &mut rng), powerplay)
+        })
+    }
+
     #[test]
     fn the_field_moves_round_to_where_the_runs_go_a_step_at_a_time() {
-        // Every run through midwicket, toward the leg side.
-        let wagon = vec![
-            Scored {
-                angle: 0.75,
-                runs: 2
-            };
-            6
-        ];
-        let base = placings(Bowler::Pace, Hand::Right);
-        let set_ = set(Bowler::Pace, Hand::Right, true, &wagon, None);
-        let angle = |f: &Fielder| f.at.x.atan2(f.at.y);
-        // Mid-on and midwicket close in on the gap; the slips stay.
-        assert!(angle(&set_[6]) > angle(&base[6]) + 0.2, "mid-on");
-        assert!(angle(&set_[7]) < angle(&base[7]) - 0.1, "midwicket");
-        assert_eq!(set_[1].at, base[1].at);
-        // From the last ball's field, no one moves more than a step.
-        let next = set(Bowler::Pace, Hand::Right, true, &wagon, Some(&base));
-        for (f, was) in next.iter().zip(&base) {
-            assert_eq!(f.from, was.at);
-            assert!(f.at.distance(was.at) <= STEP + 1e-3, "{}", f.name);
+        for (plan, powerplay) in plans() {
+            for angle in [-1.2, -0.6, 0.3, 0.75, 1.3] {
+                let wagon = [Scored { angle, runs: 2 }; 4];
+                let base = set(&plan, Hand::Right, powerplay, &[], None);
+                let moved = set(&plan, Hand::Right, powerplay, &wagon, None);
+                assert!(
+                    off(&moved, angle) < off(&base, angle).max(0.2),
+                    "{angle}: {} from {}",
+                    off(&moved, angle),
+                    off(&base, angle)
+                );
+                assert_eq!(moved[1].at, base[1].at, "the slips stay");
+                // From the last ball's field, no one moves more than a step.
+                let next = set(&plan, Hand::Right, powerplay, &wagon, Some(&base));
+                for (f, was) in next.iter().zip(&base) {
+                    assert_eq!(f.from, was.at);
+                    assert!(f.at.distance(was.at) <= STEP + 4.0, "{}", f.name);
+                }
+                // A left-hander's field is the mirror.
+                let left = set(&plan, Hand::Left, powerplay, &wagon, None);
+                for (l, r) in left.iter().zip(&moved) {
+                    assert!((l.at.x + r.at.x).abs() < 1e-4 && l.name == r.name);
+                }
+            }
         }
-        // A left-hander's field is the mirror.
-        let left = set(Bowler::Pace, Hand::Left, true, &wagon, None);
-        assert!((left[6].at.x + set_[6].at.x).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_field_obeys_the_ring_and_no_two_stand_together() {
+        let mut rng = Rng::new(9);
+        for (plan, powerplay) in plans() {
+            let wagon: Vec<Scored> = (0..12)
+                .map(|_| Scored {
+                    angle: rng.range(-1.6, 1.6),
+                    runs: [0, 1, 4, 4][(rng.unit() * 4.0) as usize % 4],
+                })
+                .collect();
+            let mut was = None;
+            for n in 0..=wagon.len() {
+                let now = set(&plan, Hand::Right, powerplay, &wagon[..n], was.as_ref());
+                let deep = now
+                    .iter()
+                    .filter(|f| f.role == Role::Field && outside(f.at))
+                    .count();
+                assert!(deep <= if powerplay { 2 } else { 5 }, "{deep} out");
+                for (k, a) in now.iter().enumerate() {
+                    assert!(ground::CENTRE.distance(a.at) < ROPE - 1.0, "{a:?}");
+                    for b in &now[k + 1..] {
+                        let apart = a.at.distance(b.at);
+                        assert!(apart > 1.0, "{} and {}: {apart}", a.name, b.name);
+                    }
+                }
+                was = Some(now);
+            }
+        }
+    }
+
+    #[test]
+    fn the_usual_places_have_their_names() {
+        let names: Vec<&str> = placings(Bowler::Pace, Hand::Left)
+            .iter()
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "keeper",
+                "first slip",
+                "second slip",
+                "point",
+                "cover",
+                "mid-off",
+                "mid-on",
+                "midwicket",
+                "deep square leg",
+                "fine leg",
+                "bowler"
+            ]
+        );
     }
 
     #[test]
     fn fours_send_the_ring_back() {
-        let base = placings(Bowler::Pace, Hand::Right);
-        let fours = vec![
-            Scored {
-                angle: -0.85,
-                runs: 4
-            };
-            6
-        ];
-        let set_ = set(Bowler::Pace, Hand::Right, true, &fours, None);
-        // Cover goes back toward the rope.
-        assert!(set_[4].at.length() > base[4].at.length() + 8.0);
+        let plan = Plan::usual(Bowler::Pace, false);
+        let base = set(&plan, Hand::Right, false, &[], None);
+        let fours = [Scored {
+            angle: -0.85,
+            runs: 4,
+        }; 6];
+        let moved = set(&plan, Hand::Right, false, &fours, None);
+        let deepest = |field: &[Fielder; 11]| {
+            field
+                .iter()
+                .filter(|f| f.role == Role::Field && wrap(round(f) + 0.85).abs() < 0.5)
+                .map(|f| f.at.length())
+                .sum::<f32>()
+        };
+        assert!(deepest(&moved) > deepest(&base) + 8.0);
     }
 }

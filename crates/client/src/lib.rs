@@ -6,6 +6,7 @@ pub mod camera;
 pub mod eye;
 pub mod frame;
 pub mod kit;
+pub mod map;
 pub mod nation;
 #[cfg(target_arch = "wasm32")]
 pub mod native;

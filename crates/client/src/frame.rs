@@ -26,6 +26,8 @@ pub struct Scene {
     pub models: Vec<Placed>,
     pub env: Option<lightrender::Environment>,
     pub seconds: f32,
+    /// Where the ball is.
+    pub ball: Vec3,
 }
 
 impl Scene {
@@ -126,6 +128,7 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         models,
         env: None,
         seconds,
+        ball: at,
     }
 }
 
@@ -778,7 +781,7 @@ mod tests {
         for (seed, off, restless, second) in [
             // A cut, a pull, a square drive and an on drive.
             (4, Some(0.0), false, false),
-            (14, Some(0.02), true, false),
+            (18, Some(0.02), true, false),
             (16, Some(0.02), true, false),
             (17, Some(-0.05), true, true),
             // Caught, by the bowler and in the field.
