@@ -7,7 +7,7 @@ use glam::Vec3;
 use lightrender::{Instance, Shape};
 
 use art::{letters, surface};
-use game::ground::MID;
+use game::ground::{MID, SCREEN_SIZE, SCREENS};
 use game::innings::{Innings, Status};
 use game::play::Outcome;
 
@@ -15,8 +15,8 @@ use crate::session::{Person, Phase, Players, Session};
 
 /// The screens stand this far from the middle of the ground, one behind each
 /// end, and are this big.
-pub const AWAY: f32 = 71.0;
-pub const SIZE: Vec3 = Vec3::new(26.0, 12.4, 0.6);
+pub const AWAY: f32 = SCREENS;
+pub const SIZE: Vec3 = Vec3::new(SCREEN_SIZE.x, SCREEN_SIZE.y, 0.6);
 /// The words keep this far in from the sides, and above this height. The
 /// bowler's arm, and nearly every ball, crosses only the plain part below.
 const MARGIN: f32 = 0.5;

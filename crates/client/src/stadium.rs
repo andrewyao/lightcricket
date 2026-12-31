@@ -9,7 +9,10 @@ use lightrender::scene::along;
 use lightrender::{Environment, Grade, Instance, Material, Shape};
 
 use art::surface;
-use game::ground::{MID, PITCH, PITCH_HALF_WIDTH, ROPE};
+use game::ground::{
+    BOARD_HEIGHT, BOARDS, MID, PITCH, PITCH_HALF_WIDTH, ROPE, STANDS, TIER_DEPTH, TIER_LIFT,
+    TIER_RISE, UPPER, UPPER_DEPTH, UPPER_LIFT, UPPER_RISE,
+};
 
 use crate::board;
 use crate::kit::wicket;
@@ -18,10 +21,6 @@ const GRASS: [f32; 3] = [0.295, 0.455, 0.185];
 const CLAY: [f32; 3] = [0.695, 0.571, 0.413];
 const CONCRETE: [f32; 3] = [0.62, 0.62, 0.6];
 const SEAT_BACK: [f32; 3] = [0.15, 0.17, 0.22];
-
-/// The boards stand this far out, past the rope; the stands start here.
-const BOARDS: f32 = ROPE + 3.0;
-const STANDS: f32 = ROPE + 12.0;
 
 fn at_mid(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, MID + z)
@@ -78,8 +77,8 @@ pub fn stadium() -> Vec<Instance> {
         out.push(
             Instance::new(
                 Shape::Box,
-                at_mid(BOARDS * t.sin(), 0.45, BOARDS * t.cos()),
-                Vec3::new(len, 0.9, 0.12),
+                at_mid(BOARDS * t.sin(), BOARD_HEIGHT / 2.0, BOARDS * t.cos()),
+                Vec3::new(len, BOARD_HEIGHT, 0.12),
                 t,
                 if i / 3 % 2 == 0 {
                     [0.04, 0.19, 0.34]
@@ -244,7 +243,7 @@ fn stands(out: &mut Vec<Instance>) {
             side: Vec3::new(t.cos(), 0., -t.sin()),
         };
         // Lower bowl and parapet, with a glazed hospitality level above.
-        out.push(bay.tier(STANDS, 1.3, 14., 7.3));
+        out.push(bay.tier(STANDS, TIER_LIFT, TIER_DEPTH, TIER_RISE));
         out.push(bay.slab(STANDS - 0.2, 1., 2., 0.8, FASCIA));
         out.push(bay.slab(STANDS - 0.2, 2., 0.14, 0.94, TRIM));
         out.push(
@@ -259,7 +258,7 @@ fn stands(out: &mut Vec<Instance>) {
         if sector == 0 {
             bay.pavilion(out);
         } else if sector > 1 && sector < SECTIONS / 2 - 1 {
-            out.push(bay.tier(88., 12.2, 17.5, 11.8));
+            out.push(bay.tier(UPPER, UPPER_LIFT, UPPER_DEPTH, UPPER_RISE));
             bay.canopy(out);
         }
     }

@@ -22,21 +22,41 @@ const STOPPED: f32 = 0.08;
 struct Give {
     /// The share of the speed into the ground it rebounds with.
     restitution: f32,
-    /// The share of the speed along the ground it keeps.
-    grip: f32,
+    drag: Drag,
     /// Rolling's deceleration, m/s².
     roll: f32,
 }
 
+/// What a bounce takes off the speed along the ground.
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum Drag {
+    /// All but this share.
+    Keeps(f32),
+    /// This share of the blow into the ground: a ball that skims the grass
+    /// hardly slows, one that drops steeply is held up.
+    Rubs(f32),
+}
+
+impl Drag {
+    /// The share of `along`, the speed along the ground, that is kept by a
+    /// ball that came down at `down` and went up at `up`.
+    fn keeps(self, along: f32, down: f32, up: f32) -> f32 {
+        match self {
+            Drag::Keeps(share) => share,
+            Drag::Rubs(rub) => (1.0 - rub * (down + up) / along.max(1e-6)).max(0.4),
+        }
+    }
+}
+
 const PITCH_GIVE: Give = Give {
     restitution: 0.52,
-    grip: 0.88,
+    drag: Drag::Keeps(0.88),
     roll: 1.6,
 };
 const OUTFIELD_GIVE: Give = Give {
     restitution: 0.38,
-    grip: 0.82,
-    roll: 1.5,
+    drag: Drag::Rubs(0.5),
+    roll: 2.8,
 };
 
 fn give(p: Vec3) -> Give {
@@ -87,15 +107,20 @@ impl Ball {
             let speed = self.vel.length();
             let slow = give(self.pos).roll * DT + DRAG * speed * speed * DT;
             self.vel *= (speed - slow).max(0.0) / speed.max(1e-6);
+            let was = self.pos;
             self.pos += self.vel * DT;
-            return None;
+            return self.beyond(was);
         }
         let mut acc = Vec3::new(0.0, -GRAVITY, 0.0) - self.vel * (DRAG * self.vel.length());
         if self.bounces == 0 {
             acc.x += self.drift;
         }
+        let was = self.pos;
         self.vel += acc * DT;
         self.pos += self.vel * DT;
+        if let Some(at) = self.beyond(was) {
+            return Some(at);
+        }
         if self.pos.y >= RADIUS || self.vel.y >= 0.0 {
             return None;
         }
@@ -104,8 +129,9 @@ impl Ball {
         self.pos -= self.vel * over;
         let g = give(self.pos);
         let up = -self.vel.y * g.restitution;
-        self.vel.x *= g.grip;
-        self.vel.z *= g.grip;
+        let keeps = g.drag.keeps(self.vel.x.hypot(self.vel.z), -self.vel.y, up);
+        self.vel.x *= keeps;
+        self.vel.z *= keeps;
         if self.bounces == 0 {
             self.vel.x += self.turn;
         }
@@ -120,6 +146,65 @@ impl Ball {
         }
         self.pos.y = self.pos.y.max(RADIUS);
         Some(at)
+    }
+}
+
+/// The share of its speed a ball comes back off a board, a wall or a sight
+/// screen with.
+const REBOUND: f32 = 0.35;
+/// And the share it keeps among the seats, where it soon stops.
+const AMONG_SEATS: f32 = 0.22;
+/// Slower than this there, someone has it. m/s.
+const PICKED_UP: f32 = 2.5;
+
+impl Ball {
+    /// Past the rope, coming from `was`: off the boards, the sight screens
+    /// and the front of the stands, and down among the seats. Returns where
+    /// it landed in them, if it did.
+    fn beyond(&mut self, was: Vec3) -> Option<Vec3> {
+        let out = ground::from_centre(self.pos);
+        if out < ground::ROPE {
+            return None;
+        }
+        let from = ground::from_centre(was);
+        let y = self.pos.y;
+        let crossed = |at: f32| (from < at) != (out < at);
+        let wall = |at: f32, top: f32| crossed(at) && y < top;
+        if wall(ground::BOARDS, ground::BOARD_HEIGHT)
+            || wall(ground::STANDS, ground::PARAPET)
+            || wall(ground::UPPER + 2.0, ground::UPPER_LIFT)
+        {
+            let away = Vec3::new(self.pos.x, 0.0, self.pos.z - ground::MID).normalize_or_zero();
+            self.rebound(was, away);
+            return None;
+        }
+        let end = |p: Vec3| (p.z - ground::MID).abs() < ground::SCREENS;
+        if end(was) != end(self.pos)
+            && self.pos.x.abs() < ground::SCREEN_SIZE.x / 2.0
+            && y < ground::SCREEN_SIZE.y
+        {
+            self.rebound(was, Vec3::Z);
+            return None;
+        }
+        let top = ground::seats(out, was.y)? + RADIUS;
+        if y > top || self.stopped() {
+            return None;
+        }
+        self.pos.y = top;
+        self.vel *= AMONG_SEATS;
+        self.vel.y = self.vel.y.abs();
+        self.bounces += 1;
+        if self.vel.length() < PICKED_UP {
+            self.vel = Vec3::ZERO;
+            self.rolling = true;
+        }
+        Some(self.pos)
+    }
+
+    /// Back to `was`, off something facing along `normal`.
+    fn rebound(&mut self, was: Vec3, normal: Vec3) {
+        self.pos = was;
+        self.vel -= normal * self.vel.dot(normal) * (1.0 + REBOUND);
     }
 }
 
@@ -264,13 +349,50 @@ mod tests {
     }
 
     #[test]
+    fn a_ball_past_the_rope_never_stops_in_the_air() {
+        let mut settled = 0;
+        for way in 0..24 {
+            let yaw = way as f32 * std::f32::consts::TAU / 24.0;
+            for loft in [0.02_f32, 0.12, 0.3, 0.5, 0.7, 0.9] {
+                for speed in [30.0, 36.0, 42.0] {
+                    let dir = Vec3::new(yaw.sin() * loft.cos(), loft.sin(), yaw.cos() * loft.cos());
+                    let mut ball = Ball::new(Vec3::new(0.0, 0.8, 1.9), dir * speed);
+                    ball.bounces = 1;
+                    let f = Flight::fly(ball, 0.0, 25.0, |_, _| false);
+                    let end = *f.samples.last().unwrap();
+                    let out = ground::from_centre(end);
+                    let rests = end.y <= RADIUS + 1e-3
+                        || ground::seats(out, end.y).is_some_and(|top| (end.y - top).abs() < 0.1);
+                    assert!(rests, "{way} {loft} {speed}: hangs at {end}, {out} out");
+                    assert!(f.samples.iter().all(|p| p.y > RADIUS - 1e-3));
+                    settled += u32::from(end.y > 1.0);
+                }
+            }
+        }
+        assert!(settled > 20, "{settled} came down in the seats");
+    }
+
+    #[test]
+    fn a_skimming_ball_hardly_slows_as_it_bounces() {
+        let after = |vel: Vec3| {
+            let mut ball = Ball::new(Vec3::new(20.0, 0.5, 10.0), vel);
+            while ball.bounces == 0 {
+                ball.step();
+            }
+            ball.vel.x
+        };
+        assert!(after(Vec3::new(30.0, -1.0, 0.0)) > 26.0);
+        assert!(after(Vec3::new(15.0, -18.0, 0.0)) < 9.0);
+    }
+
+    #[test]
     fn a_rolling_ball_slows_and_stops() {
         let mut ball = Ball::new(Vec3::new(20.0, RADIUS, 10.0), Vec3::new(10.0, 0.0, 0.0));
         ball.rolling = true;
         let flight = Flight::fly(ball, 0.0, 30.0, |_, _| false);
         let end = *flight.samples.last().unwrap();
         assert!(flight.end() < 10.0, "it stops in {}", flight.end());
-        assert!(end.x > 40.0 && end.x < 55.0, "it rolls to {}", end.x);
+        assert!(end.x > 32.0 && end.x < 45.0, "it rolls to {}", end.x);
     }
 
     #[test]

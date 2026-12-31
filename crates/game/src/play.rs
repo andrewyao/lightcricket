@@ -7,7 +7,6 @@ use crate::ball::{Ball, DT, Flight};
 use crate::delivery::Delivery;
 use crate::difficulty::Difficulty;
 use crate::fielding::{self, Chase, Fate};
-use crate::ground::{self, ROPE};
 use crate::rand::Rng;
 use crate::shot::{self, Shot, Stroked};
 use crate::stance::Stance;
@@ -57,6 +56,9 @@ pub struct Played {
 /// How long a dead ball lingers on screen before the replay.
 const LINGER: f32 = 0.6;
 
+/// The longest a six is watched past the rope before it is called.
+const SIX_WAIT: f32 = 3.0;
+
 /// `delivery` met by `shot` from `stance`, as `difficulty` judges.
 pub fn play(
     delivery: &Delivery,
@@ -94,9 +96,7 @@ pub fn play(
                 bounces: 1,
                 ..Ball::new(hit.point, hit.vel)
             };
-            let off = Flight::fly(ball, hit.at, 15.0, |_, b| {
-                ground::from_centre(b.pos) > ROPE + 3.0
-            });
+            let off = Flight::fly(ball, hit.at, 15.0, |_, _| false);
             played.bat = Some(hit.at);
             if let Some(t) = umpire::hits_stumps(&off, hit.at) {
                 // Played on.
@@ -117,9 +117,12 @@ pub fn play(
             played.chase = chase;
             let (outcome, end) = match fate {
                 Fate::Caught { by, at } => (Outcome::Out(Dismissal::Caught { by }), at),
-                Fate::Boundary { six, at } => {
-                    (if six { Outcome::Six } else { Outcome::Four }, at + 1.0)
+                Fate::Boundary { six: true, at } => {
+                    // Not before it has come down in the crowd.
+                    let lands = off.first_bounce(at).map_or(at, |(t, _)| t);
+                    (Outcome::Six, (lands + 0.3).clamp(at + 1.0, at + SIX_WAIT))
                 }
+                Fate::Boundary { six: false, at } => (Outcome::Four, at + 1.0),
                 Fate::Fielded { runs: 0, at, .. } => (Outcome::Dot, at),
                 Fate::Fielded { runs, at, .. } => (Outcome::Runs(runs), at),
             };

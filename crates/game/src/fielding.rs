@@ -501,7 +501,7 @@ mod tests {
         };
         assert!(runs(Vec3::new(-2.0, -0.5, 3.0)) <= 1);
         // Straight at mid-off, hard: a quick single at most.
-        assert!(runs(Vec3::new(-11.0, 0.0, 24.0)) <= 1);
+        assert!(runs(Vec3::new(-7.3, 0.0, 25.0)) <= 1);
         // Into the gap between midwicket and mid-on: they run.
         assert!(runs(Vec3::new(13.0, 0.0, 20.0)) >= 1);
     }

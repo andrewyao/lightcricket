@@ -10,8 +10,8 @@ use lightrender::figure::{
 };
 use lightrender::{Instance, Material, Placed, Shape, scene::along};
 
-use game::delivery::{Bowler, release};
-use game::fielding::{Chase, Fielder, Role};
+use game::delivery::{Bowler, Delivery, KEEPER_Z, release};
+use game::fielding::{Chase, Role};
 use game::play::{Outcome, Played};
 use game::stance::{Hand, Stance};
 use game::umpire::Dismissal;
@@ -534,14 +534,9 @@ fn leg_length(f: &Figure) -> f32 {
 
 /// The field, the bowler among them, then the umpire and the non-striker,
 /// `t` seconds from release.
-pub fn others(
-    field: &[Fielder],
-    bowler: Bowler,
-    played: Option<&Played>,
-    sides: Sides,
-    t: f32,
-) -> Vec<Figure> {
+pub fn others(delivery: &Delivery, played: Option<&Played>, sides: Sides, t: f32) -> Vec<Figure> {
     let fielding = sides.fielding.strip();
+    let (field, bowler) = (&delivery.field, delivery.bowler);
     let mut out = Vec::new();
     let celebrate = played.and_then(|p| match p.outcome {
         // Not before it is safe in the hands.
@@ -565,7 +560,7 @@ pub fn others(
         // Until a ball comes to them.
         let waiting = |t: f32| {
             let fig = match f.role {
-                _ if f.keeper() => keeper(k, at, t),
+                _ if f.keeper() => keeper(k, at, delivery, played, t),
                 // Running in, bowling, following through.
                 Role::Bowler => self::bowler(bowler, t),
                 _ => walking_in(k, from, at, striker, t),
@@ -753,11 +748,36 @@ fn walking_in(n: usize, from: Vec3, at: Vec3, striker: Vec3, t: f32) -> Figure {
     f
 }
 
-/// The keeper, crouched behind the stumps, rising to take the ball.
-fn keeper(n: usize, at: Vec3, t: f32) -> Figure {
+/// When and where a `delivery` that nothing stops reaches the keeper.
+fn behind_the_stumps(delivery: &Delivery) -> (f32, Vec3) {
+    let keeper = &delivery.field[0];
+    let z = (keeper.at.y + ARMS).max(KEEPER_Z);
+    let flight = &delivery.flight;
+    let at = flight.crossing(z, 0.0).unwrap_or(flight.end());
+    (at, flight.at(at))
+}
+
+/// Where the keeper has the ball `since` seconds after it came to them at
+/// `ball`: brought in to the chest.
+fn gathered(delivery: &Delivery, ball: Vec3, since: f32) -> Vec3 {
+    let chest = Vec3::new(ball.x, 1.15, delivery.field[0].at.y + 0.38);
+    ball.lerp(chest, smooth((since - 0.15) / 0.5))
+}
+
+/// The keeper, crouched behind the stumps, moving across and rising to take
+/// the ball as it comes.
+fn keeper(n: usize, at: Vec3, delivery: &Delivery, played: Option<&Played>, t: f32) -> Figure {
+    let (takes, ball) = behind_the_stumps(delivery);
+    // Until bat or pad stops it, or once past them, it is coming.
+    let stopped = played
+        .and_then(|p| p.bat.or(p.pads).or(p.stumps))
+        .unwrap_or(f32::INFINITY);
+    let coming = t.min(stopped);
+    let across = smooth((coming - 0.15) / (takes - 0.2).max(0.1));
+    let feet = at + Vec3::X * (ball.x - at.x) * across;
     let mut f = person(
         n + 2,
-        at,
+        feet,
         0.0,
         Pose {
             clock: t,
@@ -772,6 +792,25 @@ fn keeper(n: usize, at: Vec3, t: f32) -> Figure {
         crouch: 0.45 * (1.0 - rise) + 0.1,
         ..Reach::default()
     });
+    if stopped < takes {
+        return f;
+    }
+    let ready = smooth((t - takes + 0.35) / 0.3);
+    if ready > 0.0 {
+        let hold = gathered(delivery, ball, t - takes);
+        let low = low(hold);
+        let to = reaching(
+            &f,
+            Some(hold + Vec3::X * 0.07),
+            Some(hold - Vec3::X * 0.07),
+            Reach {
+                lean: 0.3 + 0.9 * low,
+                crouch: 0.1 + 0.4 * low,
+                ..Reach::default()
+            },
+        );
+        f.pose.hands = between(f.pose.hands, to, ready);
+    }
     f
 }
 
@@ -818,6 +857,10 @@ fn leap(c: &Chase, ball: Vec3, t: f32) -> f32 {
 /// Where the ball is once a fielder has it: in their hands, lifted over
 /// their head if it was a catch, to the chest for the throw if not.
 pub fn held(played: &Played, t: f32) -> Option<Vec3> {
+    if played.bat.or(played.pads).or(played.stumps).is_none() {
+        let (takes, ball) = behind_the_stumps(&played.delivery);
+        return (t >= takes).then(|| gathered(&played.delivery, ball, t - takes));
+    }
     let c = going(played)?;
     if matches!(played.outcome, Outcome::Four | Outcome::Six) || t < c.arrive {
         return None;
@@ -1496,7 +1539,7 @@ mod tests {
             let c = p.chase.expect("someone ran to it");
             let t = hit + 0.5;
             let ball = held(&p, t).unwrap_or_else(|| p.path.at(t));
-            let figures = others(&p.delivery.field, p.delivery.bowler, Some(&p), sides, t);
+            let figures = others(&p.delivery, Some(&p), sides, t);
             for (k, f) in figures.iter().take(p.delivery.field.len()).enumerate() {
                 if k == c.by || f.pose.speed > 0.5 {
                     continue;
@@ -1519,10 +1562,9 @@ mod tests {
         assert!(caught.len() >= 3, "{} catches", caught.len());
         for p in &caught {
             let c = p.chase.expect("someone ran to it");
-            let field = p.delivery.field;
             for t in [c.arrive, c.arrive + 0.2, c.arrive + 1.2] {
                 let sides = Sides::drawn(Default::default(), 0);
-                let figures = others(&field, p.delivery.bowler, Some(p), sides, t);
+                let figures = others(&p.delivery, Some(p), sides, t);
                 let catcher = &figures[c.by];
                 let ball = held(p, t).expect("in hand");
                 for hand in [Joint::LeftHand, Joint::RightHand] {
@@ -1705,7 +1747,7 @@ mod tests {
         let striker = dressed(batter(&stance, &pose, &body), sides.batting.strip());
         let mut innings = Innings::new(Default::default(), Hand::Right, 0);
         let d = innings.bowl();
-        let figures = others(&d.field, d.bowler, None, sides, -1.0);
+        let figures = others(&d, None, sides, -1.0);
         for f in [&striker, figures.last().unwrap()] {
             assert_eq!(f.character, art::BATTER);
             assert_eq!(f.paint.hair, sides.batting.strip().trousers);

@@ -138,11 +138,14 @@ pub fn bat(pose: &BatPose) -> Vec<Instance> {
 }
 
 /// The ball at `p`, a touch larger than life so it reads at 20 metres.
+/// How big the ball is drawn, from its middle.
+pub const BALL_DRAWN: f32 = RADIUS * 1.2;
+
 pub fn ball(p: Vec3) -> Instance {
     Instance::new(
         Shape::Sphere,
         p,
-        Vec3::splat(RADIUS * 2.0 * 1.2),
+        Vec3::splat(BALL_DRAWN * 2.0),
         0.0,
         [0.66, 0.025, 0.018],
     )

@@ -80,22 +80,15 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
         m.played.and_then(|p| people::held(p, m.t))
     };
     let at = held.unwrap_or_else(|| path.at(m.t));
-    let mut leather = ball(at);
     let mut veils = Vec::new();
-    // Off the bat it leaves a longer streak, and is drawn bigger the further
-    // it goes, to be seen all the way.
+    // Off the bat it leaves a longer streak, and is drawn a little bigger,
+    // the same size however far it goes.
     let hit = off_the_bat(m);
-    let size = hit.map_or(1.0, |_| {
-        let most = if held.is_some() {
-            IN_HAND_SIZE
-        } else {
-            FAR_SIZE
-        };
-        (1.0 + at.length() / GROWS).min(most)
+    let size = hit.map_or(1.0, |(_, since)| {
+        1.0 + (HIT_SIZE - 1.0) * (since / GROWS_IN).clamp(0.0, 1.0)
     });
+    let mut leather = ball(resting(at, size));
     leather.model *= Mat4::from_scale(Vec3::splat(size));
-    // Brighter too, to stand out from the crowd and the shade at the rope.
-    leather.color = leather.color.map(|c| c * (1.0 + 0.8 * (size - 1.0)));
     if held.is_none() {
         // Cosmetic seam rotation, independent of the simulated flight.
         leather.model *= Mat4::from_rotation_x(m.t * 48.0);
@@ -113,8 +106,7 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     let (pose, body) = swung(m, m.first_person);
     instances.extend(bat(&pose));
 
-    let field = m.delivery.field;
-    let mut figures = people::others(&field, m.delivery.bowler, m.played, m.sides, m.t);
+    let mut figures = people::others(m.delivery, m.played, m.sides, m.t);
     let mut models = Vec::new();
     instances.extend(people::carried(&figures, Some(0), &mut models));
     let striker = if m.first_person {
@@ -137,12 +129,19 @@ pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
     }
 }
 
-/// How many times its size a hit ball is drawn far away, and in a fielder's
-/// hands.
-const FAR_SIZE: f32 = 3.5;
-const IN_HAND_SIZE: f32 = 1.4;
-/// It grows by its own size every this many metres.
-const GROWS: f32 = 11.0;
+/// How many times its size a hit ball is drawn, and the seconds off the bat
+/// it takes to get there.
+const HIT_SIZE: f32 = 1.5;
+const GROWS_IN: f32 = 0.2;
+
+/// Where to draw a ball `size` times its size that is at `at`: no lower than
+/// lying on the turf.
+fn resting(at: Vec3, size: f32) -> Vec3 {
+    at.with_y(at.y.max(crate::kit::BALL_DRAWN * size + TURF))
+}
+
+/// How far the turf, and the pitch on it, stand proud of the ground plane.
+const TURF: f32 = 0.01;
 /// How long a streak a hit ball leaves, in seconds of its flight.
 const HIT_STREAK: f32 = 0.16;
 
@@ -470,6 +469,67 @@ mod tests {
                 assert!(p.truncate().length() <= game::ball::RADIUS);
             }
         }
+    }
+
+    /// The ball as `s` draws it: its middle, and how far it reaches from it.
+    fn drawn(s: &Scene) -> (Vec3, f32) {
+        // After the wicket's five pieces.
+        let m = s.instances[5].model;
+        (m.w_axis.truncate(), m.x_axis.length() / 2.0)
+    }
+
+    #[test]
+    fn a_hit_ball_lies_on_the_turf_and_keeps_its_size() {
+        art::installed();
+        let mut rolled = 0;
+        for seed in 0..12 {
+            let (live, s, _) = seen_live(seed + 40, Hand::Right, Some(0.02), false, false);
+            let bat = s.played.as_ref().and_then(|p| p.bat);
+            for (t, scene) in &live {
+                let (at, reach) = drawn(scene);
+                assert!(at.y - reach > 0.005, "{seed} at {t:.2}: sunk at {at}");
+                rolled += u32::from(at.y - reach < 0.02);
+                if bat.is_some_and(|b| *t > b + GROWS_IN) {
+                    let full = crate::kit::BALL_DRAWN * HIT_SIZE;
+                    assert!((reach - full).abs() < 1e-4, "{seed} at {t:.2}: {reach}");
+                }
+            }
+        }
+        assert!(rolled > 100, "{rolled}");
+    }
+
+    #[test]
+    fn a_ball_that_beats_the_bat_ends_in_the_keeper_s_gloves() {
+        art::installed();
+        let mut taken = 0;
+        for seed in 0..40 {
+            for (bowler, hand) in [
+                (Bowler::Pace, Hand::Right),
+                (Bowler::Spin, Hand::Right),
+                (Bowler::Pace, Hand::Left),
+            ] {
+                let rng = &mut Rng::new(seed);
+                let d = Delivery::bowl(rng, Difficulty::Hard, bowler, hand);
+                let p = play(&d, Stance::new(hand), None, Difficulty::Hard, rng);
+                if p.pads.or(p.stumps).is_some() {
+                    continue;
+                }
+                taken += 1;
+                let ball = people::held(&p, p.dead + 0.5).expect("the keeper has it");
+                let keeper = people::others(
+                    &d,
+                    Some(&p),
+                    Sides::drawn(Default::default(), 0),
+                    p.dead + 0.5,
+                )[0];
+                for j in [Joint::LeftHand, Joint::RightHand] {
+                    let hand = Vec3::from(figure::joint(&keeper, j).unwrap().translation);
+                    let gap = hand.distance(ball);
+                    assert!(gap < 0.25, "{seed} {bowler:?}: {j:?} {gap} from {ball}");
+                }
+            }
+        }
+        assert!(taken > 30, "{taken}");
     }
 
     /// Degrees between where `eyes` look from the stance and `at`.
