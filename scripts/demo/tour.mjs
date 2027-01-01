@@ -153,18 +153,18 @@ for (const screen of Object.keys(SCREENS)) {
     await click(page, "#play", 1);
     await snap(page, "11-who-bowls");
     await click(page, "[data-bowler='4']", 0.1);
-    await click(page, "#bowler", 0.2);
+    await click(page, "#bowler", 1);
     await snap(page, "12-aim-spin");
     await click(page, "#rebowl", 0.1);
     await click(page, "[data-bowler='1']", 0.1);
-    await click(page, "#bowler", 0.2);
+    await click(page, "#bowler", 1);
     // The spot goes to where the pitch is pressed, with a mouse or a finger.
     const lands = () => page.evaluate(() => document.querySelector("#choose .lands b").textContent);
-    for (const [name, want] of [["Yorker", /^Yorker, leg/], ["Short", /^Short, .*leg/]]) {
+    for (const [name, want] of [["Yorker", /^Yorker, .*leg/], ["Short", /^Short, .*leg/]]) {
       const at = await page.evaluate((name) => {
         const named = [...document.querySelectorAll("#lengths .length")].find((e) => e.textContent === name).getBoundingClientRect();
         const [off, leg] = [...document.querySelectorAll("#lengths .line")].map((e) => e.getBoundingClientRect()).map((r) => r.left + r.width / 2);
-        // A little to leg of the middle.
+        // To leg of the middle: how far depends on how the pitch slants.
         return [(off + leg) / 2 + (leg - off) / 8, named.top + named.height / 2];
       }, name);
       await (screen === "computer" ? page.mouse.click(...at) : page.touchscreen.tap(...at));
@@ -182,6 +182,60 @@ for (const screen of Object.keys(SCREENS)) {
     await on(page, ["over"]);
     await snap(page, "17-over");
     await done(page, screen);
+  }]);
+  // A knockout played out: on at one press after a win, and from the start
+  // after a loss.
+  jobs.push([`${screen}-cup`, async () => {
+    const page = await open(screen, "players=1 play=bat view=third", 7);
+    const words = (id) => page.evaluate((id) => window.tour.up(id) ? document.getElementById(id).textContent.replace(/ Space$/, "") : "", id);
+    await click(page, "#play");
+    if (!/Quarter-final v /.test(await words("openers-title"))) throw new Error("cup: no first round");
+    await snap(page, "40-draw");
+    await click(page, "#open");
+    const TITLES = ["You\u2019re through!", "You\u2019re through!", "Champions!"];
+    const NEXT = [/^Semi-final v /, /^Final v /, /^New tournament$/];
+    const met = new Set();
+    let [round, lost, games] = [0, false, 0];
+    while (round < 3 && games < 10) {
+      games += 1;
+      // The first of all is lost on purpose.
+      await page.evaluate((presses) => {
+        window.tour.presses = presses;
+        while (window.tour.on(["next-batter", "over"]) === "next-batter") window.tour.wait(0.7), document.getElementById("guard").click();
+        window.tour.step(0.05);
+      }, lost ? 71 : 90);
+      const [title, best, go] = [await words("over-title"), await words("best"), await words("again")];
+      const won = / win! /.test(await words("result"));
+      if (!/^You made \d+/.test(best)) throw new Error(`cup: no best: ${best}`);
+      if (won ? title !== TITLES[round] || !NEXT[round].test(go) : title !== "Knocked out" || go !== "Play again") throw new Error(`cup: ${won} ${round}: ${title} ${go}`);
+      await page.evaluate(() => window.tour.wait(0.1));
+      if (won || !lost) await snap(page, won ? `4${2 + round}-round-${round + 1}` : "41-out");
+      lost ||= !won;
+      round = won ? round + 1 : 0;
+      if (round === 3) break;
+      // By a real mouse: at once it does nothing, and then the button it was on
+      // must not keep the next game's Space.
+      const at = await page.evaluate(() => {
+        const r = document.getElementById("again").getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+      });
+      await page.mouse.click(...at);
+      if (!(await page.evaluate(() => (window.tour.step(0.05), window.tour.up("over"))))) throw new Error("cup: a tap for the last ball left the result");
+      await page.evaluate(() => window.tour.wait(1.6));
+      await page.mouse.click(...at);
+      await page.evaluate(() => {
+        window.addEventListener("keydown", (e) => (window.tour.took = e.defaultPrevented), { once: true });
+        window.tour.wait(0.2);
+      });
+      await page.keyboard.press("Space");
+      if (!(await page.evaluate(() => window.tour.took))) throw new Error("cup: Space did not reach the game");
+      const target = (await words("vital")).match(/Target (\d+)/)?.[1];
+      if (target !== "18") throw new Error(`cup: chasing ${target}`);
+      met.add(go);
+    }
+    if (round < 3) throw new Error(`cup: never champions in ${games}`);
+    console.log(`${screen} cup: champions in ${games} games: ${[...met].join(", ")}`);
+    await done(page, `${screen}-cup`);
   }]);
   jobs.push([`${screen}-both`, async () => {
     const page = await open(screen, "players=2 play=both view=first", 5);
@@ -282,6 +336,14 @@ for (const screen of Object.keys(SCREENS))
     await click("#pause");
     await click("#quit");
     await snap("31-kept");
+    // What to play is there to choose only for a new game, and the old one to go back to.
+    const shows = (sel) => page.evaluate((sel) => document.querySelector(sel).offsetParent !== null, sel);
+    if (await shows("[data-play]")) throw new Error("resume: choices with a match kept");
+    await click("#play");
+    await snap("33-new-game");
+    if (!(await shows("[data-play]")) || await shows("#go-on")) throw new Error("resume: no choices for a new game");
+    await click("#go-back");
+    if (!(await shows("#go-on"))) throw new Error("resume: no way back");
     await page.reload();
     await loaded();
     const kept = await page.evaluate(() => window.tour.up("go-on") && document.getElementById("kept").textContent);

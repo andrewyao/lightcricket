@@ -69,13 +69,13 @@ const BOWLER_SLOW: Fielder = fielder("bowler", -1.0, 16.5, Role::Bowler);
 const PACE_LAYOUTS: [Layout; 4] = [
     // Two slips, the runs guarded either side.
     Layout {
-        slips: &[(-1.9, -13.6), (-3.5, -13.8)],
+        slips: &[(-2.5, -13.8), (-4.7, -14.0)],
         others: &[
-            (-20.0, 1.0),
-            (-20.0, 14.0),
-            (-8.0, 28.0),
-            (8.0, 28.0),
-            (21.0, 15.0),
+            (-24.0, 2.0),
+            (-23.0, 17.0),
+            (-12.0, 39.0),
+            (12.0, 39.0),
+            (22.0, 15.0),
             (50.0, 2.0),
             (16.0, -45.0),
         ],
@@ -83,14 +83,14 @@ const PACE_LAYOUTS: [Layout; 4] = [
     },
     // The leg side packed.
     Layout {
-        slips: &[(-1.9, -13.6)],
+        slips: &[(-2.5, -13.8)],
         others: &[
-            (-21.0, -3.0),
-            (-17.0, 19.0),
-            (-6.0, 29.0),
-            (9.0, 27.0),
-            (22.0, 12.0),
-            (22.0, -4.0),
+            (-24.0, -2.0),
+            (-23.0, 19.0),
+            (-11.0, 40.0),
+            (13.0, 39.0),
+            (23.0, 16.0),
+            (23.0, -7.0),
             (47.0, -20.0),
             (-28.0, -42.0),
         ],
@@ -98,13 +98,13 @@ const PACE_LAYOUTS: [Layout; 4] = [
     },
     // The off side packed.
     Layout {
-        slips: &[(-1.9, -13.6), (-3.5, -13.8)],
+        slips: &[(-2.5, -13.8), (-4.7, -14.0)],
         others: &[
-            (-20.0, -5.0),
-            (-22.0, 8.0),
-            (-15.0, 22.0),
-            (-5.0, 30.0),
-            (14.0, 24.0),
+            (-23.0, -9.0),
+            (-24.5, 9.0),
+            (-20.0, 26.0),
+            (-9.0, 40.0),
+            (16.0, 34.0),
             (50.0, -6.0),
             (-30.0, -41.0),
         ],
@@ -112,14 +112,14 @@ const PACE_LAYOUTS: [Layout; 4] = [
     },
     // For the short ball, out on the hook.
     Layout {
-        slips: &[(-1.9, -13.6)],
+        slips: &[(-2.5, -13.8)],
         others: &[
-            (-20.0, -2.0),
-            (-19.0, 13.0),
-            (-9.0, 27.0),
-            (6.0, 29.0),
-            (18.0, 20.0),
-            (23.0, 4.0),
+            (-24.0, -3.0),
+            (-23.0, 16.0),
+            (-12.0, 39.0),
+            (12.0, 39.0),
+            (22.0, 19.0),
+            (25.0, 1.0),
             (24.0, -42.0),
             (47.0, 34.0),
         ],
@@ -129,42 +129,42 @@ const PACE_LAYOUTS: [Layout; 4] = [
 
 const SPIN_LAYOUTS: [Layout; 3] = [
     Layout {
-        slips: &[(-1.4, -2.4)],
+        slips: &[(-1.9, -2.8)],
         others: &[
-            (-19.0, 2.0),
-            (-19.0, 15.0),
-            (-9.0, 28.0),
-            (9.0, 28.0),
-            (20.0, 16.0),
-            (21.0, -7.0),
+            (-24.0, 2.0),
+            (-23.0, 17.0),
+            (-12.0, 39.0),
+            (12.0, 39.0),
+            (23.0, 17.0),
+            (23.0, -9.0),
             (50.0, 0.0),
             (16.0, 62.0),
         ],
         deep: (-44.0, 36.0),
     },
     Layout {
-        slips: &[(-1.4, -2.4)],
+        slips: &[(-1.9, -2.8)],
         others: &[
-            (-20.0, -4.0),
-            (-20.0, 12.0),
-            (-13.0, 24.0),
-            (8.0, 29.0),
-            (21.0, 13.0),
-            (21.0, -6.0),
+            (-24.0, -4.0),
+            (-24.0, 13.0),
+            (-17.0, 30.0),
+            (11.0, 40.0),
+            (23.0, 15.0),
+            (24.0, -7.0),
             (46.0, 38.0),
             (-17.0, 61.0),
         ],
         deep: (-52.0, 8.0),
     },
     Layout {
-        slips: &[(-1.4, -2.4)],
+        slips: &[(-1.9, -2.8)],
         others: &[
-            (-20.0, 0.0),
-            (-17.0, 18.0),
-            (-6.0, 29.0),
-            (13.0, 25.0),
-            (22.0, 11.0),
-            (22.0, -5.0),
+            (-24.0, 0.0),
+            (-22.0, 20.0),
+            (-10.0, 40.0),
+            (14.0, 36.0),
+            (24.0, 13.0),
+            (24.0, -6.0),
             (50.0, -8.0),
             (-46.0, 32.0),
         ],
@@ -233,13 +233,13 @@ impl Does {
 
 /// Two slips and the off side packed.
 const PACE_AWAY: Layout = Layout {
-    slips: &[(-1.9, -13.6), (-3.5, -13.8)],
+    slips: &[(-2.5, -13.8), (-4.7, -14.0)],
     others: &[
-        (-20.0, -4.0),
-        (-22.0, 8.0),
-        (-15.0, 22.0),
-        (-5.0, 30.0),
-        (13.0, 25.0),
+        (-23.0, -9.0),
+        (-24.5, 8.0),
+        (-21.0, 24.0),
+        (-10.0, 40.0),
+        (14.0, 36.0),
         (50.0, -4.0),
         (-50.0, 12.0),
     ],
@@ -248,14 +248,14 @@ const PACE_AWAY: Layout = Layout {
 
 /// The leg side packed, and tight straight.
 const PACE_INTO: Layout = Layout {
-    slips: &[(-1.9, -13.6)],
+    slips: &[(-2.5, -13.8)],
     others: &[
-        (-21.0, 2.0),
-        (-14.0, 23.0),
-        (-5.0, 29.0),
-        (6.0, 29.0),
-        (17.0, 21.0),
-        (22.0, 6.0),
+        (-24.0, 2.0),
+        (-20.0, 25.0),
+        (-9.0, 40.0),
+        (13.0, 39.0),
+        (23.0, 16.0),
+        (23.0, -9.0),
         (50.0, 4.0),
         (46.0, -22.0),
     ],
@@ -264,14 +264,14 @@ const PACE_INTO: Layout = Layout {
 
 /// Men back straight, for one hit too soon.
 const PACE_SLOWER: Layout = Layout {
-    slips: &[(-1.9, -13.6)],
+    slips: &[(-2.5, -13.8)],
     others: &[
-        (-20.0, -4.0),
-        (-21.0, 9.0),
-        (-14.0, 24.0),
-        (-4.0, 30.0),
-        (9.0, 28.0),
-        (20.0, 14.0),
+        (-24.0, -4.0),
+        (-24.0, 12.0),
+        (-19.0, 28.0),
+        (-8.0, 41.0),
+        (13.0, 38.0),
+        (22.0, 16.0),
         (50.0, -2.0),
         (-17.0, 61.0),
     ],
@@ -280,14 +280,14 @@ const PACE_SLOWER: Layout = Layout {
 
 /// Out on the hook, and behind square on both sides.
 const PACE_BOUNCE: Layout = Layout {
-    slips: &[(-1.9, -13.6)],
+    slips: &[(-2.5, -13.8)],
     others: &[
-        (-20.0, -6.0),
-        (-22.0, 7.0),
-        (-14.0, 24.0),
-        (-4.0, 30.0),
-        (11.0, 27.0),
-        (21.0, 8.0),
+        (-24.0, -6.0),
+        (-24.0, 11.0),
+        (-18.0, 29.0),
+        (-6.0, 41.0),
+        (13.0, 38.0),
+        (24.0, 12.0),
         (50.0, 2.0),
         (36.0, -36.0),
     ],
@@ -296,14 +296,14 @@ const PACE_BOUNCE: Layout = Layout {
 
 /// The off side packed, and one out for the sweep.
 const SPIN_AWAY: Layout = Layout {
-    slips: &[(-1.4, -2.4)],
+    slips: &[(-1.9, -2.8)],
     others: &[
-        (-20.0, -4.0),
-        (-20.0, 10.0),
-        (-14.0, 24.0),
-        (-4.0, 30.0),
-        (9.0, 28.0),
-        (21.0, 12.0),
+        (-24.0, -5.0),
+        (-24.0, 11.0),
+        (-18.0, 29.0),
+        (-5.0, 41.0),
+        (13.0, 38.0),
+        (23.0, 14.0),
         (-50.0, 10.0),
         (48.0, -14.0),
     ],
@@ -312,14 +312,14 @@ const SPIN_AWAY: Layout = Layout {
 
 /// The leg side packed.
 const SPIN_INTO: Layout = Layout {
-    slips: &[(-1.4, -2.4)],
+    slips: &[(-1.9, -2.8)],
     others: &[
-        (-20.0, 3.0),
-        (-14.0, 23.0),
-        (-4.0, 30.0),
-        (7.0, 29.0),
-        (17.0, 22.0),
-        (23.0, 8.0),
+        (-24.0, 3.0),
+        (-21.0, 24.0),
+        (-9.0, 40.0),
+        (12.0, 39.0),
+        (22.0, 19.0),
+        (25.0, 3.0),
         (48.0, -14.0),
         (40.0, 44.0),
     ],
@@ -328,14 +328,14 @@ const SPIN_INTO: Layout = Layout {
 
 /// Men out where one that climbs is skied.
 const SPIN_BOUNCE: Layout = Layout {
-    slips: &[(-1.4, -2.4)],
+    slips: &[(-1.9, -2.8)],
     others: &[
-        (-20.0, -3.0),
-        (-20.0, 10.0),
-        (-13.0, 24.0),
-        (-4.0, 30.0),
-        (6.0, 30.0),
-        (17.0, 22.0),
+        (-24.0, -4.0),
+        (-24.0, 12.0),
+        (-18.0, 29.0),
+        (-6.0, 41.0),
+        (12.0, 39.0),
+        (23.0, 18.0),
         (-50.0, 12.0),
         (16.0, 62.0),
     ],
@@ -344,14 +344,14 @@ const SPIN_BOUNCE: Layout = Layout {
 
 /// Tight and straight, and one out for the sweep.
 const SPIN_STRAIGHT: Layout = Layout {
-    slips: &[(-1.4, -2.4)],
+    slips: &[(-1.9, -2.8)],
     others: &[
-        (-20.0, 1.0),
-        (-14.0, 22.0),
-        (-4.0, 30.0),
-        (7.0, 29.0),
-        (18.0, 20.0),
-        (23.0, 6.0),
+        (-24.0, 1.0),
+        (-21.0, 23.0),
+        (-8.0, 38.0),
+        (9.0, 39.0),
+        (21.0, 22.0),
+        (25.0, 4.0),
         (48.0, -14.0),
         (-48.0, 18.0),
     ],
@@ -499,7 +499,7 @@ fn keep_in(field: &mut [Fielder; 11], most: usize) {
 }
 
 /// How near one another two fielders are set, in metres, at least.
-const APART: f32 = 9.0;
+const APART: f32 = 15.0;
 
 /// Moves apart any of the fielders who would stand together.
 fn spread(field: &mut [Fielder; 11]) {
@@ -612,13 +612,18 @@ pub fn set(
         let depth = depth + (out_to - depth).max(0.0) * fours / (fours + BACK_HALF);
         f.at = Vec2::new(angle.sin(), angle.cos()) * depth;
     }
-    spread(&mut out);
-    keep_in(&mut out, most);
+    // Brought in, one may be on top of another.
+    for _ in 0..3 {
+        spread(&mut out);
+        keep_in(&mut out, most);
+    }
     if let Some(was) = was {
         for (f, w) in out.iter_mut().zip(was) {
             f.from = mirror(w.at);
             f.at = f.from + (f.at - f.from).clamp_length_max(STEP);
         }
+        // Part of the way there, two may be passing.
+        spread(&mut out);
         keep_in(&mut out, most);
     }
     for f in &mut out {
@@ -965,12 +970,14 @@ mod tests {
     #[test]
     fn the_field_moves_round_to_where_the_runs_go_a_step_at_a_time() {
         for (plan, powerplay) in plans() {
+            // Between two of them, as near as they stand in the ring.
+            let between = APART / 2.0 / 25.0;
             for angle in [-1.2, -0.6, 0.3, 0.75, 1.3] {
                 let wagon = [Scored { angle, runs: 2 }; 4];
                 let base = set(&plan, Hand::Right, powerplay, &[], None);
                 let moved = set(&plan, Hand::Right, powerplay, &wagon, None);
                 assert!(
-                    off(&moved, angle) < off(&base, angle).max(0.2),
+                    off(&moved, angle) < off(&base, angle).max(between),
                     "{angle}: {} from {}",
                     off(&moved, angle),
                     off(&base, angle)
@@ -1013,7 +1020,11 @@ mod tests {
                     assert!(ground::CENTRE.distance(a.at) < ROPE - 1.0, "{a:?}");
                     for b in &now[k + 1..] {
                         let apart = a.at.distance(b.at);
-                        assert!(apart > 1.0, "{} and {}: {apart}", a.name, b.name);
+                        let least = match (a.role, b.role) {
+                            (Role::Field, Role::Field) => 11.0,
+                            _ => 1.5,
+                        };
+                        assert!(apart > least, "{} and {}: {apart}", a.name, b.name);
                     }
                 }
                 was = Some(now);

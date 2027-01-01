@@ -70,7 +70,7 @@ final class MacPlayTests: XCTestCase {
         try await snap("3 result")
         let finish = try await text("finish")
         XCTAssertTrue(finish.contains("Quit to Menu"))
-        press(.space)
+        press(.escape)
         try await shows("menu")
         let noBest = try await js("!document.getElementById('menu').innerText.includes('Best on')")
         XCTAssertTrue(noBest)
@@ -164,7 +164,7 @@ final class MacPlayTests: XCTestCase {
         try await level("easy")
         _ = try await js("document.querySelector('[data-players=\"1\"]').click(), true")
         try await Task.sleep(for: .milliseconds(200))
-        XCTAssertTrue(fits, "Play is in view at \(window.contentMinSize)")
+        XCTAssertTrue(fits, "Start is in view at \(window.contentMinSize)")
     }
 
     private func event(_ key: Key, _ flags: NSEvent.ModifierFlags = [], up: Bool = false) -> NSEvent {
@@ -185,6 +185,9 @@ final class MacPlayTests: XCTestCase {
         if try await hidden("go-on") {
             press(.space)
         } else {
+            // Once for the choices, and again to start.
+            _ = try await js("document.getElementById('play').click(), true")
+            try await shows("go-back")
             _ = try await js("document.getElementById('play').click(), true")
         }
         try await shows("openers")

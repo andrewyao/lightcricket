@@ -16,25 +16,49 @@ const LEVELS: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Medium, Difficult
 
 /// The most runs made in a one-player game, by level and by length.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Bests(Vec<(Difficulty, u8, u16)>);
+pub struct Bests {
+    all: Vec<(Difficulty, u8, u16)>,
+    /// With a game over, whether its score is in, and the best before it.
+    counted: bool,
+    before: Option<u16>,
+}
 
 impl Bests {
     pub fn get(&self, level: Difficulty, overs: u8) -> Option<u16> {
         let same = |&&(l, o, _): &&(Difficulty, u8, u16)| l == level && o == overs;
-        self.0.iter().find(same).map(|&(.., runs)| runs)
+        self.all.iter().find(same).map(|&(.., runs)| runs)
     }
 
     fn add(&mut self, level: Difficulty, overs: u8, runs: u16) {
         if self.get(level, overs).is_none_or(|best| runs > best) {
-            self.0.retain(|&(l, o, _)| (l, o) != (level, overs));
-            self.0.push((level, overs, runs));
+            self.all.retain(|&(l, o, _)| (l, o) != (level, overs));
+            self.all.push((level, overs, runs));
         }
     }
 
     /// Takes in the score of a one-player game that is over.
     pub fn record(&mut self, s: &Session) {
-        if s.phase == Phase::Over && s.innings_to_play() == 1 && !s.bowling() {
-            self.add(s.innings.difficulty, s.innings.format.overs, s.innings.runs);
+        if s.phase != Phase::Over || !s.lone_chase() {
+            self.counted = false;
+        } else if !self.counted {
+            let (level, overs) = (s.innings.difficulty, s.innings.format.overs);
+            self.before = self.get(level, overs);
+            self.add(level, overs, s.innings.runs);
+            self.counted = true;
+        }
+    }
+
+    /// How the score of the game just over stands against the best before it.
+    pub fn told(&self, s: &Session) -> String {
+        if !self.counted {
+            return String::new();
+        }
+        let made = s.innings.runs;
+        match self.before {
+            Some(best) if best > made => format!("You made {made}. Your best is {best}."),
+            Some(best) if best == made => format!("You made {made}, the same as your best."),
+            Some(best) => format!("You made {made}, a new best. It was {best}."),
+            None => format!("You made {made}. That is your best so far."),
         }
     }
 }
@@ -70,7 +94,7 @@ pub fn save(s: &Session, bests: &Bests) -> String {
     if let Some(lag) = s.lag {
         line.push_str(&format!(" lag={:.0}", lag * 1000.0));
     }
-    for (level, overs, runs) in &bests.0 {
+    for (level, overs, runs) in &bests.all {
         line.push_str(&format!(" best={}/{overs}/{runs}", level.name()));
     }
     line
@@ -273,17 +297,29 @@ mod tests {
         bests.record(&s);
         assert_eq!(bests.get(Difficulty::Easy, 2), None, "still in the menu");
 
-        s.phase = Phase::Over;
-        bests.record(&s);
-        s.innings.runs = 12;
-        bests.record(&s);
-        assert_eq!(bests.get(Difficulty::Easy, 2), Some(20));
+        assert_eq!(bests.told(&s), "");
+        let mut play = |s: &mut Session, runs: u16| {
+            s.phase = Phase::Ball;
+            bests.record(s);
+            s.phase = Phase::Over;
+            s.innings.runs = runs;
+            // The result is up for a while.
+            bests.record(s);
+            bests.record(s);
+            bests.told(s)
+        };
+        assert_eq!(play(&mut s, 20), "You made 20. That is your best so far.");
+        assert_eq!(play(&mut s, 12), "You made 12. Your best is 20.");
+        assert_eq!(play(&mut s, 20), "You made 20, the same as your best.");
+        assert_eq!(play(&mut s, 22), "You made 22, a new best. It was 20.");
+        assert_eq!(bests.get(Difficulty::Easy, 2), Some(22));
 
         s.innings.runs = 40;
         s.phase = Phase::Menu;
         s.input(Input::Players(Players::Two), 0.0);
         s.phase = Phase::Over;
         bests.record(&s);
-        assert_eq!(bests.get(Difficulty::Easy, 2), Some(20), "two players");
+        assert_eq!(bests.get(Difficulty::Easy, 2), Some(22), "two players");
+        assert_eq!(bests.told(&s), "");
     }
 }

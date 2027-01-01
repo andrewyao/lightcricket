@@ -9,10 +9,10 @@ use glam::{Vec2, Vec3};
 use lightrender::{Offscreen, write_png};
 
 use client::camera::{self, Angle, Eyes, lens};
-use client::frame::{Moment, Scene, from_the_bowler, ground, head_moved, scene, track};
+use client::frame::{Bowling, Moment, Scene, from_the_bowler, ground, head_moved, scene, track};
 use client::nation::{Nation, Sides};
 use client::people::{Look, run_up};
-use client::spell::{BOWLERS, Spell};
+use client::spell::{Across, BOWLERS, Spell};
 use client::stadium;
 use client::swing::Backlift;
 use game::ball::Flight;
@@ -320,16 +320,16 @@ fn main() {
                 for (view, within) in [("first", true), ("third", false)] {
                     let mut eyes = Eyes::new();
                     let mut picture = None;
+                    let bowling = Bowling {
+                        within,
+                        spot: Some(spell.spot),
+                        across: Across::there(d.action.lane()),
+                        zoomed: 0.0,
+                        widened: 0.0,
+                    };
                     for _ in 0..60 {
                         let how = [1.0 / 60.0, aspect, 1.0];
-                        picture = Some(from_the_bowler(
-                            &mut eyes,
-                            &ground,
-                            &m,
-                            Some(spell.spot),
-                            within,
-                            how,
-                        ));
+                        picture = Some(from_the_bowler(&mut eyes, &ground, &m, &bowling, how));
                     }
                     let (seen, s) = picture.expect("it was drawn");
                     let kind = BOWLERS[bowler].0;

@@ -468,41 +468,63 @@ pub fn bowlers_fov(eye: Vec3, wide: f32, aspect: f32) -> f32 {
     near + (EYES_FOV - near) * smooth(wide)
 }
 
-/// Where the pitch is looked over from to pick a spot on it: high behind the
-/// bowler's stumps, over the umpire, and far enough back that a step across is
-/// as big in the picture as it can be.
-const OVER_THE_PITCH: Vec3 = Vec3::new(0.0, 9.0, 30.0);
-/// The top of what is seen from there: the batter's helmet.
+/// The top of what is seen as a spot on the pitch is picked: the batter's
+/// helmet.
 const BATTER_TOP: Vec3 = Vec3::new(0.0, 1.95, 1.2);
-/// Half the width of the pitch, and the share of the picture's that may fill.
-const HALF_PITCH: f32 = 1.6;
-const PITCH_FILLS: f32 = 0.94;
+/// How far either side of the middle is in the picture at the least: where a
+/// ball may be aimed, and room for the words beside it.
+const ROOM_ACROSS: f32 = 1.33;
 
-/// The batter's end of the pitch from over the bowler's, down to `near` metres
-/// from the stumps, as big as goes in the `clear` part of the picture: shares
-/// of it from its top.
-pub fn over_the_pitch(near: f32, [top, bottom]: [f32; 2], aspect: f32) -> View {
-    let eye = OVER_THE_PITCH;
+/// The part of the picture with nothing else over it, as shares of it: from
+/// this far down it to that, and about this far across.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Clear {
+    pub top: f32,
+    pub bottom: f32,
+    pub middle: f32,
+}
+
+impl Default for Clear {
+    fn default() -> Clear {
+        Clear {
+            top: 0.0,
+            bottom: 1.0,
+            middle: 0.5,
+        }
+    }
+}
+
+/// The batter's end of the pitch from the bowler's `eye`, as through a pair of
+/// binoculars: down to `near` metres from the stumps, as big as goes in the
+/// `clear` part of the picture.
+pub fn through_binoculars(eye: Vec3, near: f32, clear: Clear, aspect: f32) -> View {
+    let foot = Vec3::new(0.0, 0.0, near);
     let below = |p: Vec3| (eye.y - p.y).atan2(eye.z - p.z);
-    let (far_down, near_down) = (below(BATTER_TOP), below(Vec3::new(0.0, 0.0, near)));
+    let (far_down, near_down) = (below(BATTER_TOP), below(foot));
     // Of half the picture, up from its middle.
-    let [top, bottom] = [top, bottom].map(|share| 1.0 - 2.0 * share);
+    let [top, bottom] = [clear.top, clear.bottom].map(|share| 1.0 - 2.0 * share);
     let tall = (near_down - far_down).tan() / (top - bottom).max(0.1);
-    let away = (eye.z - near).hypot(eye.y);
-    let wide = HALF_PITCH / away / (PITCH_FILLS * aspect.max(1e-3));
+    let wide = ROOM_ACROSS / eye.distance(foot) / aspect.max(1e-3);
     let half = tall.max(wide);
-    let down = near_down + (bottom * half).atan();
-    let look = Vec3::new(0.0, -down.sin(), -down.cos());
+    // The pitch in the middle of what is clear.
+    let middle = (top + bottom) / 2.0;
+    let down = (near_down + far_down) / 2.0 + (middle * half).atan();
+    let along = (foot - eye).with_y(0.0).normalize_or(Vec3::NEG_Z);
+    // And across: the further left that is, the further right it looks.
+    let aside = ((1.0 - 2.0 * clear.middle) * half * aspect).atan();
+    let along = Quat::from_rotation_y(-aside) * along;
+    let look = along * down.cos() - Vec3::Y * down.sin();
     lens(eye, eye + look, aspect, 2.0 * half.atan().to_degrees())
 }
 
-/// From `a` to `b`, `s` of the way.
-pub fn between(a: &View, b: &View, s: f32, aspect: f32) -> View {
+/// From `a` to `b`, which is from the same place, `s` of the way: as a lens
+/// zooms, as much closer in each moment.
+pub fn zoomed(a: &View, b: &View, s: f32, aspect: f32) -> View {
     let look = |v: &View| -v.view.row(2).truncate();
-    let fov = |v: &View| 2.0 * (1.0 / v.proj.y_axis.y).atan().to_degrees();
-    let eye = a.eye.lerp(b.eye, s);
+    let half = |v: &View| 1.0 / v.proj.y_axis.y;
     let way = look(a).lerp(look(b), s);
-    lens(eye, eye + way, aspect, fov(a) + (fov(b) - fov(a)) * s)
+    let half = half(a) * (half(b) / half(a)).powf(s);
+    lens(a.eye, a.eye + way, aspect, 2.0 * half.atan().to_degrees())
 }
 
 /// The place on the ground, (x, z), that is at `at` in `view`, as shares of the
@@ -641,28 +663,44 @@ mod tests {
     #[test]
     fn a_spot_on_the_pitch_is_picked_where_it_is_seen() {
         // A computer, and a phone held each way and a small one.
-        for (aspect, clear) in [
-            (1.6, [0.08, 0.72]),
-            (0.46, [0.15, 0.66]),
-            (0.56, [0.12, 0.6]),
-            (2.16, [0.18, 0.8]),
+        for (aspect, [top, bottom, middle]) in [
+            (1.6, [0.08, 0.72, 0.5]),
+            (0.46, [0.15, 0.66, 0.5]),
+            (0.56, [0.12, 0.6, 0.5]),
+            (2.16, [0.18, 0.8, 0.4]),
         ] {
-            for near in [7.6, 11.6] {
-                let over = over_the_pitch(near, clear, aspect);
-                let seen = |p: Vec3| over.project(p, [1, 1]).expect("in front");
-                for x in [-0.8, -0.1, 0.0, 0.8] {
-                    for z in [0.6, 3.0, near - 0.6] {
-                        let at = seen(Vec3::new(x, 0.0, z));
-                        assert!(at[0] > 0.0 && at[0] < 1.0, "{at:?}");
-                        assert!(at[1] > clear[0] && at[1] < clear[1], "{at:?}");
-                        let spot = on_the_ground(&over, at).expect("the ground");
-                        assert!(spot.distance(Vec2::new(x, z)) < 0.01, "{spot}");
+            let clear = Clear {
+                top,
+                bottom,
+                middle,
+            };
+            // From the mark of a quick and of a spinner, either side of the
+            // stumps: their own eyes, and over their shoulder.
+            for (near, mark) in [(11.6, 36.0), (7.6, 24.9)] {
+                for eye in [
+                    Vec3::new(-0.57, 1.75, mark),
+                    Vec3::new(0.57, 1.75, mark),
+                    over_the_shoulder(Vec3::new(-0.57, 0.0, mark)),
+                ] {
+                    let near_to = through_binoculars(eye, near, clear, aspect);
+                    assert_eq!(near_to.eye, eye);
+                    let seen = |p: Vec3| near_to.project(p, [1, 1]).expect("in front");
+                    for x in [-0.8, -0.1, 0.0, 0.8] {
+                        for z in [0.6, 3.0, near - 0.6] {
+                            let at = seen(Vec3::new(x, 0.0, z));
+                            assert!(at[0] > 0.0 && at[0] < 1.0, "{at:?}");
+                            assert!(at[1] > top && at[1] < bottom, "{at:?}");
+                            let spot = on_the_ground(&near_to, at).expect("the ground");
+                            assert!(spot.distance(Vec2::new(x, z)) < 0.03, "{spot}");
+                        }
                     }
+                    // The batter is all in it, and off is to the left of a bowler.
+                    assert!(seen(BATTER_TOP)[1] >= top - 0.02);
+                    let foot = seen(Vec3::new(0.0, 0.0, near))[0];
+                    assert!((foot - middle).abs() < 0.02, "{foot}");
+                    assert!(seen(Vec3::NEG_X)[0] < seen(Vec3::X)[0]);
+                    assert!(on_the_ground(&near_to, [0.5, -3.0]).is_none(), "the sky");
                 }
-                // The batter is all in it, and off is to the left of a bowler.
-                assert!(seen(BATTER_TOP)[1] >= clear[0] - 0.01);
-                assert!(seen(Vec3::NEG_X)[0] < seen(Vec3::X)[0]);
-                assert!(on_the_ground(&over, [0.5, -3.0]).is_none(), "the sky");
             }
         }
     }

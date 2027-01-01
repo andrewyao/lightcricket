@@ -124,12 +124,14 @@ impl Nation {
         d.sqrt() < 0.3
     }
 
-    /// A side, at random, to play `self`: never one dressed like it.
+    /// Every side that can play `self`: none dressed like it.
+    pub fn rivals(self) -> impl Iterator<Item = Nation> {
+        Nation::ALL.into_iter().filter(move |&n| !self.clashes(n))
+    }
+
+    /// One of `rivals`, at random.
     pub fn rival(self, seed: u64) -> Nation {
-        let pool: Vec<Nation> = Nation::ALL
-            .into_iter()
-            .filter(|&n| !self.clashes(n))
-            .collect();
+        let pool: Vec<Nation> = self.rivals().collect();
         let k = (Rng::new(seed).unit() * pool.len() as f32) as usize;
         pool[k.min(pool.len() - 1)]
     }

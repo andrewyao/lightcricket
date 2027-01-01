@@ -14,7 +14,7 @@ use wasm_bindgen::prelude::*;
 use web_sys::{Document, HtmlCanvasElement, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
 
 use client::board;
-use client::camera;
+use client::camera::{self, Clear};
 use client::cards;
 use client::eye::{Poses, Seen, Stepping, Went};
 use client::fixture::Play;
@@ -1080,14 +1080,23 @@ fn run_words(r: Running) -> String {
 
 /// The names of the lengths, and of the two sides, beside them in `view`, as the
 /// player picks where on the pitch to land one.
-fn lengths(s: &Session, view: &View) -> String {
-    if !s.at_the_mark() {
+fn lengths(s: &Session, view: &View, now: f64) -> String {
+    // Not until they are as near as they come.
+    if !s.at_the_mark() || s.zoomed(s.ball_time(now)) < 0.98 {
         return String::new();
     }
+    let tall = window().inner_height().ok().and_then(|n| n.as_f64());
+    // The least from one to the next, for them not to run together.
+    let apart = 15.0 / tall.unwrap_or(800.0).max(1.0) as f32 * 100.0;
+    let mut least = f32::NEG_INFINITY;
     let named = frame::lengths_named(&s.delivery, s.innings.hand()).into_iter();
     named
         .filter_map(|(class, name, at)| {
-            let [x, y] = view.project(at, [100, 100])?;
+            let [x, mut y] = view.project(at, [100, 100])?;
+            if class != "line" {
+                y = y.max(least);
+                least = y + apart;
+            }
             Some(format!(
                 "<span class=\"{class}\" style=\"left: {x:.1}%; top: {y:.1}%\">{name}</span>"
             ))
@@ -1095,25 +1104,38 @@ fn lengths(s: &Session, view: &View) -> String {
         .collect()
 }
 
-/// How much of the page is clear down its middle, as shares of it from its top:
-/// under what is at the head of it, and over what is at the foot.
-fn clear() -> [f32; 2] {
+/// Where the page is clear about its middle: under what is at the head of it,
+/// over what is at the foot, and beside the choices if they are to one side.
+fn clear() -> Clear {
     let wide = window().inner_width().ok().and_then(|n| n.as_f64());
     let tall = window().inner_height().ok().and_then(|n| n.as_f64());
     let (Some(wide), Some(tall)) = (wide, tall.filter(|n| *n > 0.0)) else {
-        return [0.0, 1.0];
+        return Clear::default();
     };
-    // Where `id` starts and ends down the page, if it is in the middle.
-    let over = |id: &str| {
+    let shown = |id: &str| {
         let at = element(id)?.get_bounding_client_rect();
-        let middle = at.height() > 0.0 && at.left() < wide / 2.0 && at.right() > wide / 2.0;
-        middle.then(|| (at.top(), at.bottom()))
+        (at.height() > 0.0).then_some(at)
+    };
+    // Where `id` starts and ends down the page, if it is near the middle.
+    let over = |id: &str| {
+        let at = shown(id).filter(|at| at.left() < 0.6 * wide && at.right() > 0.4 * wide)?;
+        Some((at.top(), at.bottom()))
     };
     const ROOM: f64 = 10.0;
     let top = over("vital").map_or(0.0, |(_, bottom)| bottom);
     let foot = ["choose", "pad"].into_iter().filter_map(over);
     let bottom = foot.fold(tall, |least, (top, _)| least.min(top));
-    [(top + ROOM) / tall, (bottom - ROOM) / tall].map(|n| n.clamp(0.0, 1.0) as f32)
+    let beside = shown("choose").filter(|at| at.left() >= 0.6 * wide);
+    let middle = beside.map_or(wide / 2.0, |at| {
+        let map = shown("map").map_or(0.0, |map| map.right());
+        (map + at.left()) / 2.0
+    });
+    let share = |n: f64, of: f64| (n / of).clamp(0.0, 1.0) as f32;
+    Clear {
+        top: share(top + ROOM, tall),
+        bottom: share(bottom - ROOM, tall),
+        middle: share(middle, wide),
+    }
 }
 
 /// The other batter's answer, over their head at `partner` in `view`.
@@ -1297,6 +1319,15 @@ fn listen(app: &Rc<RefCell<App>>) {
             if !e.repeat() {
                 app.helped = !app.helped;
             }
+            return;
+        }
+        // On the result's own buttons a key is theirs.
+        let on_one = || {
+            let at = e.target()?.dyn_into::<web_sys::Element>().ok()?;
+            at.closest("#ends button").ok()?
+        };
+        let over = app.session.phase == Phase::Over;
+        if over && matches!(e.code().as_str(), "Space" | "Enter") && on_one().is_some() {
             return;
         }
         let hit = app.session.since_the_hit(app.clock.of(&e));
@@ -1504,7 +1535,9 @@ fn listen(app: &Rc<RefCell<App>>) {
             (Some("medium"), _) => Input::Difficulty(Difficulty::Medium),
             (Some("hard"), _) => Input::Difficulty(Difficulty::Hard),
             (_, "play") => Input::New,
-            (_, "go-on" | "finish" | "next" | "guard" | "open" | "tossed" | "bowler") => Input::Go,
+            (_, "go-back" | "finish") => Input::Back,
+            (_, "again") => Input::Again,
+            (_, "go-on" | "next" | "guard" | "open" | "tossed" | "bowler") => Input::Go,
             (_, "recalibrate") => Input::Lag(None),
             (_, "run-in") => Input::Bowl,
             (_, "rebowl") => Input::Rebowl,
@@ -1595,7 +1628,7 @@ fn animate(app: Rc<RefCell<App>>, canvas: HtmlCanvasElement) {
             gpu.draw(&view, &scene.draw());
             app.view = view;
             call(&mut app, t, &view, scene.partner);
-            let named = lengths(&app.session, &view);
+            let named = lengths(&app.session, &view, t);
             put_html(&mut app, "lengths", named);
             if t - app.mapped >= MAP_EVERY || t < app.mapped {
                 app.mapped = t;
@@ -1949,7 +1982,7 @@ fn hud(app: &mut App, now: f64) {
     let theirs = s.computer_bats().is_some();
     let (openers, openers_title) = if opening {
         let whose = match s.players {
-            Players::One => "Your openers".to_owned(),
+            Players::One => format!("Your openers{}", cards::small(&cards::tie(s))),
             Players::Two => format!("{}, your openers", s.called(s.player())),
         };
         (cards::openers(s), whose)
@@ -1961,13 +1994,18 @@ fn hud(app: &mut App, now: f64) {
     } else {
         Default::default()
     };
-    let scorecards = if paused || next || between || over {
+    let scorecards = if paused || between || over {
         cards::scorecards(s, now)
     } else {
         String::new()
     };
     let next_go = cards::carry_on(s);
-    let stakes = format!("{vital} <small>{}</small>", s.difficulty.name());
+    let round = s.cup.map(|c| format!(" · {}", c.name()));
+    let stakes = format!(
+        "{vital} <small>{}{}</small>",
+        s.difficulty.name(),
+        round.unwrap_or_default()
+    );
     let banner = if menu || over || between || next || opening || tossing {
         String::new()
     } else {
@@ -1994,6 +2032,10 @@ fn hud(app: &mut App, now: f64) {
         (String::new(), caption)
     };
     let result = s.result();
+    let told = app.bests.told(s);
+    let (over_title, go_again) = (cards::over_title(s), cards::again(s));
+    let bracket = s.cup.map(|c| cards::bracket(&c)).unwrap_or_default();
+    let early = !s.sunk_in(now);
     let break_result = cards::standing(s);
     let (format, players) = (s.format, s.players);
     let (difficulty, batting, person) = (s.difficulty, s.batting, s.person);
@@ -2034,6 +2076,7 @@ fn hud(app: &mut App, now: f64) {
     };
     let (play, build) = (s.play, s.build);
     let kept = s.kept.as_ref().map(Match::score);
+    let anew = s.anew;
     let press = match (bowling && phase == Phase::Ball, s.at_the_mark()) {
         (false, _) => "Hit",
         (true, true) => "Run in",
@@ -2052,6 +2095,8 @@ fn hud(app: &mut App, now: f64) {
         let _ = body
             .class_list()
             .toggle_with_force("aiming", at_the_mark && !paused);
+        let crosses = at_the_mark && s.spell.crossing() && !s.still;
+        let _ = body.class_list().toggle_with_force("crossing", crosses);
     }
     show("choose", holding);
     show("lengths", at_the_mark && !paused);
@@ -2070,13 +2115,18 @@ fn hud(app: &mut App, now: f64) {
         let _ = pad.set_attribute("aria-label", press);
     }
     put(app, "pad-word", press.to_owned());
-    let fresh = if kept.is_some() {
+    let back = kept.is_some() && !anew;
+    let fresh = if back {
         "New game"
     } else {
-        "Play <kbd>Space</kbd>"
+        "Start <kbd>Space</kbd>"
     };
+    if let Some(card) = element("menu") {
+        let _ = card.class_list().toggle_with_force("kept", back);
+    }
+    show("go-back", kept.is_some() && anew);
     put_html(app, "play", fresh.to_owned());
-    show("go-on", kept.is_some());
+    show("go-on", back);
     put(app, "kept", kept.unwrap_or_default());
     show("menu", menu && asks.is_none());
     show("batting", CAMERA);
@@ -2096,13 +2146,15 @@ fn hud(app: &mut App, now: f64) {
     put_html(app, "opening", openers);
     put_html(app, "next-title", next_title);
     put_html(app, "picks", picks);
-    for id in ["paused-card", "next-card", "break-card", "over-card"] {
+    for id in ["paused-card", "break-card", "over-card"] {
         put_html(app, id, scorecards.clone());
     }
     put(app, "next", next_go);
-    show("vital", !vital.is_empty() && !paused);
+    // Nor is the score up while somebody is chosen.
+    let scored = !paused && !next && !who;
+    show("vital", !vital.is_empty() && scored);
     put_html(app, "vital", vital);
-    show("facing", !facing.is_empty() && !paused);
+    show("facing", !facing.is_empty() && scored);
     put_html(app, "facing", facing);
     show("replay-tag", replay);
     let helped = app.helped && pausable && !paused && !next && !opening && !who;
@@ -2164,6 +2216,17 @@ fn hud(app: &mut App, now: f64) {
         put(app, "practice-did", did);
     }
     put(app, "result", result);
+    show("best", !told.is_empty());
+    put(app, "best", told);
+    put(app, "over-title", over_title.to_owned());
+    for id in ["openers-draw", "toss-draw", "over-draw"] {
+        put_html(app, id, bracket.clone());
+    }
+    // A tap meant for the last ball is not for what came up under it.
+    if let Some(ends) = element("ends") {
+        let _ = ends.class_list().toggle_with_force("early", early);
+    }
+    put_html(app, "again", format!("{go_again} <kbd>Space</kbd>"));
     put(app, "break-result", break_result);
     put_html(app, "stakes", stakes);
     for (d, name) in [

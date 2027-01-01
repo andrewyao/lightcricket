@@ -3,6 +3,7 @@
 
 use glam::Vec2;
 
+use game::ball::Flight;
 use game::bot::Bot;
 use game::delivery::{
     ATTACK, Action, Bowler, Delivery, Grip, LATEST, Length, Release, Style, aims,
@@ -58,6 +59,61 @@ pub enum Stage {
     LetGo(Option<f32>),
 }
 
+/// Which side of the stumps the bowler comes in from, as they and those who
+/// keep clear of them walk across from one to the other.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Across {
+    /// Where they are, -1 to 1, as `Action::lane` has it, and how fast they go.
+    pub at: f32,
+    pub going: f32,
+    /// How far they have gone in all.
+    pub gone: f32,
+}
+
+/// How fast they walk across, and how hard they set off and pull up.
+const WALK: f32 = 1.45;
+const GETS_GOING: f32 = 4.0;
+
+impl Across {
+    /// On the side of `lane` already.
+    pub fn there(lane: f32) -> Across {
+        Across {
+            at: lane,
+            going: 0.0,
+            gone: 0.0,
+        }
+    }
+
+    pub fn is_there(&self, lane: f32) -> bool {
+        self.at == lane && self.going == 0.0
+    }
+
+    /// Walks on toward `lane` for `dt` seconds.
+    fn tick(&mut self, lane: f32, mut dt: f32) {
+        const STEP: f32 = 1.0 / 120.0;
+        while dt > 0.0 && !self.is_there(lane) {
+            let step = dt.min(STEP);
+            dt -= STEP;
+            let far = lane - self.at;
+            let wants = far.signum() * WALK.min((2.0 * GETS_GOING * far.abs()).sqrt());
+            let most = GETS_GOING * step;
+            self.going += (wants - self.going).clamp(-most, most);
+            let by = self.going * step;
+            self.gone += by.abs();
+            self.at += by;
+            if (lane - self.at).abs() < 0.01 && self.going.abs() < 0.4 {
+                *self = Across {
+                    gone: self.gone,
+                    ..Across::there(lane)
+                };
+            }
+        }
+    }
+}
+
+/// Seconds the binoculars take to go up to the eyes, or down.
+const RAISES: f32 = 0.5;
+
 #[derive(Clone, Debug)]
 pub struct Spell {
     /// Which of `BOWLERS`.
@@ -69,6 +125,13 @@ pub struct Spell {
     /// How each bowler last held it.
     grips: [usize; 5],
     pub stage: Stage,
+    /// The side they all stand on for it.
+    pub across: Across,
+    /// How far down the binoculars are that the pitch is looked at through from
+    /// the mark: 0 at the eyes, to 1.
+    lowered: f32,
+    /// How much of a look they have at everyone walking across, to 1.
+    looks_round: f32,
     pub bot: Bot,
     /// The field, and the hand it is set to.
     shift: Option<(Hand, Shift)>,
@@ -84,6 +147,9 @@ impl Spell {
             mark: spot,
             grips: [0; 5],
             stage: Stage::Mark,
+            across: Across::there(Action::default().lane()),
+            lowered: 0.0,
+            looks_round: 0.0,
             bot: Bot::new(seed),
             shift: None,
         }
@@ -123,6 +189,7 @@ impl Spell {
         let same = |s: &Style| s.name == style.name;
         self.change(ATTACK.iter().position(same).unwrap_or(0));
         self.action = action;
+        self.stand_across();
         self.bot = Bot::new(seed);
         self.shift = None;
     }
@@ -145,7 +212,56 @@ impl Spell {
         ((self.spot - self.mark) / STEP).abs().max_element() > 0.3
     }
 
+    /// Has everyone on the side they bowl from at once.
+    pub fn stand_across(&mut self) {
+        self.across = Across::there(self.action.lane());
+    }
+
+    /// Whether they are still walking over to that.
+    pub fn crossing(&self) -> bool {
+        !self.across.is_there(self.action.lane())
+    }
+
+    /// Seconds until they are there.
+    pub fn crosses_in(&self) -> f32 {
+        const STEP: f32 = 1.0 / 60.0;
+        let (mut then, mut secs) = (self.across, 0.0);
+        while !then.is_there(self.action.lane()) {
+            then.tick(self.action.lane(), STEP);
+            secs += STEP;
+        }
+        secs
+    }
+
+    /// Waits at the mark, with the binoculars still to be raised.
+    pub fn take_mark(&mut self) {
+        self.stage = Stage::Mark;
+        self.lowered = 1.0;
+    }
+
+    /// How far the binoculars are up, 0 to 1.
+    pub fn raised(&self) -> f32 {
+        1.0 - crate::camera::smooth(self.lowered)
+    }
+
+    /// How much wider the view is for everyone to be seen walking across, 0 to
+    /// 1.
+    pub fn widened(&self) -> f32 {
+        crate::camera::smooth(self.looks_round)
+    }
+
     pub fn tick(&mut self, dt: f32) {
+        // Down for a look at everyone as they walk across, then up again.
+        if self.crossing() {
+            self.lowered = (self.lowered + dt / RAISES).min(1.0);
+            self.looks_round = (self.looks_round + dt / RAISES).min(1.0);
+        } else if self.stage == Stage::Mark {
+            self.lowered = (self.lowered - dt / RAISES).max(0.0);
+        }
+        if !self.crossing() {
+            self.looks_round = (self.looks_round - dt / RAISES).max(0.0);
+        }
+        self.across.tick(self.action.lane(), dt);
         self.mark += (self.spot - self.mark) * (1.0 - (-RATE * dt).exp());
         if let Some((_, shift)) = &mut self.shift {
             shift.tick(dt);
@@ -212,6 +328,18 @@ impl Spell {
         d
     }
 
+    /// How the ball is meant to go, aimed where the mark is, to a `hand`ed
+    /// batter; and how it would if it came straight on off the pitch.
+    pub fn meant(&self, hand: Hand) -> [Flight; 2] {
+        let release = Release {
+            spot: self.mark,
+            grip: self.grip(),
+            action: self.action,
+            late: Some(0.0),
+        };
+        Delivery::meant(self.style(), &release, hand)
+    }
+
     /// The ball to run in with until it is let go.
     pub fn stand_in(&self, innings: &Innings, level: Difficulty) -> Delivery {
         let mut d = self.release(&mut innings.clone(), level, Some(0.0));
@@ -231,6 +359,39 @@ impl Spell {
     pub fn ran_on(&self, t: f32) -> bool {
         self.stage == Stage::RunUp && t + GREEN > LATEST
     }
+}
+
+/// What a ball held with `grip` in `arm` does, in words, to a `hand`ed batter:
+/// off the pitch, or through the air if it is all there.
+pub fn does(grip: &Grip, arm: Hand, hand: Hand) -> String {
+    let way = |to: f32| if to < 0.0 { "away from" } else { "in to" };
+    let (least, most) = grip.kick;
+    let bounce = match (least + most) / 2.0 {
+        _ if most - least > 0.4 => Some("may jump up or stay low"),
+        k if k > 1.1 => Some("bounces higher"),
+        k if k < 0.9 => Some("stays low"),
+        _ => None,
+    };
+    let mut says = Vec::new();
+    if grip.swing.abs() >= 1.0 {
+        says.push(format!("swings {} the batter in the air", way(grip.swing)));
+    }
+    if grip.turn.abs() >= 0.5 {
+        let to = grip.turn * arm.side() * hand.side();
+        says.push(format!("turns {} the batter after it bounces", way(to)));
+    } else if grip.seam >= 0.4 {
+        says.push("may dart either way after it bounces".to_owned());
+    } else {
+        says.push(match bounce {
+            Some(bounce) => format!("goes straight on and {bounce}"),
+            None => "goes straight on".to_owned(),
+        });
+    }
+    if grip.pace < 0.9 {
+        says.insert(0, "comes slower".to_owned());
+    }
+    let says = says.join(", then ");
+    says[..1].to_uppercase() + &says[1..]
 }
 
 /// Where a ball meant for `spot` lands, in words, to a `hand`ed batter.
@@ -261,6 +422,66 @@ pub fn timing_words(late: Option<f32>, window: f32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everyone_walks_across_when_the_bowler_changes_sides() {
+        let mut s = Spell::new(1);
+        let from = s.across.at;
+        s.action.around = true;
+        assert_eq!(s.across.at, from, "no one jumps");
+        let takes = s.crosses_in();
+        assert!((1.0..2.5).contains(&takes), "{takes}");
+        let mut was = s.across.at;
+        for _ in 0..(takes * 60.0).ceil() as usize + 1 {
+            s.tick(1.0 / 60.0);
+            assert!((s.across.at - was).abs() < 1.1 * WALK / 60.0);
+            was = s.across.at;
+        }
+        assert!(!s.crossing());
+        assert_eq!(s.across.at, -from);
+        // Changing their mind half way, they turn back from where they are.
+        s.action.around = false;
+        for _ in 0..40 {
+            s.tick(1.0 / 60.0);
+        }
+        let half = s.across.at;
+        s.action.around = true;
+        s.tick(1.0 / 60.0);
+        assert!((s.across.at - half).abs() < 0.05);
+        assert!(s.crosses_in() < takes);
+    }
+
+    #[test]
+    fn a_grip_goes_the_way_it_says() {
+        for (style, name, [right, left]) in [
+            (4, "Leg break", ["away from", "in to"]),
+            (4, "Googly", ["in to", "away from"]),
+            (3, "Off break", ["in to", "away from"]),
+            (2, "Leg cutter", ["away from", "in to"]),
+        ] {
+            for (hand, way) in [(Hand::Right, right), (Hand::Left, left)] {
+                let mut s = Spell::new(1);
+                s.change(style);
+                s.hold(s.style().grips.iter().position(|g| g.name == name).unwrap());
+                let says = does(s.grip(), Hand::Right, hand);
+                let want = format!("Turns {way} the batter after it bounces");
+                assert_eq!(says, want, "{name}");
+                // And so it is drawn: away from them is to their off side.
+                let [goes, straight] = s.meant(hand);
+                let at = |f: &Flight| f.at(f.crossing(0.0, 0.0).unwrap()).x;
+                let off = (at(&straight) - at(&goes)) * hand.side();
+                assert_eq!(off > 0.05, way == "away from", "{name}: {off}");
+                // From the other arm it turns the other way.
+                assert_ne!(does(s.grip(), Hand::Left, hand), says);
+            }
+        }
+        let first = |k: usize, grip: usize| does(&ATTACK[k].grips[grip], Hand::Right, Hand::Right);
+        assert_eq!(
+            first(1, 0),
+            "Swings away from the batter in the air, then goes straight on"
+        );
+        assert_eq!(first(4, 3), "Goes straight on and stays low");
+    }
 
     #[test]
     fn a_spot_is_named_for_the_batter_it_is_bowled_to() {

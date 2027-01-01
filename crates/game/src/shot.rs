@@ -1952,7 +1952,13 @@ pub(crate) mod tests {
         for difficulty in Difficulty::ALL {
             for style in &crate::delivery::ATTACK {
                 for _ in 0..200 {
-                    let d = Delivery::bowled_by(&mut rng, difficulty, style, false, stance.hand);
+                    let d = Delivery::bowled_by(
+                        &mut rng,
+                        difficulty.bowling(false),
+                        style,
+                        false,
+                        stance.hand,
+                    );
                     let Some((at, stroke)) = ideal(&d.flight, &stance) else {
                         continue;
                     };

@@ -27,7 +27,7 @@ final class PlayTests: XCTestCase {
         // Any tap swings or skips a replay, and the next batter is sent in as
         // they are, so tapping on ends the game.
         let takeGuard = app.buttons["Take guard"].firstMatch
-        let over = app.staticTexts["Stumps"].firstMatch
+        let over = app.buttons["Quit to Menu"].firstMatch
         let deadline = Date(timeIntervalSinceNow: 400)
         while !over.exists, Date() < deadline {
             // The pad goes when a batter is out, so it is looked at only once.
@@ -39,6 +39,8 @@ final class PlayTests: XCTestCase {
         XCTAssertTrue(over.exists, "the game ends")
         XCTAssertFalse(text("Best on").exists)
         snap("3 result")
+        // The buttons take no tap meant for the last ball.
+        sleep(2)
         app.buttons["Quit to Menu"].firstMatch.tap()
         XCTAssertTrue(play.waitForExistence(timeout: 5))
         XCTAssertFalse(text("Best on").exists)
@@ -101,20 +103,25 @@ final class PlayTests: XCTestCase {
             if !app.buttons["Start batting"].firstMatch.waitForExistence(timeout: 8) { ignored += 1 }
             app.terminate()
         }
-        XCTAssertEqual(ignored, 0, "taps on Play ignored over 12 launches")
+        XCTAssertEqual(ignored, 0, "taps on Start ignored over 12 launches")
     }
 
-    /// It starts a new game, with or without one kept.
+    /// It starts a new game.
     private var play: XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Play' OR label == 'New game'")).firstMatch
+        app.buttons.matching(NSPredicate(format: "label MATCHES 'Start *'")).firstMatch
     }
 
     private func open() {
         app.launch()
-        XCTAssertTrue(play.waitForExistence(timeout: 60), "the menu loads")
+        // With a match kept there is nothing to choose until a new one is asked for.
+        let either = app.buttons.matching(NSPredicate(format: "label MATCHES 'Start *' OR label == 'New game'")).firstMatch
+        XCTAssertTrue(either.waitForExistence(timeout: 60), "the menu loads")
+        let anew = app.buttons["New game"].firstMatch
+        if anew.exists { anew.tap() }
+        XCTAssertTrue(play.waitForExistence(timeout: 5), "a new game can be started")
     }
 
-    /// Presses Play, and waits until the openers' card takes a press.
+    /// Presses Start, and waits until the openers' card takes a press.
     private func startPlay() {
         play.tap()
         XCTAssertTrue(app.buttons["Start batting"].firstMatch.waitForExistence(timeout: 15), "the openers are asked for")

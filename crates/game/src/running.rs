@@ -197,9 +197,10 @@ impl Leg {
 }
 
 /// Seconds for a run from a standing start, and for one turned for, in pads
-/// and carrying a bat: a good runner's, not a sprinter's.
-const FIRST: f32 = 3.4;
-const TURNED: f32 = 3.3;
+/// and carrying a bat: two in 6.1 s, as professional men are timed at, and
+/// three in about 9.
+const FIRST: f32 = 3.1;
+const TURNED: f32 = 3.0;
 
 /// The runs set off on for `calls`, in order, each made before `over`.
 pub fn legs(over: f32, calls: &[f32]) -> Vec<Leg> {

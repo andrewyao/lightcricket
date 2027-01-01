@@ -39,9 +39,12 @@ struct Skill {
     pace: f32,
 }
 
-fn skill(level: Difficulty) -> Skill {
+/// How far off the moment a `keen` one swings, and is fooled, against the usual.
+const KEENER: f32 = 0.85;
+
+fn skill(level: Difficulty, keen: bool) -> Skill {
     // By the level it bats at: a hard one to bat at has a poor batter.
-    match level {
+    let usual = match level {
         Difficulty::Hard => Skill {
             jitter: 0.075,
             fooled: 0.6,
@@ -60,6 +63,12 @@ fn skill(level: Difficulty) -> Skill {
             blocks: 0.08,
             pace: 2.0,
         },
+    };
+    let share = if keen { KEENER } else { 1.0 };
+    Skill {
+        jitter: usual.jitter * share,
+        fooled: usual.fooled * share,
+        ..usual
     }
 }
 
@@ -82,7 +91,7 @@ fn dares(innings: &Innings) -> f32 {
         return 1.0;
     }
     let rate = f32::from(needed) / f32::from(left.max(1));
-    let asked = rate / skill(innings.difficulty).pace;
+    let asked = rate / skill(innings.difficulty, innings.keen).pace;
     ((asked - EASY_ENOUGH) / (DESPERATE - EASY_ENOUGH)).clamp(0.0, 1.0)
 }
 
@@ -119,7 +128,8 @@ impl Bot {
     ) -> (Option<Shot>, Played) {
         let dare = dares(innings);
         let big = self.rng.chance(dare);
-        let shot = self.shot(delivery, &stance, innings.difficulty, big);
+        let skill = skill(innings.difficulty, innings.keen);
+        let shot = self.shot(delivery, &stance, skill, big);
         let react = (0.6 + normal(&mut self.rng) * 0.15).max(0.3);
         let margin = TO_SPARE - CHANCES_IT * dare + normal(&mut self.rng) * 0.35;
         let place = innings.crease().facing;
@@ -133,14 +143,7 @@ impl Bot {
         (shot, played)
     }
 
-    fn shot(
-        &mut self,
-        d: &Delivery,
-        stance: &Stance,
-        level: Difficulty,
-        big: bool,
-    ) -> Option<Shot> {
-        let skill = skill(level);
+    fn shot(&mut self, d: &Delivery, stance: &Stance, skill: Skill, big: bool) -> Option<Shot> {
         let (expected, foreseen) = self.reads(d);
         // Drawn every time, so that one ball does not change the luck of the next.
         let off = normal(&mut self.rng) * skill.jitter * (1.3 - 0.75 * foreseen);
@@ -201,7 +204,7 @@ impl Bot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::delivery::{ATTACK, Release, Style};
+    use crate::delivery::{ATTACK, LATEST, Release, Style};
     use crate::innings::{Format, Status};
     use crate::play::Outcome;
     use crate::stance::Hand;
@@ -291,5 +294,71 @@ mod tests {
         };
         let (calm, hard) = (costs(8), costs(40));
         assert!(hard > 0.1 && hard > calm, "{calm} {hard}");
+    }
+
+    /// The share of `n` matches a player wins at `level`, and its final's:
+    /// batting near the moment, or bowling a mixture.
+    fn wins(level: Difficulty, keen: bool, bats: bool, n: u64) -> f32 {
+        let style = &ATTACK[0];
+        let won = (0..n).filter(|&seed| {
+            let mut rng = Rng::new(seed + 77);
+            let mut bot = Bot::new(seed);
+            let stance = Stance::new(Hand::Right);
+            let mut i = if bats {
+                Innings::of(SHORT, level, Hand::Right, seed)
+            } else {
+                Innings::defending(SHORT, level, Hand::Right, style, seed)
+            };
+            i.keen = keen;
+            while i.status() == Status::Batting {
+                let jitter = normal(&mut rng);
+                let react = (0.6 + normal(&mut rng) * 0.15).max(0.3);
+                let spare = 0.4 + normal(&mut rng) * 0.35;
+                if bats {
+                    let d = i.bowl();
+                    let shot = shot::ideal(&d.flight, &stance).map(|(at, _)| Shot {
+                        key: Key::Any,
+                        soft: false,
+                        how: Manner::FULL,
+                        pressed: at + jitter * 0.07,
+                    });
+                    i.play_carefully(&d, stance, shot, (react, spare));
+                } else {
+                    let grip = (rng.unit() * style.grips.len() as f32) as usize;
+                    let spots = [(-0.2, 5.5), (-0.05, 1.0), (-0.3, 6.5), (0.0, 9.5)];
+                    let spot = Vec2::from(spots[(rng.unit() * 4.0) as usize % 4]);
+                    let release = Release {
+                        spot,
+                        grip: &style.grips[grip.min(style.grips.len() - 1)],
+                        action: Default::default(),
+                        late: Some((jitter * 0.045).min(LATEST)),
+                    };
+                    let d = i.release(release, level.release_window());
+                    bot.bat(&mut i, &d, stance);
+                }
+            }
+            (i.status() == Status::Won) == bats
+        });
+        won.count() as f32 / n as f32
+    }
+
+    #[test]
+    fn a_final_is_a_little_harder_to_win_by_bat_or_ball() {
+        const MATCHES: u64 = 800;
+        std::thread::scope(|s| {
+            for level in Difficulty::ALL {
+                for bats in [true, false] {
+                    s.spawn(move || {
+                        let [usual, last] = [false, true].map(|k| wins(level, k, bats, MATCHES));
+                        println!("{level:?} bats {bats}: {usual:.2} then {last:.2}");
+                        let less = usual - last;
+                        assert!(
+                            (0.01..0.15).contains(&less) && last > 0.3,
+                            "{level:?} bats {bats}: {usual} then {last}"
+                        );
+                    });
+                }
+            }
+        });
     }
 }

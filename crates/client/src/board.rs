@@ -44,14 +44,18 @@ pub struct Words {
 impl Words {
     pub fn of(s: &Session, now: f64) -> Words {
         let (batting, fielding) = (s.sides.batting, s.sides.fielding);
-        if matches!(
-            s.phase,
-            Phase::Menu
-                | Phase::Toss { .. }
-                | Phase::Poses
-                | Phase::Calibrate { .. }
-                | Phase::Practice { .. }
-        ) {
+        // The score is not what there is to look at while somebody is chosen.
+        let choosing = s.choosing() || matches!(s.phase, Phase::NextBatter { .. });
+        if choosing
+            || matches!(
+                s.phase,
+                Phase::Menu
+                    | Phase::Toss { .. }
+                    | Phase::Poses
+                    | Phase::Calibrate { .. }
+                    | Phase::Practice { .. }
+            )
+        {
             return Words {
                 score: format!("{} V {}", batting.code(), fielding.code()),
                 need: "LIGHT CRICKET".to_owned(),
@@ -361,6 +365,10 @@ mod tests {
             let mut said = Vec::new();
             let mut see = |s: &Session, now: f64| {
                 let w = Words::of(s, now);
+                if matches!(s.phase, Phase::NextBatter { .. }) {
+                    assert_eq!(w.need, "LIGHT CRICKET", "no score over the card");
+                    return;
+                }
                 let i = s.scoreboard(now);
                 // A ball counts from the moment it is dead.
                 let live = s.phase == Phase::Ball
@@ -417,7 +425,7 @@ mod tests {
         play(&mut s, &mut now, false, Phase::Over, |_, _| {});
         let short = s.innings.needed().unwrap();
         assert_eq!(Words::of(&s, now).need, format!("{short} RUNS SHORT"));
-        s.input(Input::Go, now);
+        s.input(Input::Back, now);
         let menu = Words::of(&s, now);
         assert!(menu.score.starts_with("AUS V "), "{}", menu.score);
         assert!(menu.overs.is_empty());

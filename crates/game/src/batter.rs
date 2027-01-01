@@ -67,7 +67,7 @@ impl Batter {
         };
         match self {
             Batter::AllRounder => usual,
-            Batter::Anchor => with(1.25, 0.6, 0.92, 0.6),
+            Batter::Anchor => with(1.25, 0.6, 0.92, 0.5),
             Batter::Hitter => with(0.6, 1.5, 1.15, 1.0),
         }
     }
@@ -85,7 +85,7 @@ mod tests {
     /// Runs and wickets a hundred balls for `batter`, timed as a good club
     /// player does.
     fn bats(batter: Batter, level: Difficulty) -> (f32, f32) {
-        const BALLS: usize = 4000;
+        const BALLS: usize = 16000;
         let mut rng = Rng::new(5);
         let stance = Stance::new(Hand::Right);
         let mut innings = Innings::new(level, Hand::Right, 0);
@@ -123,7 +123,11 @@ mod tests {
 
     #[test]
     fn an_anchor_lasts_longer_and_a_hitter_scores_faster() {
-        let all = Difficulty::ALL.map(|level| (level, Batter::ALL.map(|b| bats(b, level))));
+        let all = std::thread::scope(|s| {
+            Difficulty::ALL
+                .map(|level| (level, Batter::ALL.map(|b| s.spawn(move || bats(b, level)))))
+                .map(|(level, each)| (level, each.map(|e| e.join().expect("they bat"))))
+        });
         for (level, [usual, anchor, hitter]) in all {
             println!("{level:?}: {usual:.1?}, anchor {anchor:.1?}, hitter {hitter:.1?}");
         }

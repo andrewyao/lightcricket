@@ -44,6 +44,17 @@ pub struct Tolerance {
     pub loft: f32,
 }
 
+/// How well a side bowls.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Bowling {
+    /// The share of balls that are bad ones, there to be hit.
+    pub loose: f32,
+    /// How much the ball swings and seams, as a multiple of the usual.
+    pub movement: f32,
+    /// The share of their real pace the bowlers bowl at.
+    pub pace: f32,
+}
+
 impl Difficulty {
     pub const ALL: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard];
 
@@ -114,15 +125,6 @@ impl Difficulty {
         (per_over * f32::from(format.overs)).round() as u16
     }
 
-    /// The share of their real pace the bowlers bowl at.
-    pub fn pace_share(self) -> f32 {
-        match self {
-            Difficulty::Easy => 0.8,
-            Difficulty::Medium => 0.9,
-            Difficulty::Hard => 1.0,
-        }
-    }
-
     /// How well the other side fields.
     pub fn fielding(self) -> Skill {
         match self {
@@ -138,21 +140,21 @@ impl Difficulty {
         }
     }
 
-    /// The share of balls that are bad ones, there to be hit.
-    pub fn loose(self) -> f32 {
-        match self {
-            Difficulty::Easy => 0.35,
-            Difficulty::Medium => 0.2,
-            Difficulty::Hard => 0.08,
-        }
-    }
-
-    /// How much the ball swings and seams, as a multiple of the usual.
-    pub fn movement(self) -> f32 {
-        match self {
-            Difficulty::Easy => 0.4,
-            Difficulty::Medium => 0.8,
-            Difficulty::Hard => 1.2,
+    /// How the computer's side bowls: a little better when `keen`, as it is in
+    /// a final.
+    pub fn bowling(self, keen: bool) -> Bowling {
+        let (loose, movement, pace) = match (self, keen) {
+            (Difficulty::Easy, false) => (0.35, 0.4, 0.8),
+            (Difficulty::Easy, true) => (0.26, 0.6, 0.84),
+            (Difficulty::Medium, false) => (0.2, 0.8, 0.9),
+            (Difficulty::Medium, true) => (0.13, 1.0, 0.94),
+            (Difficulty::Hard, false) => (0.08, 1.2, 1.0),
+            (Difficulty::Hard, true) => (0.04, 1.35, 1.03),
+        };
+        Bowling {
+            loose,
+            movement,
+            pace,
         }
     }
 
@@ -223,7 +225,7 @@ mod tests {
                 b.window < a.window && b.reach < a.reach && b.sigma > a.sigma,
                 "{pair:?}"
             );
-            assert!(pair[1].pace_share() > pair[0].pace_share());
+            assert!(pair[1].bowling(false).pace > pair[0].bowling(false).pace);
         }
     }
 }

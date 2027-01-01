@@ -173,12 +173,16 @@
       #choose .label { min-width: 72px; font-size: 13px; }
       #choose .lands { margin: 2px 0 6px; text-align: center; font-size: 13px; color: var(--muted); }
       #choose .lands b { color: var(--gold); font-size: 17px; margin-right: 6px; }
+      #choose .does { margin: 3px 0 5px; text-align: center; font-size: 14px; font-weight: 600; }
+      /* Out of the way of the bowler walking across. */
+      #choose { transition: opacity 0.2s; } body.crossing #choose { opacity: 0.1; }
       #choose .go { margin: 6px 0 2px; }
       /* On the pitch itself, as it is aimed at. */
       body.aiming #stage { cursor: crosshair; }
       #lengths { position: fixed; inset: 0; pointer-events: none; }
       #lengths span { position: absolute; font-weight: 800; font-size: 15px; line-height: 1; color: #fff; text-shadow: 0 0 3px #000, 0 1px 4px rgba(0,0,0,0.8); white-space: nowrap; }
-      #lengths .length { transform: translate(6px, -50%); }
+      #lengths .length { transform: translate(6px, -50%); } #lengths .left { transform: translate(calc(-100% - 6px), -50%); }
+      body.touch #lengths span { font-size: 13px; }
       #lengths .line { transform: translate(-50%, 5px); font-size: 13px; }
       /* On a phone less of the screen is the button, for the choices. */
       body.touch.bowling { --press: calc(max(15vh, 70px) + var(--bottom)); }
@@ -187,6 +191,9 @@
       @media (min-width: 601px) { .label:empty { display: inline; } }
       body.touch #choose { bottom: calc(var(--press) + 8px); padding: 6px 10px; max-width: calc(100vw - 16px); }
       @media (max-height: 480px) { body.touch #choose { left: auto; right: calc(52px + env(safe-area-inset-right, 0px)); transform: none; width: 236px; } }
+      @media (max-height: 480px) { body.touch #choose .lands span { display: none; } body.touch #choose .lands b { margin: 0; } body.touch #choose .does { font-size: 13px; } }
+      /* On the smallest, the lengths go where who faces would be. */
+      @media (max-width: 350px) { body.aiming #facing, body.touch #choose .lands span { display: none; } body.touch #choose .lands b { margin: 0; } }
       body.touch #choose .label { display: none; }
       body.touch #choose .row { justify-content: center; }
       body.touch #choose button { padding: 6px 9px; font-size: 14px; }
@@ -211,18 +218,39 @@
       button.on { border-color: var(--gold); background: rgba(242,193,78,0.25); }
       .go { width: 100%; margin-top: 10px; padding: 11px; font-size: 18px; font-weight: 800; background: var(--gold); color: #1b1606; border: none; }
       /* Always there, however much of the menu there is to scroll. */
-      .card > .go, #starts { position: sticky; bottom: -14px; z-index: 1; }
-      /* With a match kept, a new one is the lesser of the two. */
+      .card > .go, #starts, #ends { position: sticky; bottom: -14px; z-index: 1; }
+      /* The knockout, a column a round: each match sits by the two it came from. */
+      .bracket { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0; font-size: 13px; line-height: 1.35; }
+      .bracket > div { display: flex; flex-direction: column; min-width: 0; }
+      .bracket b { color: var(--gold); font-size: 12px; }
+      .bracket p { flex: 1; margin: 2px 0; padding: 2px 6px; display: flex; flex-direction: column; justify-content: center; border-left: 2px solid rgba(255,255,255,0.3); }
+      /* Whoever is being picked is behind the card: it is kept low. */
+      @media (max-height: 640px) { #openers-draw { display: none; } }
+      .bracket .ours { font-weight: 800; }
+      .bracket .gone { color: var(--muted); text-decoration: line-through; }
+      /* What to play next, then the ways out. */
+      #ends { --deep: 22px; --wide: 26px; display: flex; flex-wrap: wrap; gap: 8px; bottom: calc(-1 * var(--deep)); margin: 10px calc(-1 * var(--wide)) calc(-1 * var(--deep)); padding: 10px var(--wide) var(--deep); background: #0f1f19; }
+      #ends > * { flex: 1 1 40%; margin: 0; }
+      #ends.early { pointer-events: none; }
+      #again { flex-basis: 100%; }
+      @media (max-height: 480px) { #ends { flex-wrap: nowrap; } #ends > * { flex: 1 1 0; padding: 9px 6px; font-size: 15px; } }
+      #finish { background: #22332c; color: var(--ink); border: 1px solid rgba(255,255,255,0.28); }
+      #finish { padding: 9px; font-size: 15px; font-weight: 600; border-radius: 9px; }
+      #best { margin: 0 0 8px; font-weight: 600; color: var(--gold); }
       #starts { display: flex; gap: 8px; }
+      #go-back { margin-top: 10px; background: #22332c; font-weight: 700; }
+      /* With a match kept there is only that to go on with, or to put aside. */
+      #menu.kept > :not(h1, #starts) { display: none; }
+      #menu.kept #starts { flex-direction: column; gap: 0; }
       #go-on small { display: block; font-size: 13px; font-weight: 600; line-height: 1.2; }
-      #go-on:not(.hidden) + #play { width: auto; flex: none; padding: 11px 16px; font-size: 15px; background: #22332c; color: var(--ink); }
+      #menu.kept #play { font-size: 16px; background: #22332c; color: var(--ink); }
       select { font: inherit; color: var(--ink); background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.28); border-radius: 9px; padding: 6px 10px; cursor: pointer; }
       select option { color: #111; background: #fff; }
       #menu:not(.two) .two-only, #menu.two .one-only { display: none !important; }
       /* To the foot, for the batters to be seen over them. */
       #next-batter, #openers, #who-bowls { top: auto; bottom: max(16px, var(--bottom)); transform: translateX(-50%); padding: 14px 18px; max-height: calc(100vh - 80px - var(--top) - max(16px, var(--bottom))); }
       #next-batter h1, #openers h1, #who-bowls h1 { font-size: 24px; margin-bottom: 8px; }
-      #next-batter h1 small, #who-bowls h1 small { display: block; font-size: 14px; font-weight: 600; color: var(--muted); }
+      #openers h1 small, #next-batter h1 small, #who-bowls h1 small { display: block; font-size: 14px; font-weight: 600; color: var(--muted); }
       #openers { width: min(690px, calc(100vw - 32px)); }
       #openers .label { min-width: 150px; }
       #openers .label b { color: var(--ink); font-size: 18px; margin-right: 4px; }
@@ -237,7 +265,6 @@
       .batters button { padding: 8px; font-size: 13px; }
       .batters b { font-size: 16px; }
       /* Who is next beside the scorecard, or over it where there is no room. */
-      @media (min-width: 900px) { #next-batter { width: min(1040px, calc(100vw - 32px)); } #next-batter .halves { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; } }
       .scorecard { font-variant-numeric: tabular-nums; }
       .scorecard table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 14px; }
       .scorecard td { padding: 3px 4px; text-align: right; min-width: 22px; }
@@ -306,6 +333,12 @@
       /* The smallest phones: each menu row stays on one line. */
       @media (max-width: 400px) {
         .card { padding: 20px 18px; }
+        #ends { --deep: 20px; --wide: 18px; }
+        #over-title { font-size: 31px; }
+        .bracket { font-size: 11px; gap: 4px; }
+        .bracket b { font-size: 11px; }
+        .bracket p { padding: 2px 4px; white-space: nowrap; }
+        #ends .go { padding: 11px 4px; font-size: 16px; }
         .row .label { min-width: 64px; }
         .card .row button, .card .row select { padding: 6px 9px; }
         .card .row:has([data-play], [data-side-of], [data-difficulty], [data-view]) { gap: 6px; }
@@ -494,7 +527,8 @@
       </div>
       <div id="starts">
         <button id="go-on" class="go hidden"><span>Resume</span> <kbd>Space</kbd><small id="kept"></small></button>
-        <button id="play" class="go">Play <kbd>Space</kbd></button>
+        <button id="play" class="go">Start <kbd>Space</kbd></button>
+        <button id="go-back" class="hidden">Back</button>
       </div>
     </div>
     <div id="paused" class="card panel hidden">
@@ -514,11 +548,13 @@
     <div id="toss" class="card panel hidden">
       <h1>The toss</h1>
       <div id="toss-words"></div>
+      <div id="toss-draw"></div>
       <button id="tossed" class="go">Carry on <kbd>Space</kbd></button>
     </div>
     <div id="openers" class="card panel hidden">
       <h1 id="openers-title"></h1>
       <div id="opening"></div>
+      <div id="openers-draw"></div>
       <button id="open" class="go">Start batting <kbd>Space</kbd></button>
     </div>
     <div id="who-bowls" class="card panel hidden">
@@ -528,13 +564,8 @@
     </div>
     <div id="next-batter" class="card panel hidden">
       <h1 id="next-title"></h1>
-      <div class="halves">
-        <div>
-          <div id="picks"></div>
-          <button id="guard" class="go">Take guard <kbd>Space</kbd></button>
-        </div>
-        <div id="next-card" class="scorecard"></div>
-      </div>
+      <div id="picks"></div>
+      <button id="guard" class="go">Take guard <kbd>Space</kbd></button>
     </div>
     <div id="break" class="card panel hidden">
       <h1>Innings break</h1>
@@ -543,10 +574,15 @@
       <button id="next" class="go"></button>
     </div>
     <div id="over" class="card panel hidden">
-      <h1>Stumps</h1>
+      <h1 id="over-title"></h1>
       <div id="result"></div>
+      <p id="best" class="hidden"></p>
+      <div id="over-draw"></div>
       <div id="over-card" class="scorecard"></div>
-      <button id="finish" class="go">Quit to Menu <kbd>Space</kbd></button>
+      <div id="ends">
+        <button id="again" class="go">Play again <kbd>Space</kbd></button>
+        <button id="finish">Quit to Menu</button>
+      </div>
     </div>
     <script>if (matchMedia("(pointer: coarse)").matches) document.body.classList.add("touch");</script>
     <script>

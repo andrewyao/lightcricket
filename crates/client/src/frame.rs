@@ -4,6 +4,7 @@ use glam::{Mat4, Vec2, Vec3};
 use lightrender::figure::{self, Figure, Joint};
 use lightrender::{Grade, Instance, Placed, SceneDraw, Veil, View};
 
+use game::ball::Flight;
 use game::delivery::{Delivery, Length, aims};
 use game::fielding::Role;
 use game::ground::STUMP_HEIGHT;
@@ -17,8 +18,9 @@ use crate::crowd;
 use crate::kit::{BatPose, ball, bat, wicket};
 use crate::map;
 use crate::nation::Sides;
-use crate::people::{self, Look};
+use crate::people::{self, Crosses, Look};
 use crate::session::{Person, Phase, Session};
+use crate::spell::Across;
 use crate::stadium;
 use crate::swing::{self, Backlift, Body};
 
@@ -76,11 +78,27 @@ pub struct Moment<'a> {
 
 /// Everything at `m`, the ground included.
 pub fn scene(ground: &[Instance], m: &Moment, seconds: f32) -> Scene {
-    scene_as(ground, m, seconds, false)
+    scene_as(ground, m, seconds, None)
 }
 
-/// The same, of the bowler only the arms if it is `bowling` through their eyes.
-fn scene_as(ground: &[Instance], m: &Moment, seconds: f32, bowling: bool) -> Scene {
+/// How a ball is seen as the player bowls it.
+#[derive(Copy, Clone, Debug)]
+pub struct Bowling {
+    /// From the bowler's own eyes, and not over their shoulder.
+    pub within: bool,
+    /// Where it is meant to land, if they have come to that.
+    pub spot: Option<Vec2>,
+    pub across: Across,
+    /// How near the pitch is seen, 0 to 1, to pick a spot on it.
+    pub zoomed: f32,
+    /// How much wider it is seen over their shoulder than they bowl it, 0 to 1,
+    /// for the bowler to be in the picture too.
+    pub widened: f32,
+}
+
+/// The same, as the player bowls it if they do: of the bowler only the arms, if
+/// through their eyes.
+fn scene_as(ground: &[Instance], m: &Moment, seconds: f32, bowling: Option<&Bowling>) -> Scene {
     let mut instances = ground.to_vec();
     let mood = crowd::mood(m);
     crowd::tell(&mood, &mut instances);
@@ -103,7 +121,10 @@ fn scene_as(ground: &[Instance], m: &Moment, seconds: f32, bowling: bool) -> Sce
     instances.extend(wicket(End::Bowler.z(), down(End::Bowler)));
     let path = m.played.map_or(&m.delivery.flight, |p| &p.path);
     let held = if m.t < 0.0 {
-        Some(people::ball_in_hand(m.delivery, m.t))
+        Some(match bowling {
+            Some(b) => people::ball_held_by(&bowler_at(m, b, m.t), m.delivery, m.t),
+            None => people::ball_in_hand(m.delivery, m.t),
+        })
     } else {
         m.played.and_then(|p| people::held(p, m.t))
     };
@@ -133,8 +154,28 @@ fn scene_as(ground: &[Instance], m: &Moment, seconds: f32, bowling: bool) -> Sce
     instances.push(leather);
     let (mut pose, body) = swung(m, m.first_person);
     let mut figures = people::others(m.delivery, m.played, m.sides, m.batters[1], m.t);
-    if bowling {
-        people::bowler_within(&mut figures[bowler_of(m.delivery)], m.delivery, m.t);
+    if let Some(b) = bowling {
+        let near = figures.len() - 2;
+        for (k, who, turns) in [
+            (bowler_of(m.delivery), Crosses::Bowler, !b.within),
+            (near, Crosses::Umpire, true),
+            (near + 1, Crosses::NonStriker, true),
+        ] {
+            people::crossing(&mut figures[k], who, m.delivery, &b.across, turns);
+        }
+        // Nobody jogging across behind the bowler's stumps gets in front of the
+        // binoculars.
+        if b.zoomed > 0.5 {
+            let bowler = bowler_of(m.delivery);
+            for (k, f) in figures[..near].iter_mut().enumerate() {
+                if k != bowler && f.feet.z > End::Bowler.z() && f.feet.x.abs() < 4.0 {
+                    f.feet.y = -10.0;
+                }
+            }
+        }
+        if b.within {
+            people::bowler_within(&mut figures[bowler_of(m.delivery)], m.delivery, m.t);
+        }
     }
     // The non-striker comes last.
     let partner = figures.last().map_or(Vec3::ZERO, people::overhead);
@@ -199,6 +240,13 @@ fn bowler_of(d: &Delivery) -> usize {
     d.field.iter().position(bowls).unwrap_or(0)
 }
 
+/// The bowler at `m`, but at `t`, on their way to the side they bowl from.
+fn bowler_at(m: &Moment, b: &Bowling, t: f32) -> Figure {
+    let mut f = people::bowler(m.delivery, t);
+    people::crossing(&mut f, Crosses::Bowler, m.delivery, &b.across, !b.within);
+    f
+}
+
 /// What the bowler watches at `m`: the batter, then the ball they hit.
 fn bowler_watches(m: &Moment) -> (Vec3, Focus) {
     match off_the_bat(m) {
@@ -207,29 +255,27 @@ fn bowler_watches(m: &Moment) -> (Vec3, Focus) {
     }
 }
 
-/// A ball the player bowls, from their own eyes if `within` or from over
-/// their shoulder, with the `spot` it is meant for marked on the pitch, if they
-/// have come to that.
+/// A ball the player bowls, as `b` has it, with the spot it is meant for marked
+/// on the pitch.
 pub fn from_the_bowler(
     eyes: &mut Eyes,
     ground: &[Instance],
     m: &Moment,
-    spot: Option<Vec2>,
-    within: bool,
+    b: &Bowling,
     [dt, aspect, seconds]: [f32; 3],
 ) -> (View, Scene) {
-    let mut s = scene_as(ground, m, seconds, within);
+    let mut s = scene_as(ground, m, seconds, Some(b));
     let since = off_the_bat(m).map_or(0.0, |(_, since)| since);
     // For less motion they stay where they bowled it from.
     let t = if m.still { m.t.min(0.0) } else { m.t };
-    let standing = people::bowler(m.delivery, t);
+    let standing = bowler_at(m, b, t);
     let mut f = if m.still {
         standing
     } else {
         s.figures[bowler_of(m.delivery)]
     };
     f.feet.y = 0.0;
-    let eye = if within {
+    let eye = if b.within {
         people::bowlers_eyes(&f, t)
     } else {
         camera::over_the_shoulder(f.feet)
@@ -244,11 +290,12 @@ pub fn from_the_bowler(
         0.0
     };
     eyes.follow_from_the_far_end(eye, at, focus, dt);
-    let fov = camera::bowlers_fov(eye, since / WIDENS, aspect);
-    if let Some(spot) = spot {
+    let wide = if b.within { 0.0 } else { b.widened * ROUND };
+    let fov = camera::bowlers_fov(eye, wide.max(since / WIDENS), aspect);
+    if let Some(spot) = b.spot {
         s.veils.extend(marked(spot, SPOT, 0.3));
-        if m.t < 0.0 {
-            s.veils.extend(pin(spot, SPOT));
+        if m.t < 0.0 && b.zoomed < 1.0 {
+            s.veils.extend(pin(spot, SPOT, 1.0 - PIN_LESS * b.zoomed));
         }
     }
     if let Some(&(t, at)) = m.delivery.flight.bounces.first()
@@ -259,6 +306,8 @@ pub fn from_the_bowler(
     (eyes.view_from_the_far_end(eye, aspect, fov), s)
 }
 
+/// The share of that widening that has the waiting bowler in the picture.
+const ROUND: f32 = 0.5;
 /// Seconds the picture takes to widen after a hit.
 const WIDENS: f32 = 0.5;
 /// The colours of the marks on the pitch: where a ball is meant to land, and
@@ -313,15 +362,18 @@ fn lengths(d: &Delivery, strong: f32) -> Vec<Veil> {
 }
 
 /// The words on the pitch as it is aimed at, and where each goes: the lengths
-/// down its right, and which side is which at its foot.
+/// down the side the bowler comes in from, which nobody stands in front of, and
+/// which side is which at its foot.
 pub fn lengths_named(d: &Delivery, hand: Hand) -> Vec<(&'static str, &'static str, Vec3)> {
     let (across, [full, short]) = aims(d.bowler);
     let named = map::lengths(d.bowler, short).into_iter();
     let named = named.filter(|&(_, from, to)| to - from.max(full) > 0.5);
+    let lane = d.action.lane();
+    let class = if lane < 0.0 { "length left" } else { "length" };
     let mut out: Vec<_> = named
         .map(|(length, from, to)| {
-            let at = Vec3::new(across + 0.06, 0.0, (from.max(full) + to) / 2.0);
-            ("length", map::short_name(length), at)
+            let at = Vec3::new(lane * (across + 0.06), 0.0, (from.max(full) + to) / 2.0);
+            (class, map::short_name(length), at)
         })
         .collect();
     let off = -hand.side() * across * 0.62;
@@ -331,16 +383,100 @@ pub fn lengths_named(d: &Delivery, hand: Hand) -> Vec<(&'static str, &'static st
     out
 }
 
-/// A pin over `spot`, for it to be seen from the far end of a run-up.
-fn pin(spot: Vec2, [r, g, b]: [f32; 3]) -> [Veil; 2] {
+/// What the way a ball is meant to go is drawn in.
+const STRAIGHT: [f32; 3] = [1.0, 1.0, 1.0];
+const GOES: [f32; 3] = [1.0, 0.95, 0.25];
+/// How much of it is left at the far end: it fades as it goes away.
+const FAR: f32 = 0.35;
+/// From how far down the pitch of where it lands it is drawn, in metres.
+const COMES_FROM: f32 = 7.0;
+
+/// The way a ball is meant to go, as `eye` sees it, `strong` 0 to 1: down to
+/// where it lands if it only swings, and off it as an arrow to the stumps,
+/// beside a fainter line for one that came `straight` on if it turns.
+fn course([goes, straight]: &[Flight; 2], eye: Vec3, strong: f32) -> Vec<Veil> {
+    const PIECES: usize = 14;
+    let mut out = Vec::new();
+    let Some(&(lands, spot)) = goes.bounces.first() else {
+        return out;
+    };
+    // Square to the way from `a` to `b`, and to the eye.
+    let square = |a: Vec3, b: Vec3| (b - a).cross(a - eye).normalize_or(Vec3::X);
+    let mut line = |f: &Flight, [from, to]: [f32; 2], wide: f32, color: [f32; 3], a: [f32; 2]| {
+        let at = |k: usize| f.at(from + (to - from) * k as f32 / PIECES as f32);
+        for k in 0..PIECES {
+            let (p, q) = (at(k), at(k + 1));
+            let side = square(p, q) * wide / 2.0;
+            let u = k as f32 / (PIECES - 1) as f32;
+            let [r, g, b] = color;
+            let color = [r, g, b, (a[0] + (a[1] - a[0]) * u) * strong];
+            for corners in [
+                [p - side, p + side, q - side],
+                [q - side, q + side, p + side],
+            ] {
+                out.push(Veil { corners, color });
+            }
+        }
+    };
+    // On past the stumps for one that lands near them.
+    let ends = |f: &Flight| {
+        let past = (spot.z - 2.5).min(0.0);
+        f.crossing(past, lands)
+            .unwrap_or(f.time(f.samples.len() - 1))
+    };
+    let apart = goes.at(ends(goes)).distance(straight.at(ends(straight)));
+    if apart > 0.03 {
+        line(
+            straight,
+            [lands, ends(straight)],
+            0.03,
+            STRAIGHT,
+            [0.6, 0.1],
+        );
+    } else {
+        // What it does is all in the air.
+        let from = goes.crossing(spot.z + COMES_FROM, 0.0).unwrap_or(0.0);
+        line(goes, [from, lands], 0.045, GOES, [0.0, 0.8]);
+    }
+    let (end, head) = (ends(goes), 0.2);
+    let tip = goes.at(end);
+    line(goes, [lands, end], 0.06, GOES, [0.95, FAR]);
+    let was = goes.at(end - 0.03);
+    let side = square(was, tip);
+    // On from the end, as it looks from there and not as far as it is.
+    let on = side.cross(eye - tip).normalize_or(Vec3::Y);
+    let on = if on.dot(tip - was) < 0.0 { -on } else { on };
+    let [r, g, b] = GOES;
+    out.push(Veil {
+        corners: [
+            tip - side * head * 0.6,
+            tip + side * head * 0.6,
+            tip + on * head,
+        ],
+        color: [r, g, b, FAR * strong],
+    });
+    // Nearer, and so much smaller, it looks the same and is in front of the
+    // batter.
+    for corner in out.iter_mut().flat_map(|v| &mut v.corners) {
+        *corner = eye.lerp(*corner, 0.85);
+    }
+    out
+}
+
+/// How much smaller the pin is with the pitch seen near.
+const PIN_LESS: f32 = 1.0;
+
+/// A pin over `spot`, `size` times its own, for it to be seen from the far end
+/// of a run-up.
+fn pin(spot: Vec2, [r, g, b]: [f32; 3], size: f32) -> [Veil; 2] {
     let foot = Vec3::new(spot.x, 0.05, spot.y);
-    let top = foot + Vec3::Y * 0.75;
-    let neck = foot + Vec3::Y * 0.55;
+    let top = foot + Vec3::Y * 0.75 * size;
+    let neck = foot + Vec3::Y * 0.55 * size;
     [-1.0, 1.0].map(|side| Veil {
         corners: if side < 0.0 {
-            [foot, top + Vec3::X * 0.17, neck]
+            [foot, top + Vec3::X * 0.17 * size, neck]
         } else {
-            [foot, neck, top - Vec3::X * 0.17]
+            [foot, neck, top - Vec3::X * 0.17 * size]
         },
         color: [r, g, b, 0.9],
     })
@@ -725,21 +861,34 @@ pub fn build(
                 return (view, scene(ground, &outside, seconds));
             }
             if session.bowling() {
-                let spot = (!session.choosing()).then_some(session.spell.mark);
-                let within = session.person == Person::First;
+                let up = session.zoomed(t);
+                let b = Bowling {
+                    within: session.person == Person::First,
+                    spot: (!session.choosing()).then_some(session.spell.mark),
+                    across: session.spell.across,
+                    zoomed: up,
+                    widened: if session.still {
+                        0.0
+                    } else {
+                        session.spell.widened()
+                    },
+                };
                 let how = [dt, aspect, seconds];
                 let eyes = &mut session.eyes;
-                let (view, mut s) = from_the_bowler(eyes, ground, &outside, spot, within, how);
-                let up = session.looks_over(t);
+                let (view, mut s) = from_the_bowler(eyes, ground, &outside, &b, how);
                 if up == 0.0 {
                     return (view, s);
                 }
                 let (_, [_, short]) = aims(delivery.bowler);
                 let near = short + PAST_THE_AIMS;
-                let over = camera::over_the_pitch(near, session.clear, aspect);
+                let over = camera::through_binoculars(view.eye, near, session.clear, aspect);
                 // Under the spot, which is marked already.
                 s.veils.splice(0..0, lengths(&delivery, up));
-                return (camera::between(&view, &over, up, aspect), s);
+                if !session.choosing() {
+                    let meant = session.spell.meant(session.innings.hand());
+                    s.veils.extend(course(&meant, view.eye, up));
+                }
+                return (camera::zoomed(&view, &over, up, aspect), s);
             }
             if session.person == Person::Third {
                 return (
@@ -1159,7 +1308,7 @@ mod tests {
             (17, Some(-0.05), true, true),
             // Caught, by the bowler and in the field.
             (2, Some(0.0), false, false),
-            (16, Some(-0.3), false, true),
+            (12, Some(-0.3), false, true),
             // Missed, then left alone.
             (3, Some(0.12), false, false),
             (3, None, true, false),
@@ -1382,7 +1531,7 @@ mod tests {
             (4, Some(0.0)),
             (5, Some(0.0)),
             (2, Some(0.0)),
-            (16, Some(-0.3)),
+            (12, Some(-0.3)),
             (3, None),
             (8, None),
         ] {

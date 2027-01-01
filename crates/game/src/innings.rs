@@ -115,10 +115,18 @@ struct Field {
     at: [Fielder; 11],
 }
 
+/// How much more the ball of a keen computer's bowler moves late, and how much
+/// more readily it beats the bat.
+const LATER: f32 = 1.35;
+const BEATS: f32 = 1.6;
+
 #[derive(Clone, Debug)]
 pub struct Innings {
     /// The level the batter plays at.
     pub difficulty: Difficulty,
+    /// Whether the computer's side plays a little better, as in a final. What
+    /// it asks of a player's own timing is the same.
+    pub keen: bool,
     pub format: Format,
     /// Who bats, in the order they come in: one more than can be out.
     pub(crate) order: Vec<Guard>,
@@ -148,6 +156,7 @@ impl Innings {
     pub fn of(format: Format, difficulty: Difficulty, hand: Hand, seed: u64) -> Innings {
         Innings {
             difficulty,
+            keen: false,
             format,
             order: vec![
                 Guard {
@@ -240,7 +249,15 @@ impl Innings {
 
     /// The room the batter who is in gets.
     pub fn tolerance(&self) -> Tolerance {
-        self.facing().batter.tolerance(self.difficulty)
+        let usual = self.facing().batter.tolerance(self.difficulty);
+        if !self.keen || self.bowled_by_player() {
+            return usual;
+        }
+        Tolerance {
+            misread: usual.misread * LATER,
+            beaten: usual.beaten * BEATS,
+            ..usual
+        }
     }
 
     /// Whether no ball of the over to come has been bowled, fair or not.
@@ -294,7 +311,7 @@ impl Innings {
         let (over, hand) = (self.over(), self.hand());
         let mut d = Delivery::bowled_by(
             &mut self.rng,
-            self.difficulty,
+            self.difficulty.bowling(self.keen),
             style,
             over >= self.format.death(),
             hand,

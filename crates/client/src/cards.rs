@@ -11,10 +11,11 @@ use game::stance::Hand;
 use game::umpire::Dismissal;
 
 use crate::board;
-use crate::fixture::{Team, Who};
+use crate::cup::{Cup, NAMES, ROUNDS, SIDES};
+use crate::fixture::{Team, Who, Won};
 use crate::nation::Nation;
 use crate::session::{Batting, Phase, Session};
-use crate::spell::{ABOUT, BOWLERS, SHOWN, Stage, spot_words};
+use crate::spell::{ABOUT, BOWLERS, SHOWN, Stage, does, spot_words};
 
 /// The batter at `place` in the order goes by a letter: A, B and so on.
 pub fn letter(place: usize) -> char {
@@ -239,7 +240,82 @@ pub fn bowler_title(s: &Session) -> String {
         "You" => "Who bowls?".to_owned(),
         who => format!("{who}, who bowls?"),
     };
-    format!("{who}<small>Over {over} of {of}</small>")
+    let tie = tie(s);
+    let dot = if tie.is_empty() { "" } else { " · " };
+    format!("{who}{}", small(&format!("{tie}{dot}Over {over} of {of}")))
+}
+
+/// Words under a title, if there are any.
+pub fn small(words: &str) -> String {
+    if words.is_empty() {
+        return String::new();
+    }
+    format!("<small>{words}</small>")
+}
+
+/// The round of the knockout and who it is against, if there is one.
+pub fn tie(s: &Session) -> String {
+    s.cup.map(|c| c.tie()).unwrap_or_default()
+}
+
+/// How the knockout stands for the player, over the result.
+pub fn over_title(s: &Session) -> &'static str {
+    match s.cup {
+        None => "Stumps",
+        Some(c) if c.champions() => "Champions!",
+        Some(c) if c.out => "Knocked out",
+        _ if s.won() == Some(Won::Tie) => "A tie",
+        Some(_) => "You’re through!",
+    }
+}
+
+/// What the button that plays on does.
+pub fn again(s: &Session) -> String {
+    match s.cup {
+        Some(c) if !c.going() && c.champions() => "New tournament".to_owned(),
+        Some(c) if c.going() && s.won() == Some(Won::Tie) => {
+            format!("Replay the {}", c.name().to_lowercase())
+        }
+        Some(c) if c.going() => c.tie(),
+        _ => "Play again".to_owned(),
+    }
+}
+
+/// Every round of the knockout so far: who met whom, and who went on.
+pub fn bracket(cup: &Cup) -> String {
+    let ours = cup.sides[0];
+    let over = cup.over();
+    let rounds = (0..ROUNDS).map(|k| {
+        let ties = if k > over {
+            vec!["<p>?</p>".to_owned(); SIDES >> (k + 1)]
+        } else {
+            let on = (k < over).then(|| cup.left(k + 1));
+            let side = |n: &Nation| {
+                let gone = on.as_ref().is_some_and(|on| !on.contains(n));
+                let class = match (*n == ours, gone) {
+                    (true, true) => "ours gone",
+                    (true, false) => "ours",
+                    (false, true) => "gone",
+                    (false, false) => "",
+                };
+                format!("<span class=\"{class}\">{}</span>", n.name())
+            };
+            let left = cup.left(k);
+            let tie =
+                |two: &[Nation; 2]| format!("<p>{}</p>", two.iter().map(side).collect::<String>());
+            left.as_chunks().0.iter().map(tie).collect()
+        };
+        let name = NAMES[k];
+        format!(
+            "<div><b>{name}{}</b>{}</div>",
+            if k + 1 < ROUNDS { "s" } else { "" },
+            ties.concat()
+        )
+    });
+    format!(
+        "<div class=\"bracket\">{}</div>",
+        rounds.collect::<String>()
+    )
 }
 
 /// The bowlers, and the arm they bowl with, for the player to choose.
@@ -292,6 +368,7 @@ pub fn ball_choices(s: &Session) -> String {
     let key = |on: bool| if on { "" } else { "S" };
     let sides = choice("side", "over", "Over the wicket", !around, key(!around))
         + &choice("side", "around", "Around", around, key(around));
+    let does = does(spell.grip(), spell.action.arm, s.innings.hand());
     let lands = spot_words(spell.style().kind, s.innings.hand(), spell.spot);
     let back = if s.may_rebowl() {
         "<i></i><button id=\"rebowl\"><span class=\"desktop-only\">Change bowler</span>\
@@ -301,7 +378,7 @@ pub fn ball_choices(s: &Session) -> String {
     };
     format!(
         "<p class=\"lands\"><b>{lands}</b> <span class=\"desktop-only\">Click the pitch to move it</span>\
-         <span class=\"touch-only\">Tap the pitch</span></p>{grips}{}\
+         <span class=\"touch-only\">Tap the pitch</span></p>{grips}<p class=\"does\">{does}</p>{}\
          <button id=\"run-in\" class=\"go desktop-only\">Run in <kbd>Space</kbd></button>",
         row("From", &(sides + back))
     )

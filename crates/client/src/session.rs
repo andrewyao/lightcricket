@@ -17,7 +17,8 @@ use game::shot::{self, Contact, Key, Manner, Shot, Stroke};
 use game::stance::{ACROSS_STEP, FORWARD_STEP, Hand, Stance};
 use game::umpire::{self, Dismissal};
 
-use crate::camera::{self, Cut, Eyes};
+use crate::camera::{self, Clear, Cut, Eyes};
+use crate::cup::{Cup, ROUNDS};
 pub use crate::fixture::Players;
 use crate::fixture::{self, Play, Team, Turn, Who, Won};
 use crate::kept::Match;
@@ -70,7 +71,10 @@ pub enum Input {
     BatFirst(bool),
     /// Whether the match is played by men or by women, both sides alike.
     Side(Build),
-    /// Starts a match afresh, though one is kept.
+    /// Once a match is over, goes on to the next of the knockout, or if there is
+    /// none, plays again: the same draw and level.
+    Again,
+    /// Starts a match afresh: with one kept, first opens the menu to choose it.
     New,
     /// The side you bat for: Player 1's, in a two-player match.
     Nation(Nation),
@@ -270,14 +274,17 @@ pub const CENTRE: f32 = 0.75;
 /// A breath before the bowler sets off.
 const PAUSE: f64 = 1.5;
 /// And before one the player has told to.
-const SETS_OFF: f32 = 0.3;
+const SETS_OFF: f32 = 0.9;
 /// Seconds before the ball is away that a fielder changing places must be there.
 const IN_PLACE: f32 = 0.5;
-/// Seconds the view takes to come down from over the pitch, as they set off.
-const COMES_DOWN: f32 = 0.9;
+/// Seconds the view takes to draw back to them from the pitch, before they set
+/// off.
+const DRAWS_BACK: f32 = 0.8;
 /// Seconds before a press takes a card as it stands: one meant for what came
 /// before it is not.
 const WALKS_OUT: f64 = 0.5;
+/// And before one leaves the result, which is there to be read.
+const SINKS_IN: f64 = 1.5;
 /// Sets the toss apart from the other draws.
 const COIN: u64 = 0x5851_f42d_4c95_7f2d;
 /// The least time the bat takes to follow a pull all the way up, or down.
@@ -367,9 +374,9 @@ pub struct Session {
     pub touch: bool,
     /// Whether the player asks their device for less motion.
     pub still: bool,
-    /// How much of the picture is clear for the pitch to be aimed at in, from
-    /// its top down: what the page lays over it is above and below that.
-    pub clear: [f32; 2],
+    /// The part of the picture clear of the page's own things, for the pitch to
+    /// be seen in as a spot on it is picked.
+    pub clear: Clear,
     /// Whether the player bats with a finger or the mouse, not the keys.
     pub by_hand: bool,
     /// What holds the bat up, until a shot is played from there.
@@ -392,6 +399,12 @@ pub struct Session {
     heard: f32,
     /// The match left unfinished, to go back to from the menu.
     pub kept: Option<Match>,
+    /// The knockout the match is part of, for one player.
+    pub cup: Option<Cup>,
+    /// When the match was over.
+    ended: f64,
+    /// Whether the menu is open on a new match, with one kept.
+    pub anew: bool,
 }
 
 impl Session {
@@ -435,7 +448,7 @@ impl Session {
             person: Person::default(),
             touch: false,
             still: false,
-            clear: [0.15, 0.7],
+            clear: Clear::default(),
             backlift: Backlift::Timed,
             by_hand: true,
             word: 0.0,
@@ -451,6 +464,9 @@ impl Session {
             seed,
             heard: f32::NEG_INFINITY,
             kept: None,
+            cup: Some(Cup::drawn(sides.batting, seed)),
+            ended: f64::NEG_INFINITY,
+            anew: false,
         }
     }
 
@@ -476,13 +492,93 @@ impl Session {
         self.begin(0, now);
     }
 
+    /// Whether the result has been up long enough that a press is meant for it,
+    /// and not for the last ball.
+    pub fn sunk_in(&self, now: f64) -> bool {
+        now - self.ended >= SINKS_IN
+    }
+
+    /// Whether the match is a player's lone chase.
+    pub fn lone_chase(&self) -> bool {
+        self.innings_to_play() == 1 && !self.bowling()
+    }
+
+    /// Whether the match is the last of the knockout: the computer's side plays
+    /// that one a little better.
+    fn in_the_final(&self) -> bool {
+        self.cup.is_some_and(|c| c.round + 1 == ROUNDS)
+    }
+
+    /// Whether the player's side won the match that is over, if either did.
+    fn knocks_out(&self) -> Option<bool> {
+        match self.won() {
+            Some(won) => won.team().map(|t| t == Team::First),
+            None => Some((self.innings.status() == Status::Won) != self.bowling()),
+        }
+    }
+
+    /// The match of the knockout that is next, or about to begin. The first is
+    /// not kept: it is what the menu starts.
+    fn due(&self) -> Option<Match> {
+        let over = self.phase == Phase::Over;
+        let cup = self.cup.filter(|c| c.going() && (over || c.round > 0))?;
+        let (format, level, seed) = (self.format, self.difficulty, self.seed);
+        let innings = match self.play {
+            Play::Bat => Innings::of(format, level, Hand::Right, seed),
+            Play::Bowl => Innings::defending(format, level, Hand::Right, self.spell.style(), seed),
+            Play::Both => Innings::setting(format, level, Hand::Right, seed),
+        };
+        Some(Match {
+            players: self.players,
+            play: self.play,
+            first: Team::First,
+            turn: 0,
+            teams: [self.teams[0], cup.opponent()],
+            cup: Some(cup),
+            level,
+            action: self.spell.action,
+            common: Common {
+                format,
+                build: self.build,
+                seed,
+            },
+            done: Vec::new(),
+            innings,
+        })
+    }
+
+    /// On to the next match of the knockout. If there is none, the same draw is
+    /// played again, or a new one once it is won. The openers go straight out
+    /// as they were.
+    fn again(&mut self, now: f64) {
+        if let Some(next) = self.due() {
+            self.resume(next, now);
+        } else {
+            if let Some(cup) = &mut self.cup {
+                *cup = if cup.champions() {
+                    Cup::drawn(self.teams[0], self.seed)
+                } else {
+                    cup.afresh(self.seed)
+                };
+                self.teams[1] = cup.opponent();
+            }
+            self.line_up(Team::First);
+            self.start(now);
+        }
+        if matches!(self.phase, Phase::Openers { .. }) {
+            self.open_the_batting(now);
+        }
+    }
+
     /// The match as it is to be kept if play stops at `now`: a ball not yet let
     /// go is bowled again, and one that was counts, as left alone if it was not
-    /// played at. Nothing before a ball is bowled, or once it is over.
+    /// played at. Before a ball is bowled, or once it is over, only the next of
+    /// a knockout.
     pub fn standing(&self, now: f64) -> Option<Match> {
         let away = self.phase == Phase::Ball && self.ball_time(now) > 0.0;
         let mut innings = match self.phase {
-            Phase::Menu | Phase::Toss { .. } | Phase::Over => return None,
+            Phase::Menu => return None,
+            Phase::Toss { .. } | Phase::Over => return self.due(),
             Phase::Ball if !away && !(self.bowling() && self.played.is_some()) => {
                 self.before.clone()
             }
@@ -497,7 +593,7 @@ impl Session {
             done.pop();
         }
         if self.turn == 0 && innings.log.is_empty() {
-            return None;
+            return self.due();
         }
         Some(Match {
             players: self.players,
@@ -505,6 +601,7 @@ impl Session {
             first: self.turns[0].side,
             turn: self.turn,
             teams: self.teams,
+            cup: self.cup,
             level: self.difficulty,
             action: self.spell.action,
             common: Common {
@@ -535,6 +632,8 @@ impl Session {
 
     /// Takes up the match `kept` where it was left.
     fn resume(&mut self, kept: Match, now: f64) {
+        let due = kept.due();
+        self.cup = kept.cup;
         self.players = kept.players;
         self.play = kept.play;
         self.teams = kept.teams;
@@ -543,9 +642,15 @@ impl Session {
         self.build = kept.common.build;
         self.seed = kept.common.seed;
         self.line_up(kept.first);
+        if due {
+            self.spell.action = kept.action;
+            self.start(now);
+            return;
+        }
         self.take_sides(kept.turn);
         self.done = kept.done;
         self.innings = kept.innings;
+        self.innings.keen = self.in_the_final();
         self.before = self.innings.clone();
         self.shot = None;
         self.told = None;
@@ -652,6 +757,7 @@ impl Session {
         if self.turns.len() > 1 {
             self.innings.target = target;
         }
+        self.innings.keen = self.in_the_final();
         self.before = self.innings.clone();
         if self.bowling() {
             self.next_ball(now);
@@ -730,13 +836,16 @@ impl Session {
         self.at_the_mark() && self.innings.new_over()
     }
 
-    /// How far up over the pitch the view is at `t`, for the player to pick a
-    /// spot on it: 1 at the mark, and down to 0 as the bowler comes in.
-    pub fn looks_over(&self, t: f32) -> f32 {
+    /// How near the view is to the pitch at `t`, for the player to pick a spot
+    /// on it: 1 at the mark, and back to 0 before the bowler comes in.
+    pub fn zoomed(&self, t: f32) -> f32 {
         let (_, run) = run_up(self.delivery.bowler);
         match self.spell.stage {
-            Stage::Mark => 1.0,
-            Stage::RunUp if !self.still => 1.0 - camera::smooth((t + run + SETS_OFF) / COMES_DOWN),
+            Stage::Mark if self.still => 1.0,
+            Stage::Mark => self.spell.raised(),
+            Stage::RunUp if !self.still => {
+                self.spell.raised() * (1.0 - camera::smooth((t + run + SETS_OFF) / DRAWS_BACK))
+            }
             _ => 0.0,
         }
     }
@@ -836,8 +945,9 @@ impl Session {
 
     /// Sets what the menu has chosen: who plays whom, and who is in first.
     fn set_up(&mut self) {
-        if self.players == Players::One {
-            self.teams[1] = self.teams[0].rival(self.seed);
+        self.cup = (self.players == Players::One).then(|| Cup::drawn(self.teams[0], self.seed));
+        if let Some(cup) = self.cup {
+            self.teams[1] = cup.opponent();
         }
         self.done.clear();
         self.line_up(Team::First);
@@ -872,8 +982,13 @@ impl Session {
                 self.done.push(self.innings.clone());
                 let over = self.done.len() == self.turns.len() || self.won().is_some();
                 self.phase = if over { Phase::Over } else { Phase::Break };
+                let won = self.knocks_out();
                 if over {
                     self.kept = None;
+                    self.ended = now;
+                    if let (Some(cup), Some(won)) = (&mut self.cup, won) {
+                        cup.played(won);
+                    }
                 }
                 return;
             }
@@ -885,11 +1000,12 @@ impl Session {
         self.before = self.innings.clone();
         if self.bowling() {
             self.spell.next_field(&self.innings);
-            self.spell.stage = if self.innings.new_over() {
-                Stage::Choosing { since: now }
+            if self.innings.new_over() {
+                self.spell.stage = Stage::Choosing { since: now };
+                self.spell.stand_across();
             } else {
-                Stage::Mark
-            };
+                self.spell.take_mark();
+            }
             self.wait(now);
         } else {
             self.delivery = self.innings.bowl();
@@ -918,8 +1034,13 @@ impl Session {
     pub fn input(&mut self, input: Input, now: f64) {
         let t = self.ball_time(now);
         match (&self.phase, input) {
-            (_, Input::Back) | (Phase::Over, Input::Go) => {
+            (Phase::Over, Input::Go) if self.sunk_in(now) => {
+                self.again(now);
+            }
+            (Phase::Over, Input::Again) => self.again(now),
+            (_, Input::Back) => {
                 self.kept = self.standing(now).or(self.kept.take());
+                self.anew = false;
                 self.set_up();
                 self.phase = Phase::Menu;
             }
@@ -1014,13 +1135,13 @@ impl Session {
             (Phase::Menu, Input::Arm(arm)) => self.spell.action.arm = arm,
             (Phase::Menu, Input::Around(around)) => self.spell.action.around = around,
             (Phase::Ball, _) if self.bowling() => self.bowl_input(input, now),
-            (Phase::Menu, Input::Go) => match self.kept.take() {
-                Some(kept) => self.resume(kept, now),
-                None => self.start(now),
-            },
-            (Phase::Menu, Input::New) => {
-                self.kept = None;
-                self.start(now);
+            (Phase::Menu, Input::New) if self.kept.is_some() && !self.anew => self.anew = true,
+            (Phase::Menu, Input::Go | Input::New) => {
+                let anew = std::mem::take(&mut self.anew);
+                match self.kept.take().filter(|_| !anew) {
+                    Some(kept) => self.resume(kept, now),
+                    None => self.start(now),
+                }
             }
             (Phase::Menu, Input::Lag(lag)) => self.lag = lag,
             (Phase::Calibrate { .. }, Input::Go) => self.practise(now, None),
@@ -1103,7 +1224,7 @@ impl Session {
                 if let Stage::Choosing { since } = self.spell.stage
                     && now - since >= WALKS_OUT
                 {
-                    self.spell.stage = Stage::Mark;
+                    self.spell.take_mark();
                 }
             }
             Input::Rebowl if self.may_rebowl() => {
@@ -1127,6 +1248,7 @@ impl Session {
             }
             Input::Arm(arm) if self.choosing() => {
                 self.spell.action.arm = arm;
+                self.spell.stand_across();
                 self.change_field(now);
             }
             Input::Around(around) if self.at_the_mark() => {
@@ -1134,9 +1256,11 @@ impl Session {
                 self.change_field(now);
             }
             Input::Bowl if self.at_the_mark() => {
-                self.hold_off(now);
+                // Not until they are across.
+                let waits = self.spell.crosses_in();
+                self.hold_off(now + f64::from(waits));
                 let (_, run) = run_up(self.delivery.bowler);
-                self.spell.come_in(run + SETS_OFF - IN_PLACE);
+                self.spell.come_in(waits + run + SETS_OFF - IN_PLACE);
             }
             Input::Bowl if self.spell.stage == Stage::RunUp => {
                 if let Some(late) = Spell::press(t) {
@@ -2887,7 +3011,7 @@ mod tests {
         leave_the_innings(&mut s, &mut now);
         assert_eq!(s.phase, Phase::Over);
         assert_eq!(s.result(), "India win! Player 1 won by 12 runs");
-        s.input(Input::Go, now);
+        s.input(Input::Back, now);
         assert_eq!(s.phase, Phase::Menu);
         // Starting from the menu puts Player 1 back on strike.
         s.input(Input::Go, now);
@@ -3013,7 +3137,7 @@ mod tests {
             let won = s.result().starts_with(ours.name());
             assert_eq!(won, s.innings.status() == Status::Lost, "{}", s.result());
             ends[usize::from(won)] += 1;
-            s.input(Input::Go, now);
+            s.input(Input::Back, now);
             assert_eq!(s.phase, Phase::Menu);
             assert_eq!(s.teams[0], ours);
         }
@@ -3151,14 +3275,146 @@ mod tests {
         }
     }
 
+    /// Ends the innings of `s` at `now` with `runs` made.
+    fn end_with(s: &mut Session, runs: u16, now: f64) {
+        s.innings.runs = runs;
+        s.innings.balls = s.innings.format.balls();
+        s.next_ball(now);
+        assert_eq!(s.phase, Phase::Over);
+    }
+
+    #[test]
+    fn a_batter_who_wins_goes_on_until_champions_to_the_same_chase() {
+        let mut s = Session::new(3);
+        s.input(Input::Nation(Nation::India), 0.0);
+        s.input(Input::Difficulty(Difficulty::Medium), 0.0);
+        s.open(0.0);
+        let target = s.innings.target.expect("a chase");
+        let mut now = 10.0;
+        let mut met = vec![s.teams[1]];
+        for round in 1..ROUNDS {
+            assert!(!s.innings.keen);
+            end_with(&mut s, target + 3, now);
+            let cup = s.cup.expect("a knockout");
+            assert_eq!((cup.round, cup.going()), (round, true));
+            s.input(Input::Go, now + 0.1);
+            assert_eq!(s.phase, Phase::Over, "a press meant for the ball");
+            s.input(Input::Go, now + 2.0);
+            assert_eq!(s.phase, Phase::Ball, "at one press");
+            assert_eq!((s.innings.target, s.innings.runs), (Some(target), 0));
+            assert_eq!(s.teams, [Nation::India, cup.opponent()]);
+            assert_eq!(s.sides.fielding, cup.opponent());
+            assert!(!met.contains(&s.teams[1]), "never one knocked out");
+            met.push(s.teams[1]);
+            now += 10.0;
+        }
+        assert!(s.innings.keen, "the final");
+        end_with(&mut s, target, now);
+        assert!(s.cup.expect("a knockout").champions());
+        assert!(s.standing(now).is_none(), "nothing is left to play");
+        s.input(Input::Again, now);
+        assert_eq!(s.cup.map(|c| (c.round, c.out)), Some((0, false)));
+        assert_eq!(
+            (s.teams[0], s.innings.target),
+            (Nation::India, Some(target))
+        );
+        assert!(!s.innings.keen);
+        assert_eq!(s.difficulty, Difficulty::Medium);
+    }
+
+    #[test]
+    fn a_side_knocked_out_starts_the_same_draw_again() {
+        let mut s = Session::new(5);
+        s.open(0.0);
+        let (teams, target) = (s.teams, s.innings.target.expect("a chase"));
+        end_with(&mut s, target, 10.0);
+        s.input(Input::Again, 10.0);
+        assert_ne!(s.teams, teams);
+        end_with(&mut s, target - 1, 20.0);
+        assert!(s.cup.expect("a knockout").out);
+        assert!(s.standing(20.0).is_none());
+        s.input(Input::Again, 20.0);
+        assert_eq!((s.phase.clone(), s.teams), (Phase::Ball, teams));
+        assert_eq!(s.innings.target, Some(target));
+        assert_eq!(s.cup.map(|c| c.round), Some(0));
+    }
+
+    #[test]
+    fn the_next_round_waits_for_a_player_who_leaves() {
+        for play in [Play::Bat, Play::Bowl, Play::Both] {
+            let (mut s, now) = (1..40)
+                .map(|seed| whole_match(seed, Players::One, play, true, |_| {}))
+                .find(|(s, _)| s.cup.expect("a knockout").round == 1)
+                .expect("one is won");
+            // As if it were the semi-final.
+            let cup = s.cup.as_mut().expect("a knockout");
+            cup.round = 2;
+            let next = *cup;
+            for _ in 0..2 {
+                // From the result, and then before a ball of it is bowled.
+                for back in &mut quit_and_resume(&s, now) {
+                    assert_eq!(back.cup, Some(next), "{play:?}");
+                    assert_eq!(back.teams[1], next.opponent());
+                    assert!(back.done.is_empty());
+                    assert_eq!(matches!(back.phase, Phase::Toss { .. }), play == Play::Both);
+                    back.past_the_cards(now);
+                    assert_eq!(back.phase, Phase::Ball);
+                    assert_eq!((back.innings.runs, back.innings.balls), (0, 0));
+                    assert!(back.innings.keen, "the final");
+                }
+                if s.phase == Phase::Over {
+                    s.input(Input::Again, now);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tie_is_played_again_and_two_players_have_no_knockout() {
+        let mut s = Session::new(1);
+        s.input(Input::Play(Play::Both), 0.0);
+        s.open(0.0);
+        let teams = s.teams;
+        end_with_tie(&mut s, 10.0);
+        assert_eq!(s.cup.map(|c| (c.round, c.going())), Some((0, true)));
+        s.input(Input::Again, 10.0);
+        assert!(matches!(s.phase, Phase::Toss { .. }));
+        assert_eq!(s.teams, teams);
+        s.input(Input::Back, 20.0);
+        s.input(Input::New, 20.0);
+        s.input(Input::Back, 20.0);
+        s.input(Input::Players(Players::Two), 20.0);
+        assert_eq!(s.cup, None);
+    }
+
+    /// Has both sides of `s` make as many.
+    fn end_with_tie(s: &mut Session, now: f64) {
+        s.innings.runs = 9;
+        s.done = vec![s.innings.clone()];
+        s.take_sides(1);
+        s.innings = s.innings.clone();
+        s.innings.target = Some(10);
+        end_with(s, 9, now);
+        assert!(s.result().starts_with("A tie!"), "{}", s.result());
+    }
+
     #[test]
     fn a_new_match_drops_the_kept_one() {
         let mut s = spell(5, &[]);
         let (_, now) = bowl(&mut s, 1.0, Some(0.0));
         s.input(Input::Back, now);
         let was = s.kept.clone().expect("kept").write();
+        // It is there to go back to until the new one starts.
         s.input(Input::New, now);
-        assert!(s.kept.is_none());
+        assert!(s.anew && s.phase == Phase::Menu);
+        s.input(Input::Back, now);
+        assert!(!s.anew);
+        assert_eq!(s.kept.as_ref().expect("still kept").write(), was);
+        s.input(Input::New, now);
+        s.input(Input::Overs(5), now);
+        s.input(Input::Go, now);
+        assert!(s.kept.is_none() && s.phase != Phase::Menu);
+        assert_eq!(s.format.overs, 5);
         s.past_the_cards(now);
         let (_, now) = bowl(&mut s, now, Some(0.0));
         s.input(Input::Back, now);
@@ -3315,7 +3571,7 @@ mod tests {
         let spot = Vec2::new(0.25, 7.4);
         s.input(Input::Aim(spot), 1.0);
         assert_eq!(s.spell.spot, spot);
-        assert_eq!(s.looks_over(s.ball_time(1.0)), 1.0);
+        assert_eq!(s.zoomed(s.ball_time(1.0)), 1.0);
         // Off to the side is the nearest it may be.
         s.input(Input::Aim(Vec2::new(-2.0, -1.0)), 1.0);
         assert_eq!(s.spell.spot, Vec2::new(-0.8, 0.6));
@@ -3323,10 +3579,31 @@ mod tests {
         s.input(Input::Bowl, 1.0);
         s.input(Input::Aim(Vec2::ZERO), 1.1);
         assert_eq!(s.spell.spot, spot);
-        // The view starts from over the pitch, and is down well before the
-        // ball is to be let go.
-        assert!(s.looks_over(s.ball_time(1.02)) > 0.95);
-        assert_eq!(s.looks_over(-GREEN - 0.5), 0.0);
+        // The view is back with the bowler before they set off.
+        assert!(s.zoomed(s.ball_time(1.02)) > 0.95);
+        let (_, run) = run_up(s.delivery.bowler);
+        assert_eq!(s.zoomed(-run), 0.0);
+    }
+
+    #[test]
+    fn a_bowler_told_to_come_in_while_changing_sides_gets_across_first() {
+        for still in [false, true] {
+            let mut s = spell(3, &[]);
+            s.still = still;
+            s.tick(1.0);
+            s.input(Input::Around(true), 1.0);
+            s.tick(1.05);
+            s.input(Input::Bowl, 1.05);
+            assert!(s.spell.crossing());
+            let (_, run) = run_up(s.delivery.bowler);
+            let mut now = 1.05;
+            while s.ball_time(now) < -run {
+                now += 1.0 / 60.0;
+                s.tick(now);
+            }
+            assert!(!s.spell.crossing() && s.zoomed(s.ball_time(now)) == 0.0);
+            assert_eq!(s.spell.stage, Stage::RunUp);
+        }
     }
 
     /// Plays a whole match, batting by leaving or hitting every ball and
@@ -3342,11 +3619,16 @@ mod tests {
         s.input(Input::Players(players), 0.0);
         s.input(Input::Play(play), 0.0);
         s.open(0.0);
-        let mut now = 0.0;
+        let now = play_out(&mut s, 0.0, well, &mut see);
+        (s, now)
+    }
+
+    /// Plays a match on from `now` to its result.
+    fn play_out(s: &mut Session, mut now: f64, well: bool, mut see: impl FnMut(&Session)) -> f64 {
         while s.phase != Phase::Over {
             now += 1.0 / 20.0;
             s.tick_on(now);
-            see(&s);
+            see(s);
             if matches!(s.phase, Phase::Replay { .. } | Phase::Break) {
                 s.input(Input::Go, now);
             } else if s.bowling() && s.phase == Phase::Ball {
@@ -3364,9 +3646,9 @@ mod tests {
                 let key = Key::Any;
                 s.input(Input::Shot { key, soft: false }, s.release + f64::from(at));
             }
-            assert!(now < 6000.0, "it ends");
+            assert!(now < 12000.0, "it ends");
         }
-        (s, now)
+        now
     }
 
     #[test]
@@ -3381,7 +3663,7 @@ mod tests {
         ] {
             for (seed, well) in [(1, true), (2, false), (3, true)] {
                 let mut out_of_step = 0;
-                let (mut s, now) = whole_match(seed, players, play, well, |s| {
+                let (mut s, mut now) = whole_match(seed, players, play, well, |s| {
                     if s.phase == Phase::Ball {
                         let [(_, facing), _] = s.in_now();
                         out_of_step += usize::from(facing.hand != s.stance.hand);
@@ -3401,9 +3683,25 @@ mod tests {
                     assert_eq!(s.won().expect("a result").team(), ahead, "{what}");
                     assert!(s.done.len() == most || s.done.len() == most - 1);
                 }
-                // The menu is as it was, for another.
                 let teams = s.teams;
-                s.input(Input::Go, now);
+                // On at a press: another from its start.
+                if seed == 1 {
+                    let next = s.due().map_or(teams, |m| m.teams);
+                    s.input(Input::Again, now);
+                    let toss = matches!(s.phase, Phase::Toss { .. });
+                    assert_eq!(toss, play == Play::Both, "{what}");
+                    assert!(s.done.is_empty() && s.turn == 0, "{what}");
+                    assert_eq!(s.turns, fixture::turns(players, play, Team::First));
+                    assert_eq!((s.teams, s.play, s.players), (next, play, players));
+                    s.past_the_cards(now);
+                    assert_eq!((s.innings.runs, s.innings.balls), (0, 0), "{what}");
+                    assert_eq!(s.innings.target.is_some(), most == 1, "{what}");
+                    now = play_out(&mut s, now, well, |_| {});
+                    assert_eq!((s.teams, s.innings_to_play()), (next, most));
+                    assert!(s.result().contains(['w', 's']), "{what}");
+                }
+                // The menu is as it was, for another.
+                s.input(Input::Back, now);
                 assert_eq!(s.phase, Phase::Menu);
                 assert_eq!((s.teams[0], s.play, s.players), (teams[0], play, players));
                 assert!(s.done.is_empty());
@@ -3569,6 +3867,7 @@ mod tests {
             // The next game opens as the menu has it.
             s.input(Input::Back, now);
             s.input(Input::New, now);
+            s.input(Input::Go, now);
             s.past_the_cards(now);
             assert_eq!(s.innings.facing().batter, Batter::AllRounder);
             assert_eq!(s.stance.hand, Hand::Right);

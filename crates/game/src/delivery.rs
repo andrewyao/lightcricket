@@ -5,7 +5,7 @@ use crate::fielding::{Fielder, placings};
 use glam::{Vec2, Vec3};
 
 use crate::ball::{Ball, Flight};
-use crate::difficulty::Difficulty;
+use crate::difficulty::{Bowling, Difficulty};
 use crate::rand::{Rng, normal, pick};
 use crate::stance::Hand;
 
@@ -526,20 +526,26 @@ const LOOSE: [(Length, Line, f32); 4] = [
 impl Delivery {
     /// A ball from the attack's usual `bowler` to a `hand`ed batter.
     pub fn bowl(rng: &mut Rng, difficulty: Difficulty, bowler: Bowler, hand: Hand) -> Delivery {
-        Delivery::bowled_by(rng, difficulty, Style::of(bowler), false, hand)
+        Delivery::bowled_by(
+            rng,
+            difficulty.bowling(false),
+            Style::of(bowler),
+            false,
+            hand,
+        )
     }
 
-    /// A ball from `style`'s bowler to a `hand`ed batter, as `difficulty`
-    /// bowls; at the `death`, the last overs, more yorkers and slower balls.
+    /// A ball from `style`'s bowler to a `hand`ed batter, as well as
+    /// `bowling` has it; at the `death`, the last overs, more yorkers and slower balls.
     pub fn bowled_by(
         rng: &mut Rng,
-        difficulty: Difficulty,
+        bowling: Bowling,
         style: &'static Style,
         death: bool,
         hand: Hand,
     ) -> Delivery {
         let bowler = style.kind;
-        let (length, line) = if rng.chance(difficulty.loose()) {
+        let (length, line) = if rng.chance(bowling.loose) {
             let l = pick(rng, &LOOSE.map(|(a, b, w)| ((a, b), w)));
             (l.0, l.1)
         } else {
@@ -557,10 +563,10 @@ impl Delivery {
             );
             (length, line)
         };
-        let movement = difficulty.movement();
+        let movement = bowling.movement;
         let (z0, z1) = length.range(bowler);
         let (x0, x1) = line.range();
-        let share = difficulty.pace_share();
+        let share = bowling.pace;
         let share = match bowler {
             Bowler::Pace => share,
             // Spinners lose less of their pace.
@@ -643,6 +649,26 @@ impl Delivery {
             action,
             overstep,
         }
+    }
+
+    /// How a ball `style`'s bowler lets go as `release` to a `hand`ed batter
+    /// is meant to go, with none of what luck does to it: and how it would if
+    /// it came straight on off the pitch.
+    pub fn meant(style: &Style, release: &Release, hand: Hand) -> [Flight; 2] {
+        let Release { grip, action, .. } = release;
+        let middle = |(least, most): (f32, f32)| (least + most) / 2.0;
+        let ball = Ball {
+            kick: middle(grip.kick),
+            ..aim(
+                self::release(style.kind, *action),
+                release.spot,
+                middle(style.kmh) * grip.pace / 3.6,
+                grip.swing * hand.side(),
+                grip.turn * action.arm.side(),
+            )
+        };
+        [ball.turn, 0.0]
+            .map(|turn| Flight::fly(Ball { turn, ..ball }, 0.0, 3.0, |_, b| b.pos.z < KEEPER_Z))
     }
 
     pub fn no_ball(&self) -> bool {

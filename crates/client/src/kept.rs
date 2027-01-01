@@ -8,11 +8,13 @@ use game::difficulty::Difficulty;
 use game::innings::{BALLS_PER_OVER, Format, Innings, Status};
 use game::stance::Hand;
 
+use crate::cup::Cup;
 use crate::fixture::{self, Play, Players, Team, Who};
 use crate::nation::Nation;
 use crate::saved::{level, play, side};
 
-/// Everything a match needs to go on.
+/// Everything a match needs to go on. With no ball bowled in its first innings
+/// it is the next of a knockout, not yet begun.
 #[derive(Clone, Debug)]
 pub struct Match {
     pub players: Players,
@@ -22,6 +24,8 @@ pub struct Match {
     /// Which innings it is up to.
     pub turn: usize,
     pub teams: [Nation; 2],
+    /// The knockout it is part of, for one player.
+    pub cup: Option<Cup>,
     pub level: Difficulty,
     pub action: Action,
     pub common: Common,
@@ -35,14 +39,27 @@ fn yes(is: bool) -> &'static str {
 }
 
 impl Match {
-    /// The score, for the button that goes back to it.
+    /// Whether it is still to begin.
+    pub fn due(&self) -> bool {
+        self.cup.is_some() && self.turn == 0 && self.innings.log.is_empty()
+    }
+
+    /// The round and the score, for the button that goes back to it.
     pub fn score(&self) -> String {
+        let round = match self.cup {
+            Some(cup) if self.due() => return cup.tie(),
+            Some(cup) => format!("{} · ", cup.name()),
+            None => String::new(),
+        };
         let turns = fixture::turns(self.players, self.play, self.first);
         let bats = self.teams[turns[self.turn].side as usize];
         let i = &self.innings;
         let (overs, balls) = (i.balls / BALLS_PER_OVER, i.balls % BALLS_PER_OVER);
         let (code, of) = (bats.code(), self.common.format.overs);
-        format!("{code} {}/{} · {overs}.{balls}/{of} ov", i.runs, i.wickets)
+        format!(
+            "{round}{code} {}/{} · {overs}.{balls}/{of} ov",
+            i.runs, i.wickets
+        )
     }
 
     pub fn write(&self) -> String {
@@ -67,6 +84,9 @@ impl Match {
             yes(self.action.arm == Hand::Left),
             yes(self.action.around),
         );
+        if let Some(cup) = self.cup {
+            line.push_str(&format!(" cup={}", cup.write()));
+        }
         for i in self.done.iter().chain([&self.innings]) {
             line.push_str(&format!(" innings={}", book::write(i)));
         }
@@ -114,6 +134,15 @@ impl Match {
             Nation::from_slug(word("nation")?)?,
             Nation::from_slug(word("rival")?)?,
         ];
+        // One kept before there were knockouts has none, and plays on.
+        let cup = match word("cup") {
+            Some(c) => Some(Cup::read(c)?),
+            None => None,
+        };
+        let drawn = |c: Cup| players == Players::One && teams == [c.sides[0], c.opponent()];
+        if !cup.is_none_or(drawn) {
+            return None;
+        }
         let overs = word("overs")?.parse().ok()?;
         let format = Format {
             overs,
@@ -153,6 +182,7 @@ impl Match {
             first,
             turn,
             teams,
+            cup,
             level: level(word("level")?)?,
             action,
             common,

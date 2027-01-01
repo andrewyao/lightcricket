@@ -5,6 +5,7 @@ pub mod board;
 pub mod camera;
 pub mod cards;
 pub mod crowd;
+pub mod cup;
 pub mod eye;
 pub mod fixture;
 pub mod frame;

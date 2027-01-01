@@ -23,6 +23,7 @@ use game::umpire::Dismissal;
 use crate::kit::{BatPose, bat, oriented};
 use crate::motion;
 use crate::nation::{Sides, Strip};
+use crate::spell::Across;
 use crate::swing::Body;
 
 pub const SCALE: f32 = 1.85;
@@ -436,13 +437,17 @@ pub fn bowler_within(f: &mut Figure, d: &Delivery, t: f32) {
 /// Where the ball is before it is bowled: in the bowler's hand, eased onto
 /// the release point as it leaves.
 pub fn ball_in_hand(d: &Delivery, t: f32) -> Vec3 {
-    let f = bowler(d, t);
+    ball_held_by(&bowler(d, t), d, t)
+}
+
+/// The same, with the bowler as `f`.
+pub fn ball_held_by(f: &Figure, d: &Delivery, t: f32) -> Vec3 {
     let from = d.ball.pos;
     let (wrist, elbow) = match d.action.arm {
         Hand::Right => (Joint::RightHand, Joint::RightElbow),
         Hand::Left => (Joint::LeftHand, Joint::LeftElbow),
     };
-    let at = |j| figure::joint(&f, j).map(|a| Vec3::from(a.translation));
+    let at = |j| figure::joint(f, j).map(|a| Vec3::from(a.translation));
     let (Some(wrist), Some(elbow)) = (at(wrist), at(elbow)) else {
         return from;
     };
@@ -1440,6 +1445,9 @@ fn keeper(n: usize, at: Vec3, delivery: &Delivery, played: Option<&Played>, t: f
     f
 }
 
+/// Metres a second under which a ball is going nowhere much.
+const STOPPED: f32 = 1.5;
+
 /// How far in front of a fielder's feet the ball is taken.
 const ARMS: f32 = 0.3;
 
@@ -1448,14 +1456,18 @@ const ARMS: f32 = 0.3;
 fn taking(c: &Chase, played: &Played) -> (Vec3, Vec3, Vec3) {
     let ball = played.path.at(c.arrive);
     let flat = Vec3::new(ball.x, 0.0, ball.z);
-    // Facing the ball as they reach it: along their run, or for a short
-    // one back up the ball's way in.
-    let run = flat - c.from;
-    let way = if run.length() > 1.0 {
+    // Facing the way the ball comes, or along their run to one that has all
+    // but stopped, or that they have run down from behind.
+    const LOOKS: f32 = 0.2;
+    let comes = (ball - played.path.at(c.arrive - LOOKS)).with_y(0.0) / LOOKS;
+    let run = (flat - c.from) / (c.arrive - c.start).max(0.1);
+    let caught = matches!(played.outcome, Outcome::Out(Dismissal::Caught { .. }));
+    let (pace, line) = (comes.length(), comes.normalize_or_zero());
+    let behind = !caught && (pace < STOPPED || run.dot(line) > 0.7 * pace);
+    let way = if behind && run.length() > 0.5 {
         run.normalize()
     } else {
-        let back = played.path.at(c.arrive - 0.3) - ball;
-        Vec3::new(back.x, 0.0, back.z).normalize_or(Vec3::NEG_Z)
+        (-line).normalize_or(Vec3::NEG_Z)
     };
     // Overhead, the hands go up rather than out; low, they go down by
     // the toes.
@@ -1541,6 +1553,9 @@ fn throwing_hand(f: &Figure) -> Option<Vec3> {
     Some(wrist + (wrist - elbow).normalize_or_zero() * 0.09)
 }
 
+/// How long before the ball comes a fielder begins to turn to it.
+const SQUARES_UP: f32 = 0.6;
+
 /// When a throw begins, from its release.
 const WINDS_UP: f32 = -0.5;
 
@@ -1551,7 +1566,14 @@ fn chasing(n: usize, c: &Chase, played: &Played, t: f32) -> Figure {
     let dist = c.from.distance(stand);
     let (gone, speed, pace) = running(dist, time, GET_GOING, t - c.start);
     let feet = c.from + (stand - c.from).normalize_or_zero() * gone + Vec3::Y * leap(c, ball, t);
-    let yaw = facing_to(Vec3::ZERO, way);
+    // Along their run, then round to the ball as it comes.
+    let along = if dist > 1.0 {
+        facing_to(c.from, stand)
+    } else {
+        facing_to(Vec3::ZERO, way)
+    };
+    let round = (facing_to(Vec3::ZERO, way) - along + PI).rem_euclid(2.0 * PI) - PI;
+    let yaw = along + round * smooth((t - c.arrive + SQUARES_UP) / (SQUARES_UP - 0.15));
     let mut f = person(
         n + 2,
         feet,
@@ -1656,6 +1678,39 @@ pub fn umpire_at(d: &Delivery) -> Vec3 {
     UMPIRE_AT * Vec3::new(clear_of(d), 1.0, 1.0)
 }
 
+/// One of those who change sides with the bowler, by how far from the middle
+/// each stands on the side of `Action::lane`.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Crosses {
+    Bowler,
+    Umpire,
+    NonStriker,
+}
+
+/// `f`, one `who` stands where `d` has them, as they are on their way `across`
+/// to there, turned the way they walk if they `turn`.
+pub fn crossing(f: &mut Figure, who: Crosses, d: &Delivery, across: &Across, turn: bool) {
+    let lane = d.action.lane();
+    if across.is_there(lane) {
+        return;
+    }
+    let wide = match who {
+        Crosses::Bowler => RUNS_IN,
+        Crosses::Umpire => -UMPIRE_AT.x,
+        Crosses::NonStriker => -NON_STRIKER_AT.x,
+    };
+    f.feet.x += wide * (across.at - lane);
+    let going = wide * across.going;
+    let u = smooth(across.going.abs() / 1.2);
+    if turn {
+        let off = facing_to(Vec3::ZERO, Vec3::X * going) - f.yaw;
+        f.yaw += ((off + PI).rem_euclid(2.0 * PI) - PI) * u;
+    }
+    f.pose.speed = going.abs();
+    f.pose.phase += across.gone * wide.abs() * strides(1.3);
+    f.pose.hands = between(f.pose.hands, Hands::Free, u);
+}
+
 /// Behind the popping crease at the bowler's end.
 const NON_STRIKER_AT: Vec3 = Vec3::new(1.1, 0.0, PITCH - POPPING + 0.3);
 
@@ -1667,22 +1722,25 @@ const RAISES: f32 = 0.45;
 /// Seconds a four's arm takes to sweep across the chest and back.
 const SWEEPS: f32 = 1.1;
 
-/// One arm swept across the chest, the hand open, for a four.
+/// One arm swept across the chest, the hand open, for a four, and the other
+/// behind the back.
 fn sweeping(mut f: Figure, since: f32) -> Figure {
     let weight = smooth(since / RAISES);
     if weight == 0.0 {
         return f;
     }
+    // Held at the start of this clip the hand is open and flat, its back to
+    // whoever is watching. In others it is a fist, or turned palm up.
     f.pose.act = Some(Acting {
-        act: Act::Talk,
-        seconds: since.max(0.0),
+        act: Act::Dance,
+        seconds: 0.0,
         weight,
     });
     let across = (since * 2.0 * PI / SWEEPS).cos();
     let sweep = Hands::Reach(Reach {
-        right: Some(Vec3::new(0.2 - 0.6 * across, -0.12, 0.72 - 0.1 * across)),
+        right: Some(Vec3::new(0.05 - 0.5 * across, -0.12, 0.72 - 0.1 * across)),
         right_elbow: Vec3::new(-1.0, -0.1, 0.0),
-        left: Some(BY_THE_SIDE),
+        left: Some(BEHIND_THE_BACK),
         weight: 1.0,
         ..Reach::default()
     });
@@ -1735,6 +1793,9 @@ fn other_down(mut signal: Hands) -> Hands {
     }
     signal
 }
+
+/// The left wrist at the small of the back, in arm lengths from its shoulder.
+const BEHIND_THE_BACK: Vec3 = Vec3::new(-0.25, -0.72, -0.42);
 
 /// The left wrist hanging, in arm lengths from its shoulder.
 const BY_THE_SIDE: Vec3 = Vec3::new(0.12, -0.95, 0.05);
@@ -2181,6 +2242,47 @@ mod tests {
             .collect();
         let [least, most] = [f32::min, f32::max].map(|f| across.iter().copied().reduce(f).unwrap());
         assert!(least < -0.1 && most > 0.1, "from {least} to {most}");
+    }
+
+    #[test]
+    fn a_fielder_takes_the_ball_facing_where_it_comes_from() {
+        art::installed();
+        let (mut caught, mut stopped, mut followed) = (0, 0, 0);
+        for seed in 0..1500 {
+            let mut innings = Innings::new(Difficulty::Medium, Hand::Right, seed);
+            let d = innings.bowl();
+            let stance = Stance::new(Hand::Right);
+            let Some((ideal, _)) = shot::ideal(&d.flight, &stance) else {
+                continue;
+            };
+            let shot = Shot {
+                how: game::shot::Manner::FULL,
+                key: Key::ALL[seed as usize % 2],
+                soft: false,
+                pressed: ideal - 0.04 * (seed % 5) as f32,
+            };
+            let p = innings.play(&d, stance, Some(shot));
+            let Some(c) = going(&p).filter(|_| !matches!(p.outcome, Outcome::Four | Outcome::Six))
+            else {
+                continue;
+            };
+            let f = chasing(c.by, &c, &p, c.arrive);
+            let ahead = Quat::from_rotation_y(f.yaw) * Vec3::Z;
+            let comes = (p.path.at(c.arrive - 0.2) - p.path.at(c.arrive)).with_y(0.0) / 0.2;
+            let faces = ahead.dot(comes.normalize_or_zero()) > 0.95;
+            if matches!(p.outcome, Outcome::Out(Dismissal::Caught { .. })) {
+                assert!(faces, "{seed}: caught looking away");
+                caught += 1;
+            } else if comes.length() > SPRINT * 1.5 {
+                // Too fast to have been run down from behind.
+                assert!(faces, "{seed}: stopped looking away");
+                stopped += 1;
+            } else if !faces {
+                followed += 1;
+            }
+        }
+        assert!(caught > 20 && stopped > 100, "{caught} {stopped}");
+        println!("{caught} caught, {stopped} stopped, {followed} picked up from behind");
     }
 
     /// Balls hit and thrown in, run on `calls` times as soon as can be.
