@@ -240,27 +240,13 @@ pub fn bowler_title(s: &Session) -> String {
         "You" => "Who bowls?".to_owned(),
         who => format!("{who}, who bowls?"),
     };
-    let tie = tie(s);
-    let dot = if tie.is_empty() { "" } else { " · " };
-    format!("{who}{}", small(&format!("{tie}{dot}Over {over} of {of}")))
+    format!("{who}<small>Over {over} of {of}</small>")
 }
 
-/// Words under a title, if there are any.
-pub fn small(words: &str) -> String {
-    if words.is_empty() {
-        return String::new();
-    }
-    format!("<small>{words}</small>")
-}
-
-/// The round of the knockout and who it is against, if there is one.
-pub fn tie(s: &Session) -> String {
-    s.cup.map(|c| c.tie()).unwrap_or_default()
-}
-
-/// How the knockout stands for the player, over the result.
+/// What is over the result, and then how the knockout stands for the player.
 pub fn over_title(s: &Session) -> &'static str {
     match s.cup {
+        _ if !s.at_the_cup => "Stumps",
         None => "Stumps",
         Some(c) if c.champions() => "Champions!",
         Some(c) if c.out => "Knocked out",
@@ -272,6 +258,8 @@ pub fn over_title(s: &Session) -> &'static str {
 /// What the button that plays on does.
 pub fn again(s: &Session) -> String {
     match s.cup {
+        _ if s.cup_to_show() => "Continue to tournament".to_owned(),
+        _ if !s.at_the_cup => "Play again".to_owned(),
         Some(c) if !c.going() && c.champions() => "New tournament".to_owned(),
         Some(c) if c.going() && s.won() == Some(Won::Tie) => {
             format!("Replay the {}", c.name().to_lowercase())

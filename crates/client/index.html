@@ -224,8 +224,6 @@
       .bracket > div { display: flex; flex-direction: column; min-width: 0; }
       .bracket b { color: var(--gold); font-size: 12px; }
       .bracket p { flex: 1; margin: 2px 0; padding: 2px 6px; display: flex; flex-direction: column; justify-content: center; border-left: 2px solid rgba(255,255,255,0.3); }
-      /* Whoever is being picked is behind the card: it is kept low. */
-      @media (max-height: 640px) { #openers-draw { display: none; } }
       .bracket .ours { font-weight: 800; }
       .bracket .gone { color: var(--muted); text-decoration: line-through; }
       /* What to play next, then the ways out. */
@@ -250,7 +248,7 @@
       /* To the foot, for the batters to be seen over them. */
       #next-batter, #openers, #who-bowls { top: auto; bottom: max(16px, var(--bottom)); transform: translateX(-50%); padding: 14px 18px; max-height: calc(100vh - 80px - var(--top) - max(16px, var(--bottom))); }
       #next-batter h1, #openers h1, #who-bowls h1 { font-size: 24px; margin-bottom: 8px; }
-      #openers h1 small, #next-batter h1 small, #who-bowls h1 small { display: block; font-size: 14px; font-weight: 600; color: var(--muted); }
+      #next-batter h1 small, #who-bowls h1 small { display: block; font-size: 14px; font-weight: 600; color: var(--muted); }
       #openers { width: min(690px, calc(100vw - 32px)); }
       #openers .label { min-width: 150px; }
       #openers .label b { color: var(--ink); font-size: 18px; margin-right: 4px; }
@@ -548,13 +546,11 @@
     <div id="toss" class="card panel hidden">
       <h1>The toss</h1>
       <div id="toss-words"></div>
-      <div id="toss-draw"></div>
       <button id="tossed" class="go">Carry on <kbd>Space</kbd></button>
     </div>
     <div id="openers" class="card panel hidden">
       <h1 id="openers-title"></h1>
       <div id="opening"></div>
-      <div id="openers-draw"></div>
       <button id="open" class="go">Start batting <kbd>Space</kbd></button>
     </div>
     <div id="who-bowls" class="card panel hidden">

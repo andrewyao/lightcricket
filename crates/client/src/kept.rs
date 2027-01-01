@@ -48,8 +48,9 @@ impl Match {
     pub fn score(&self) -> String {
         let round = match self.cup {
             Some(cup) if self.due() => return cup.tie(),
-            Some(cup) => format!("{} · ", cup.name()),
-            None => String::new(),
+            // The first is not spoken of until it is won.
+            Some(cup) if cup.round > 0 => format!("{} · ", cup.name()),
+            _ => String::new(),
         };
         let turns = fixture::turns(self.players, self.play, self.first);
         let bats = self.teams[turns[self.turn].side as usize];

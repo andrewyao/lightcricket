@@ -457,6 +457,30 @@ pub fn over_the_shoulder(feet: Vec3) -> Vec3 {
     feet + Vec3::new(0.0, OVER_UP, OVER_BACK)
 }
 
+/// How much of the picture goes over the batter's head, in radians, and how
+/// high up the bowler it starts.
+const OVER_THE_BATTER: f32 = 0.06;
+const BOWLER_FROM: f32 = 0.95;
+
+/// `view`, `much` (0 to 1) of the way to having both the batter and, from the
+/// waist up, the bowler at `feet` in the picture.
+pub fn with_the_bowler(view: &View, feet: Vec3, much: f32, aspect: f32) -> View {
+    let eye = view.eye;
+    let below = |p: Vec3| (eye.y - p.y).atan2(eye.z - p.z);
+    let foot = below(feet + Vec3::Y * BOWLER_FROM);
+    let top = below(BATTER_TOP) - OVER_THE_BATTER;
+    let look = -view.view.row(2).truncate();
+    let was = (1.0 / view.proj.y_axis.y).atan();
+    let half = was.max((foot - top) / 2.0);
+    let down = (-look.y).asin();
+    let lower = (foot - half - down).max(0.0) * much;
+    let along = look.with_y(0.0).normalize_or(Vec3::NEG_Z);
+    let down = down + lower;
+    let look = along * down.cos() - Vec3::Y * down.sin();
+    let half = was + (half - was) * much;
+    lens(eye, eye + look, aspect, 2.0 * half.to_degrees())
+}
+
 /// The field of view from `eye` at the bowler's end, degrees: narrow at the
 /// far end of the run-up, so that the pitch is as big in the picture from
 /// there, or `wide` once the ball is hit, 0 to 1. More is seen on a screen held
@@ -755,6 +779,34 @@ mod tests {
         view.project(p, size).is_some_and(|[u, v]| {
             (0.0..size[0] as f32).contains(&u) && (0.0..size[1] as f32).contains(&v)
         })
+    }
+
+    #[test]
+    fn over_the_shoulder_the_bowler_and_the_batter_are_both_seen_all_the_way_in() {
+        for size in SCREENS {
+            let aspect = size[0] as f32 / size[1] as f32;
+            for from in 20..37 {
+                let feet = Vec3::new(-0.57, 0.0, from as f32);
+                let eye = over_the_shoulder(feet);
+                let ahead = lens(
+                    eye,
+                    Vec3::new(0.0, 0.5, 3.5),
+                    aspect,
+                    bowlers_fov(eye, 0.0, aspect),
+                );
+                let view = with_the_bowler(&ahead, feet, 1.0, aspect);
+                for p in [
+                    BATTER_TOP,
+                    Vec3::Z,
+                    feet + Vec3::Y * 1.0,
+                    feet + Vec3::Y * 1.8,
+                ] {
+                    assert!(sees(&view, p, size), "{p} from {from} on {size:?}");
+                }
+                let same = with_the_bowler(&ahead, feet, 0.0, aspect).view_proj();
+                assert!(same.abs_diff_eq(ahead.view_proj(), 1e-2));
+            }
+        }
     }
 
     #[test]

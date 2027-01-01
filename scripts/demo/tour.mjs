@@ -189,8 +189,9 @@ for (const screen of Object.keys(SCREENS)) {
     const page = await open(screen, "players=1 play=bat view=third", 7);
     const words = (id) => page.evaluate((id) => window.tour.up(id) ? document.getElementById(id).textContent.replace(/ Space$/, "") : "", id);
     await click(page, "#play");
-    if (!/Quarter-final v /.test(await words("openers-title"))) throw new Error("cup: no first round");
-    await snap(page, "40-draw");
+    // Nothing is said of it until a match is over.
+    if (/final/i.test(await page.evaluate(() => document.getElementById("openers").textContent))) throw new Error("cup: told of too soon");
+    await snap(page, "40-openers");
     await click(page, "#open");
     const TITLES = ["You\u2019re through!", "You\u2019re through!", "Champions!"];
     const NEXT = [/^Semi-final v /, /^Final v /, /^New tournament$/];
@@ -204,25 +205,36 @@ for (const screen of Object.keys(SCREENS)) {
         while (window.tour.on(["next-batter", "over"]) === "next-batter") window.tour.wait(0.7), document.getElementById("guard").click();
         window.tour.step(0.05);
       }, lost ? 71 : 90);
-      const [title, best, go] = [await words("over-title"), await words("best"), await words("again")];
-      const won = / win! /.test(await words("result"));
+      const [best, result] = [await words("best"), await words("result")];
+      const won = / win! /.test(result);
       if (!/^You made \d+/.test(best)) throw new Error(`cup: no best: ${best}`);
-      if (won ? title !== TITLES[round] || !NEXT[round].test(go) : title !== "Knocked out" || go !== "Play again") throw new Error(`cup: ${won} ${round}: ${title} ${go}`);
+      if ((await words("over-title")) !== "Stumps") throw new Error("cup: the result is not first");
+      const first = await words("again");
+      const shows = won || round > 0;
+      if (first !== (shows ? "Continue to tournament" : "Play again")) throw new Error(`cup: ${won} ${round}: ${first}`);
+      // By a real mouse: at once it does nothing.
+      const press = async () => page.mouse.click(...(await page.evaluate(() => {
+        const r = document.getElementById("again").getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+      })));
       await page.evaluate(() => window.tour.wait(0.1));
       if (won || !lost) await snap(page, won ? `4${2 + round}-round-${round + 1}` : "41-out");
+      await press();
+      if (!(await page.evaluate(() => (window.tour.step(0.05), window.tour.up("over") && window.tour.up("result"))))) throw new Error("cup: a tap for the last ball left the result");
+      await page.evaluate(() => window.tour.wait(1.6));
+      if (shows) {
+        await press();
+        await page.evaluate(() => window.tour.wait(0.7));
+        const [title, go] = [await words("over-title"), await words("again")];
+        if (won ? title !== TITLES[round] || !NEXT[round].test(go) : title !== "Knocked out" || go !== "Play again") throw new Error(`cup: ${won} ${round}: ${title} ${go}`);
+        if (won) await snap(page, `4${2 + round}-round-${round + 1}-cup`);
+        met.add(go);
+      }
       lost ||= !won;
       round = won ? round + 1 : 0;
       if (round === 3) break;
-      // By a real mouse: at once it does nothing, and then the button it was on
-      // must not keep the next game's Space.
-      const at = await page.evaluate(() => {
-        const r = document.getElementById("again").getBoundingClientRect();
-        return [r.x + r.width / 2, r.y + r.height / 2];
-      });
-      await page.mouse.click(...at);
-      if (!(await page.evaluate(() => (window.tour.step(0.05), window.tour.up("over"))))) throw new Error("cup: a tap for the last ball left the result");
-      await page.evaluate(() => window.tour.wait(1.6));
-      await page.mouse.click(...at);
+      await press();
+      // The button it was on must not keep the next game's Space.
       await page.evaluate(() => {
         window.addEventListener("keydown", (e) => (window.tour.took = e.defaultPrevented), { once: true });
         window.tour.wait(0.2);
@@ -231,7 +243,6 @@ for (const screen of Object.keys(SCREENS)) {
       if (!(await page.evaluate(() => window.tour.took))) throw new Error("cup: Space did not reach the game");
       const target = (await words("vital")).match(/Target (\d+)/)?.[1];
       if (target !== "18") throw new Error(`cup: chasing ${target}`);
-      met.add(go);
     }
     if (round < 3) throw new Error(`cup: never champions in ${games}`);
     console.log(`${screen} cup: champions in ${games} games: ${[...met].join(", ")}`);

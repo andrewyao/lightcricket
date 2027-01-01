@@ -1982,7 +1982,7 @@ fn hud(app: &mut App, now: f64) {
     let theirs = s.computer_bats().is_some();
     let (openers, openers_title) = if opening {
         let whose = match s.players {
-            Players::One => format!("Your openers{}", cards::small(&cards::tie(s))),
+            Players::One => "Your openers".to_owned(),
             Players::Two => format!("{}, your openers", s.called(s.player())),
         };
         (cards::openers(s), whose)
@@ -2000,12 +2000,7 @@ fn hud(app: &mut App, now: f64) {
         String::new()
     };
     let next_go = cards::carry_on(s);
-    let round = s.cup.map(|c| format!(" · {}", c.name()));
-    let stakes = format!(
-        "{vital} <small>{}{}</small>",
-        s.difficulty.name(),
-        round.unwrap_or_default()
-    );
+    let stakes = format!("{vital} <small>{}</small>", s.difficulty.name());
     let banner = if menu || over || between || next || opening || tossing {
         String::new()
     } else {
@@ -2034,7 +2029,12 @@ fn hud(app: &mut App, now: f64) {
     let result = s.result();
     let told = app.bests.told(s);
     let (over_title, go_again) = (cards::over_title(s), cards::again(s));
-    let bracket = s.cup.map(|c| cards::bracket(&c)).unwrap_or_default();
+    let at_the_cup = s.at_the_cup;
+    let bracket = s
+        .cup
+        .filter(|_| at_the_cup)
+        .map(|c| cards::bracket(&c))
+        .unwrap_or_default();
     let early = !s.sunk_in(now);
     let break_result = cards::standing(s);
     let (format, players) = (s.format, s.players);
@@ -2216,12 +2216,12 @@ fn hud(app: &mut App, now: f64) {
         put(app, "practice-did", did);
     }
     put(app, "result", result);
-    show("best", !told.is_empty());
+    show("result", !at_the_cup);
+    show("over-card", !at_the_cup);
+    show("best", !told.is_empty() && !at_the_cup);
     put(app, "best", told);
     put(app, "over-title", over_title.to_owned());
-    for id in ["openers-draw", "toss-draw", "over-draw"] {
-        put_html(app, id, bracket.clone());
-    }
+    put_html(app, "over-draw", bracket);
     // A tap meant for the last ball is not for what came up under it.
     if let Some(ends) = element("ends") {
         let _ = ends.class_list().toggle_with_force("early", early);

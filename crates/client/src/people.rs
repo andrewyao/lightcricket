@@ -681,6 +681,123 @@ fn front_shoulder(stance: &Stance) -> Vec3 {
 /// as a neck goes easily, and the eyes do the rest.
 const TO_THE_BOWLER: f32 = 1.2;
 
+/// How long after the hit the batter's head starts to follow the ball, and the
+/// seconds it takes to catch up with it.
+const LOOKS_UP: f32 = 0.05;
+const CATCHES_UP: f32 = 0.3;
+/// How long after the hit the feet start round for a ball too far behind to be
+/// watched over the shoulder, and the seconds that takes: some, and more the
+/// further round.
+const STEPS_ROUND: f32 = 0.35;
+const ROUND_TAKES: (f32, f32) = (0.45, 0.3);
+
+/// How far over the shoulder they watch one from where they stand, in radians:
+/// less than a neck turns, for the ball to go on a little.
+const AT_EASE: f32 = 0.9;
+
+/// The furthest a head turns from the way the chest faces, in radians, with the
+/// eyes to do the rest, and from the way its figure faces.
+const NECK: f32 = 1.6;
+const MOST_LOOK: f32 = 1.7;
+
+/// `a`, an angle, as the nearest to `about` that is the same way.
+fn wrapped(a: f32, about: f32) -> f32 {
+    about + (a - about + PI).rem_euclid(2.0 * PI) - PI
+}
+
+/// `off` the way something faces, in radians, eased back to 0 for what is right
+/// behind, so that a look never snaps from one side to the other.
+fn eased(off: f32) -> f32 {
+    let off = wrapped(off, 0.0);
+    off.signum() * off.abs().min((PI - off.abs()) * 2.0)
+}
+
+/// Where `played`'s ball is at `t`: on its way or in the hands.
+fn ball_at(played: &Played, t: f32) -> Vec3 {
+    held(played, t).unwrap_or_else(|| played.path.at(t))
+}
+
+/// Has the `hand`ed batter `f`, who hit `played` with the bat at `pose`, watch
+/// where the ball goes at `t`: with the head as far as a neck turns, and once
+/// the bat is through, stepping round for one that goes behind.
+pub fn watches_the_shot(f: &mut Figure, pose: &mut BatPose, hand: Hand, played: &Played, t: f32) {
+    let (Some(hit), Hands::Reach(mut reach)) = (played.bat, f.pose.hands) else {
+        return;
+    };
+    let side = hand.side();
+    let (yaw, feet) = (f.yaw, f.feet);
+    // Round from the way they face, by way of the bowler to the leg side.
+    let round = |ball: Vec3| (facing_to(feet, ball) - yaw) * side;
+
+    // The feet go to where it ends up, over the shoulder they hit it past.
+    let end = played.throw.map(|throw| throw.released).or(played.live);
+    let there = ball_at(played, end.unwrap_or(played.dead));
+    let leg = hand.mirror(there - feet).x > 0.0;
+    let there = wrapped(round(there), if leg { PI } else { 0.0 });
+    let chest = crate::swing::STANCE.hips + crate::swing::STANCE.twist;
+    let most = there - (chest + (there - chest).clamp(-AT_EASE, AT_EASE));
+    // Unless they have set off.
+    let until = played.legs.first().map_or(t, |leg| t.min(leg.start));
+    let u = (until - hit - STEPS_ROUND) / (ROUND_TAKES.0 + ROUND_TAKES.1 * most.abs());
+    let turn = most * smooth(u);
+    if turn != 0.0 {
+        let leg = leg_length(f);
+        let ankles = [Joint::LeftFoot, Joint::RightFoot]
+            .map(|j| figure::joint(f, j).map_or(feet, |a| a.translation.into()));
+        let front = usize::from(side < 0.0);
+        let by = |a: f32| Quat::from_rotation_y(a * side);
+        f.yaw += turn * side;
+        // First one foot and then the other, each staying down between.
+        for (i, ankle) in ankles.into_iter().enumerate() {
+            let u = if i == front { 2.0 * u } else { 2.0 * u - 1.0 };
+            let (from, u) = (ankle - feet, u.clamp(0.0, 1.0));
+            let mut off = by(most * smooth(u)) * from - by(turn) * from;
+            off.y += STEP_LIFT * (PI * u).sin();
+            let off = Quat::from_rotation_y(-f.yaw) * off / leg;
+            reach.feet[i] = Some(reach.feet[i].unwrap_or(Vec3::ZERO) + off);
+        }
+        pose.grip = feet + by(turn) * (pose.grip - feet);
+        pose.along = by(turn) * pose.along;
+        pose.face = by(turn) * pose.face;
+    }
+
+    let chest = (reach.hips + reach.twist) * side;
+    // On the side it ends up, however far the chest is swung the other way.
+    let ball = there + eased(round(ball_at(played, t)) - there) - turn;
+    let to = ball.clamp(chest - NECK, chest + NECK);
+    let u = smooth((t - hit - LOOKS_UP) / CATCHES_UP);
+    let look = TO_THE_BOWLER + (to.clamp(-MOST_LOOK, MOST_LOOK) - TO_THE_BOWLER) * u;
+    reach.look = Some(look * side);
+    f.pose.hands = Hands::Reach(reach);
+}
+
+/// `f`, a batter between the wickets, looking to `played`'s ball at `t` unless
+/// they are running.
+fn looking_on(mut f: Figure, played: &Played, t: f32) -> Figure {
+    let Some(hit) = played.bat else { return f };
+    let stands = 1.0 - smooth((f.pose.speed - 0.3) / 1.5);
+    let much = stands * smooth((t - hit - LOOKS_UP) / CATCHES_UP);
+    if much == 0.0 {
+        return f;
+    }
+    let to = eased(facing_to(f.feet, ball_at(played, t)) - f.yaw).clamp(-NECK, NECK);
+    f.pose.hands = Hands::Reach(match f.pose.hands {
+        Hands::Reach(r) => {
+            let was = r.look.unwrap_or(0.0);
+            Reach {
+                look: Some(was + (to - was) * much),
+                ..r
+            }
+        }
+        _ => Reach {
+            look: Some(to),
+            weight: much,
+            ..Reach::default()
+        },
+    });
+    f
+}
+
 /// The batter standing as `body` has it, and that as a reach without hands.
 fn posture(look: Look, stance: &Stance, body: &Body) -> (Figure, Reach) {
     let side = stance.hand.side();
@@ -839,8 +956,7 @@ pub fn others(
     let watched = |t: f32| {
         let p = played?;
         let hit = p.bat?;
-        let ball = held(p, t).unwrap_or_else(|| p.path.at(t));
-        Some((ball, smooth((t - hit - 0.1) / 0.35)))
+        Some((ball_at(p, t), smooth((t - hit - 0.1) / 0.35)))
     };
     for (k, f) in field.iter().enumerate() {
         let at = Vec3::new(f.at.x, 0.0, f.at.y);
@@ -902,6 +1018,7 @@ pub fn others(
         }
         _ => waits,
     };
+    let ns = played.map_or(ns, |p| looking_on(ns, p, t));
     out.push(dressed(ns, sides.batting.strip()));
     out
 }
@@ -931,7 +1048,8 @@ pub fn striker_running(look: Look, played: &Played, t: f32, was: &Figure) -> Opt
     let start = played.legs.first()?.start;
     let across = -clear_of(&played.delivery) * STRIKER_RUNS;
     let run = |t| between_the_wickets(look, played, was.feet, across, t);
-    (t > start).then(|| setting_off(was, &run(start), run(t), t - start))
+    let on = || setting_off(was, &run(start), looking_on(run(t), played, t), t - start);
+    (t > start).then(on)
 }
 
 /// When `played` goes over the rope, if it does: no run counts then, and the
@@ -2309,6 +2427,80 @@ mod tests {
                 p.throw.is_some().then_some(p)
             })
             .collect()
+    }
+
+    #[test]
+    fn the_batter_watches_the_ball_they_hit_wherever_it_goes() {
+        art::installed();
+        let mut behind = [0; 2];
+        for seed in 0..120 {
+            let hand = [Hand::Right, Hand::Left][seed as usize % 2];
+            let mut innings = Innings::new(Default::default(), hand, seed);
+            let d = innings.bowl();
+            let stance = Stance::new(hand);
+            let Some((ideal, _)) = shot::ideal(&d.flight, &stance) else {
+                continue;
+            };
+            let shot = Shot {
+                how: game::shot::Manner::FULL,
+                key: Key::ALL[seed as usize / 2 % Key::ALL.len()],
+                soft: false,
+                pressed: ideal - 0.05 * (seed % 7) as f32,
+            };
+            let p = innings.play(&d, stance, Some(shot));
+            let (Some(hit), Some(stroked)) = (p.bat, p.stroked) else {
+                continue;
+            };
+            let met = stroked.hit.map(|h| (h.point, h.at));
+            let seen = |t: f32| {
+                let shot = Some((shot, stroked.stroke));
+                let (mut pose, body) =
+                    crate::swing::play(&stance, shot, met, Default::default(), t);
+                let mut f = batter(Look::OPENERS[0], &stance, &pose, &body);
+                watches_the_shot(&mut f, &mut pose, hand, &p, t);
+                let at = |j| Vec3::from(figure::joint(&f, j).unwrap().translation);
+                let Hands::Reach(reach) = f.pose.hands else {
+                    panic!("a bat held")
+                };
+                // The hands are still on the bat.
+                let gloves = glove_wrists(&grip(&f, &pose, hand));
+                let off = at(Joint::LeftHand).distance(gloves[0]);
+                let feet = [at(Joint::LeftFoot), at(Joint::RightFoot)];
+                (f, f.yaw + reach.look.expect("looks"), feet, off)
+            };
+            let around = |a: f32| (a + PI).rem_euclid(2.0 * PI) - PI;
+            let end = p.throw.map(|t| t.released).or(p.live).unwrap_or(p.dead);
+            let mut was = seen(hit);
+            let mut t = hit;
+            while t < end.min(hit + 2.0) {
+                t += 1.0 / 60.0;
+                let now = seen(t);
+                let turned = around(now.1 - was.1).abs();
+                assert!(
+                    turned < 0.3,
+                    "{seed}: the head snaps {turned} at {}",
+                    t - hit
+                );
+                for k in 0..2 {
+                    let slid = now.2[k].distance(was.2[k]);
+                    assert!(slid < 0.12, "{seed}: a foot jumps {slid} at {}", t - hit);
+                }
+                was = now;
+                let ball = ball_at(&p, t);
+                let far = (ball - now.0.feet).with_y(0.0).length();
+                if t > hit + 1.5 && far > 3.0 {
+                    let off = around(facing_to(now.0.feet, ball) - now.1).abs();
+                    assert!(
+                        off < 0.35,
+                        "{seed}: looks {off} off the ball at {}",
+                        t - hit
+                    );
+                    assert!(now.3 < 0.12, "{seed}: off the bat by {}", now.3);
+                }
+            }
+            behind[usize::from(hand == Hand::Left)] += usize::from(ball_at(&p, end).z < -5.0);
+        }
+        assert!(behind.iter().all(|&n| n > 3), "{behind:?}");
     }
 
     /// How far each batter running in `p` is past the crease at `end`, by the

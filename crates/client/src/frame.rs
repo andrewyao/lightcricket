@@ -191,6 +191,11 @@ fn scene_as(ground: &[Instance], m: &Moment, seconds: f32, bowling: Option<&Bowl
             &people::stepping(&m.stance, &body, loose(m)),
         )
     };
+    if !m.first_person
+        && let Some((played, _)) = off_the_bat(m)
+    {
+        people::watches_the_shot(&mut striker, &mut pose, m.stance.hand, played, m.t);
+    }
     // Running, the eyes are on the ball, not on what they carry.
     if m.first_person && running(m, &striker).is_some() {
         crowd::front_rows(&mood, &mut instances);
@@ -303,7 +308,12 @@ pub fn from_the_bowler(
     {
         s.veils.extend(marked(Vec2::new(at.x, at.z), LANDED, 0.15));
     }
-    (eyes.view_from_the_far_end(eye, aspect, fov), s)
+    let view = eyes.view_from_the_far_end(eye, aspect, fov);
+    if b.within {
+        return (view, s);
+    }
+    let much = 1.0 - camera::smooth(since / WIDENS);
+    (camera::with_the_bowler(&view, f.feet, much, aspect), s)
 }
 
 /// The share of that widening that has the waiting bowler in the picture.
