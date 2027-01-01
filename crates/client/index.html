@@ -52,9 +52,7 @@
       #vital { position: fixed; left: calc(24px + var(--map) + env(safe-area-inset-left, 0px)); top: calc(12px + var(--top)); z-index: 3; padding: 6px 16px 7px; text-align: left; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
       #vital b { display: block; font-size: 21px; line-height: 1.2; font-weight: 900; }
       #vital small { display: block; font-size: 13px; line-height: 1.3; color: var(--muted); }
-      /* Upright on a phone the map is lower down. On its side, the plan to bowl
-         on is where this would be. */
-      @media (max-height: 480px) { body.touch.bowling #vital { left: 50%; transform: translateX(-50%); } }
+      /* Upright on a phone the map is lower down. */
       @media (orientation: portrait) { #vital { left: calc(12px + env(safe-area-inset-left, 0px)); padding: 6px 12px 7px; } #vital b { font-size: 18px; } #vital small { font-size: 12px; } }
       @media (max-width: 400px) { #vital b { font-size: 15px; } }
       @media (max-width: 350px) { :root { --bar: 44px; --map: 92px; } #vital { padding: 6px 8px; } #vital b { font-size: 14px; } }
@@ -168,7 +166,7 @@
          keyboard help. */
       body.touch .desktop-only, body.touch button kbd, body:not(.touch) .touch-only { display: none !important; }
       body.native #perf { display: none; }
-      /* What a bowler chooses, and the pitch from above to aim on. */
+      /* What a bowler chooses. */
       body.bowling .bat-only { display: none !important; }
       #choose { position: fixed; left: 50%; bottom: calc(74px + var(--bottom)); transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; }
       #choose .row { margin: 4px 0; gap: 6px; }
@@ -182,24 +180,9 @@
       #lengths span { position: absolute; font-weight: 800; font-size: 15px; line-height: 1; color: #fff; text-shadow: 0 0 3px #000, 0 1px 4px rgba(0,0,0,0.8); white-space: nowrap; }
       #lengths .length { transform: translate(6px, -50%); }
       #lengths .line { transform: translate(-50%, 5px); font-size: 13px; }
-      #aim { position: fixed; right: 14px; top: calc(80px + var(--top)); height: min(36vh, 280px); aspect-ratio: 5.1 / 12.7; pointer-events: none; opacity: 0.92; }
-      #aim svg { display: block; width: 100%; height: 100%; }
-      #aim .pitch { fill: #d8bf8d; stroke: #fff; stroke-width: 0.06; }
-      #aim .band { fill: rgba(40, 30, 10, 0.05); }
-      #aim .band.yorker { fill: rgba(214, 69, 47, 0.45); } #aim .band.full { fill: rgba(236, 160, 40, 0.4); }
-      #aim .band.good { fill: rgba(40, 140, 70, 0.4); } #aim .band.short { fill: rgba(40, 100, 180, 0.35); }
-      #aim .band.bouncer { fill: rgba(110, 60, 160, 0.4); }
-      #aim text { font: 700 0.72px system-ui, sans-serif; fill: rgba(20, 24, 16, 0.75); text-anchor: middle; }
-      #aim .side { font-size: 0.62px; }
-      #aim .crease { fill: none; stroke: #fff; stroke-width: 0.08; opacity: 0.6; }
-      #aim .spot { fill: rgba(255, 200, 40, 0.35); stroke: #1b1606; stroke-width: 0.12; }
-      #aim .landed { fill: #d3261a; stroke: #fff; stroke-width: 0.08; }
-      body.touch #aim { right: 48px; top: calc(76px + var(--top)); height: min(22vh, 200px); }
-      body.touch #aim text { font-size: 0.95px; } body.touch #aim .side { font-size: 0.8px; }
       /* On a phone less of the screen is the button, for the choices. */
       body.touch.bowling { --press: calc(max(15vh, 70px) + var(--bottom)); }
       body.touch.bowling #pad { height: var(--press); }
-      @media (max-height: 480px) { body.touch #aim { right: auto; left: calc(128px + env(safe-area-inset-left, 0px)); top: 12px; height: 35vh; } }
       .label:empty { display: none; }
       @media (min-width: 601px) { .label:empty { display: inline; } }
       body.touch #choose { bottom: calc(var(--press) + 8px); padding: 6px 10px; max-width: calc(100vw - 16px); }
@@ -425,7 +408,6 @@
         <button data-nudge="right" aria-label="Step right"><span class="bat-only">Step </span>▶</button>
       </div>
     </div>
-    <div id="aim" class="hidden" role="img" aria-label="Where the ball is aimed"></div>
     <div id="lengths" class="hidden" aria-hidden="true"></div>
     <div id="choose" class="panel hidden"></div>
     <div id="menu" class="card panel hidden">

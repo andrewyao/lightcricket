@@ -5,11 +5,10 @@
 
 use std::fmt::Write;
 
-use glam::{Vec2, Vec3};
+use glam::Vec3;
 
 use game::delivery::{Bowler, Length};
-use game::ground::{MID, PITCH, POPPING, RING, ROPE};
-use game::stance::Hand;
+use game::ground::{MID, PITCH, RING, ROPE};
 
 use crate::frame::Scene;
 
@@ -58,11 +57,6 @@ pub fn svg(scene: &Scene, hit: bool, bowling: bool) -> String {
     out
 }
 
-/// How far down the pitch from the stumps the plan of it goes, in metres, and
-/// how many times too wide it is, for a small step across to show.
-const PLAN_TO: f32 = 11.6;
-const PLAN_WIDE: f32 = 1.7;
-
 /// The lengths a `kind` of bowler pitches, down to `to` metres from the
 /// stumps, the fullest first: each with where it starts and ends.
 pub fn lengths(kind: Bowler, to: f32) -> Vec<(Length, f32, f32)> {
@@ -83,57 +77,6 @@ pub fn lengths(kind: Bowler, to: f32) -> Vec<(Length, f32, f32)> {
 pub fn short_name(length: Length) -> &'static str {
     let name = length.name();
     name.split(' ').next().unwrap_or(name)
-}
-
-/// The batter's end of the pitch from above as an SVG, as the bowler sees it:
-/// what a ball that lands on each part is, the `spot` meant, and where the last
-/// one `landed`.
-pub fn plan(kind: Bowler, hand: Hand, spot: Vec2, landed: Option<Vec2>) -> String {
-    let half = 1.5 * PLAN_WIDE;
-    let mut out = format!(
-        "<svg viewBox=\"-{half} -1.1 {} {}\"><rect class=\"pitch\" x=\"-{half}\" y=\"-1.1\" \
-         width=\"{0}\" height=\"{1}\" rx=\"0.25\"/>",
-        2.0 * half,
-        PLAN_TO + 1.1,
-    );
-    for (length, top, until) in lengths(kind, PLAN_TO) {
-        let tall = until - top;
-        let short = short_name(length);
-        // Writing to a string cannot fail.
-        let _ = write!(
-            out,
-            "<rect class=\"band {}\" x=\"-{half}\" y=\"{top:.2}\" width=\"{}\" height=\"{tall:.2}\"/>",
-            short.to_lowercase(),
-            2.0 * half,
-        );
-        if tall > 0.7 {
-            let y = top + tall / 2.0 + 0.24;
-            let _ = write!(out, "<text x=\"0\" y=\"{y:.2}\">{short}</text>");
-        }
-    }
-    let off = -hand.side() * (half - 0.75);
-    let _ = write!(
-        out,
-        "<path class=\"crease\" d=\"M-{half} {POPPING} H{half} M-0.35 0 H0.35\"/>\
-         <text class=\"side\" x=\"{off:.2}\" y=\"-0.4\">Off</text>\
-         <text class=\"side\" x=\"{:.2}\" y=\"-0.4\">Leg</text>",
-        -off,
-    );
-    if let Some(at) = landed.filter(|at| at.y > -1.0 && at.y < PLAN_TO) {
-        let _ = write!(
-            out,
-            "<circle class=\"landed\" r=\"0.26\" cx=\"{:.2}\" cy=\"{:.2}\"/>",
-            at.x * PLAN_WIDE,
-            at.y,
-        );
-    }
-    let _ = write!(
-        out,
-        "<circle class=\"spot\" r=\"0.42\" cx=\"{:.2}\" cy=\"{:.2}\"/></svg>",
-        spot.x * PLAN_WIDE,
-        spot.y,
-    );
-    out
 }
 
 #[cfg(test)]
@@ -204,23 +147,6 @@ mod tests {
         let [batter, bowler] = [false, true].map(|b| dots(&svg(&scene, false, b), "fielder"));
         for ([x, y], [u, v]) in batter.into_iter().zip(bowler) {
             assert!((x + u).abs() < 0.01 && (y + v).abs() < 0.01);
-        }
-    }
-
-    #[test]
-    fn the_plan_shows_the_spot_and_names_each_length_once() {
-        for kind in [Bowler::Pace, Bowler::Spin] {
-            let plan = plan(kind, Hand::Right, Vec2::new(-0.5, 5.0), None);
-            let [x, y] = dots(&plan, "spot")[0];
-            assert!(x < 0.0 && y == 5.0, "off is to the left of a bowler");
-            assert!(dots(&plan, "landed").is_empty());
-            for name in ["Yorker", "Full", "Good", "Short"] {
-                assert_eq!(
-                    plan.matches(&format!(">{name}<")).count(),
-                    1,
-                    "{kind:?} {name}"
-                );
-            }
         }
     }
 }

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use glam::{Vec2, Vec3};
+use glam::Vec3;
 use lightaudio::web::Mixer;
 use lightaudio::{Tone, Wave, tone};
 use lightrender::{Gpu, Instance, View};
@@ -1940,8 +1940,6 @@ fn hud(app: &mut App, now: f64) {
     let between = matches!(phase, Phase::Break);
     let replay = matches!(phase, Phase::Replay { .. });
     let next = matches!(phase, Phase::NextBatter { .. });
-    let i = s.scoreboard(now);
-    let stands = i.hand();
     let opening = matches!(phase, Phase::Openers { .. });
     let tossing = matches!(phase, Phase::Toss { .. });
     let paused = app.clock.paused();
@@ -2034,16 +2032,6 @@ fn hud(app: &mut App, now: f64) {
     } else {
         String::new()
     };
-    // At the mark it is aimed on the pitch itself.
-    let aiming = bowls && !at_the_mark;
-    let plan = if aiming {
-        let bounce = s.delivery.flight.bounces.first();
-        let landed = bounce.filter(|b| let_go && s.ball_time(now) > b.0);
-        let landed = landed.map(|b| Vec2::new(b.1.x, b.1.z));
-        map::plan(s.delivery.bowler, stands, s.spell.mark, landed)
-    } else {
-        String::new()
-    };
     let (play, build) = (s.play, s.build);
     let kept = s.kept.as_ref().map(Match::score);
     let press = match (bowling && phase == Phase::Ball, s.at_the_mark()) {
@@ -2070,9 +2058,7 @@ fn hud(app: &mut App, now: f64) {
     show("who-bowls", who && !paused);
     put_html(app, "bowler-title", bowler_title);
     put_html(app, "bowlers", bowlers);
-    show("aim", aiming);
     put_html(app, "choose", choices);
-    put_html(app, "aim", plan);
     mark("data-side-of", "male", build == Build::Man);
     mark("data-side-of", "female", build == Build::Woman);
     mark("data-play", "bat", play == Play::Bat);

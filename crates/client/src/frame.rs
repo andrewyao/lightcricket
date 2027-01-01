@@ -271,7 +271,7 @@ const PAST_THE_AIMS: f32 = 0.6;
 /// Half the width of the stumps.
 const STUMPS: f32 = 0.115;
 
-/// What a ball that lands on each length is painted, as on the plan of them.
+/// What a ball that lands on each length is painted.
 fn paint(length: Length) -> [f32; 3] {
     match length {
         Length::FullToss | Length::Full => [0.93, 0.6, 0.12],
@@ -600,10 +600,6 @@ pub fn head_moved(m: &Moment) -> Vec3 {
     let Some((run, since)) = running(m, &was) else {
         return in_the_swing(m, &pose, moved);
     };
-    // For less motion the eyes stay at the crease.
-    if m.still {
-        return Vec3::ZERO;
-    }
     // Level, as one who runs sees it, and not as the head bobs.
     let up = (since / LETS_GO).min(1.0);
     in_the_swing(m, &pose, moved) * (1.0 - up) + (run.feet - was.feet)
@@ -1260,6 +1256,48 @@ mod tests {
         }
         println!("turns at most {most:?} rad/s, before and after a throw");
         assert!(ran > 5, "{ran}");
+    }
+
+    #[test]
+    fn the_batter_s_eyes_go_with_them_on_a_run_for_less_motion_too() {
+        art::installed();
+        for still in [false, true] {
+            let mut ran = 0;
+            for seed in 0..60 {
+                if ran == 3 {
+                    break;
+                }
+                let mut s = Session::new(seed);
+                (s.person, s.still) = (Person::First, still);
+                s.open(0.0);
+                let Some((best, _)) = shot::ideal(&s.delivery.flight, &s.stance) else {
+                    continue;
+                };
+                let mut now = s.release + f64::from(best) + 0.05;
+                s.tick(now);
+                let key = Key::Any;
+                s.input(Input::Shot { key, soft: false }, now);
+                while s.phase == Phase::Ball {
+                    let t = s.ball_time(now);
+                    let Some(p) = s.played.as_ref().filter(|p| t < p.dead) else {
+                        break;
+                    };
+                    let going = p
+                        .legs
+                        .first()
+                        .filter(|_| people::over_the_rope(p).is_none());
+                    if going.is_some_and(|l| (l.end - 0.1..l.end).contains(&t)) {
+                        let z = build(&mut s, &[], now, 1.0 / 60.0, 1.6).0.eye.z;
+                        assert!(z > 15.0, "{seed} still {still}: in, with the eyes at {z}");
+                        ran += 1;
+                        break;
+                    }
+                    now += 1.0 / 60.0;
+                    s.tick(now);
+                }
+            }
+            assert_eq!(ran, 3, "runs, still {still}");
+        }
     }
 
     /// Frames seen on a run away from the striker's end and on one back to it,
