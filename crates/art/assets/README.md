@@ -15,8 +15,9 @@
 
   `scripts/loosen_clothes.py` then gives him an ordinary build, for the pack
   has only a superhero's: a shirt that hangs straight, a slimmer neck and
-  arms, and looser trousers. Run it last, and once: it refuses a man it has
-  already done.
+  arms, and looser trousers. It does the same for the batter below, whose own
+  shirt came as deep in the chest. Run it last, as `bake-batter.sh` does: it
+  leaves alone whoever it has already done.
 
   The second body in it is the batter, in shirt, pads and helmet. His
   clothes and kit are Mint's Cricket Player Character, Cricket Helmet and

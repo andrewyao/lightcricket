@@ -4,7 +4,8 @@
 # gloves.bin. Both are committed, so this only needs running to change him. The
 # man already in figures.bin is kept, and a batter already there is replaced.
 #
-# The models are cached in ~/lightglts/mint. Needs curl, shasum and Blender.
+# The models are cached in ~/lightglts/mint. Needs curl, shasum, Blender, and
+# python3 with numpy.
 
 set -euo pipefail
 
@@ -34,5 +35,6 @@ done
 
 blender -b --factory-startup --python-exit-code 1 -P "$ROOT/scripts/bake_batter.py" -- \
   "$ROOT/crates/art/assets/figures.bin" "$CACHE"
+python3 "$ROOT/scripts/loosen_clothes.py" "$ROOT/crates/art/assets/figures.bin"
 blender -b --factory-startup --python-exit-code 1 -P "$ROOT/scripts/bake_gloves.py" -- \
   "$ROOT/crates/art/src/gloves.bin"

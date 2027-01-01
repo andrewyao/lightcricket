@@ -27,9 +27,10 @@ const fn key(grip: [f32; 3], along: [f32; 3]) -> Key {
 }
 
 /// Waiting for the ball: the hands at the waist, the bat back from middle
-/// stump and pointing well down, its toe a little out to the off side.
-pub const GUARD_GRIP: Vec3 = Vec3::new(0.11, 0.86, 0.95);
-pub const GUARD_ALONG: Vec3 = Vec3::new(-0.36, -0.62, -0.7);
+/// stump and carrying on down from the bottom arm, its toe a little out to the
+/// off side.
+pub const GUARD_GRIP: Vec3 = Vec3::new(0.11, 0.85, 0.94);
+pub const GUARD_ALONG: Vec3 = Vec3::new(-0.2, -0.815, -0.46);
 const GUARD: Key = Key {
     grip: GUARD_GRIP,
     along: GUARD_ALONG,
@@ -44,9 +45,12 @@ const DOWNSWING: f32 = 0.4;
 /// From the grip to the bat's middle, where it meets the ball.
 const MIDDLE: f32 = 0.6;
 
-/// Ready to strike: the bat lifted behind, its toe still below the hands, as
-/// the bowler gathers to bowl, so a press only brings it down.
-const READY: Key = key([0.05, 0.93, 0.94], [-0.36, -0.17, -0.917]);
+/// Ready to strike: the hands by the back hip and the bat lifted behind, its
+/// toe still below them, as the bowler gathers to bowl, so a press only brings
+/// it down.
+const READY: Key = key([0.01, 0.92, 0.75], [-0.36, -0.17, -0.917]);
+/// The same in first person, the hands further forward to be seen.
+const READY_WITHIN: Key = key([0.05, 0.93, 0.94], [-0.36, -0.17, -0.917]);
 /// Seconds before the release the lift begins, and ends.
 const LIFT: (f32, f32) = (-0.9, -0.3);
 
@@ -73,7 +77,7 @@ impl Backlift {
     }
 
     /// The bat before it is swung.
-    fn bat(self, guard: Key, t: f32) -> Key {
+    fn bat(self, guard: Key, ready: Key, t: f32) -> Key {
         // Tapping at the crease while the bowler runs in.
         if self == Backlift::Timed && t < LIFT.0 {
             let tap = (t * 5.0).sin().max(0.0) * 0.06;
@@ -82,7 +86,7 @@ impl Backlift {
                 along: guard.along,
             };
         }
-        mix(guard, READY, self.at(t))
+        mix(guard, ready, self.at(t))
     }
 }
 
@@ -104,21 +108,62 @@ fn through_within(stroke: Stroke) -> Vec3 {
 
 /// The wrists lead, the blade trailing behind. For a cross-bat stroke
 /// the blade comes round from outside off instead of dropping vertically.
-fn approach(stroke: Stroke, contact: Key) -> Key {
+fn approach(stroke: Stroke, contact: Key, (from, share): (Vec3, f32)) -> Key {
     match stroke {
         Stroke::Pull => key([-0.06, 1.26, 1.24], [-0.95, 0.25, 0.2]),
         Stroke::Hook => key([-0.06, 1.44, 1.23], [-0.9, 0.43, 0.16]),
         Stroke::SquareCut => key([-0.23, 1.36, 0.94], [-0.52, 0.24, -0.82]),
         Stroke::Sweep => key([-0.05, 0.77, 1.38], [-0.9, -0.24, 0.35]),
         _ => Key {
-            grip: Vec3::new(-0.18, 1.08, 1.1).lerp(contact.grip, 0.57),
+            grip: from.lerp(contact.grip, share),
             along: Vec3::new(-0.36, -0.32, -0.88),
         },
     }
 }
 
-/// Extension and finish, relative to the moving hips.
+/// Where the bat goes after the ball, as a right-hander's: through it with both
+/// arms long, then up. The hands finish high and clear of the front shoulder,
+/// so that the top arm can run straight on into its hand and neither arm goes
+/// through the body or the helmet.
 fn follow(stroke: Stroke) -> (Key, Key) {
+    match stroke {
+        Stroke::Pull => (
+            key([0.67, 1.08, 1.47], [0.88, 0.12, 0.45]),
+            key([0.73, 1.29, 1.15], [0.3, 0.19, 0.08]),
+        ),
+        Stroke::Hook => (
+            key([0.67, 1.41, 1.47], [0.88, 0.12, 0.45]),
+            key([0.73, 1.52, 1.15], [0.3, 0.19, 0.08]),
+        ),
+        Stroke::Sweep => (
+            key([0.44, 0.85, 1.21], [0.88, -0.17, 0.44]),
+            key([0.72, 0.98, 1.18], [0.58, 0.7, 0.41]),
+        ),
+        Stroke::SquareCut => (
+            key([-0.13, 1.19, 1.56], [-0.69, -0.05, 0.72]),
+            key([0.3, 1.72, 1.38], [0.04, 1.1, 0.29]),
+        ),
+        Stroke::SquareDrive => (
+            key([-0.06, 1.25, 1.62], [-0.47, 0.08, 0.88]),
+            key([0.63, 1.48, 1.2], [0.46, 0.73, 0.51]),
+        ),
+        Stroke::Flick => (
+            key([0.27, 1.25, 1.65], [0.01, 0.23, 0.97]),
+            key([0.55, 1.78, 1.23], [0.06, 0.92, 0.5]),
+        ),
+        Stroke::OffDrive | Stroke::CoverDrive => (
+            key([0.07, 1.22, 1.63], [0.01, 0.23, 0.97]),
+            key([0.63, 1.63, 1.08], [0.52, 0.8, -0.16]),
+        ),
+        Stroke::StraightDrive | Stroke::OnDrive => (
+            key([0.12, 1.24, 1.65], [0.01, 0.23, 0.97]),
+            key([0.66, 1.67, 1.25], [0.28, 0.68, 0.5]),
+        ),
+    }
+}
+
+/// The same in first person, kept in front of the eyes.
+fn follow_within(stroke: Stroke) -> (Key, Key) {
     match stroke {
         Stroke::Pull | Stroke::Hook => {
             let h = if stroke == Stroke::Hook { 1.42 } else { 1.19 };
@@ -164,6 +209,9 @@ pub struct Body {
     pub twist: f32,
     pub lean: f32,
     pub crouch: f32,
+    /// How far the bat is lifted behind, 0 to 1: the bottom elbow goes out to
+    /// the side with it.
+    pub raised: f32,
 }
 
 impl Body {
@@ -177,6 +225,7 @@ impl Body {
             twist,
             lean,
             crouch,
+            raised: 0.0,
         }
     }
 
@@ -190,6 +239,7 @@ impl Body {
             twist: f(self.twist, b.twist),
             lean: f(self.lean, b.lean),
             crouch: f(self.crouch, b.crouch),
+            raised: f(self.raised, b.raised),
         }
     }
 }
@@ -221,6 +271,11 @@ pub const LOOKING: Body = Body::new(
 /// How the batter waits: the bat, the stance, and the trigger movement.
 struct Waits {
     guard: Key,
+    ready: Key,
+    /// Where a drive's hands come down from, and how far of the way to the
+    /// ball they are as the wrists let the blade go.
+    drive: (Vec3, f32),
+    follow: fn(Stroke) -> (Key, Key),
     face: Vec3,
     stance: Body,
     trigger: Body,
@@ -237,6 +292,10 @@ struct Waits {
 /// Seen from outside.
 const OUTSIDE: Waits = Waits {
     guard: GUARD,
+    ready: READY,
+    // By the back hip, so that the bottom arm and the bat come through as one.
+    drive: (Vec3::new(-0.18, 0.83, 0.8), 0.5),
+    follow,
     face: RAISED_FACE,
     stance: STANCE,
     trigger: TRIGGER,
@@ -248,6 +307,9 @@ const OUTSIDE: Waits = Waits {
 /// Seen by the batter, with the bat held forward.
 const WITHIN: Waits = Waits {
     guard: key([0.13, 0.78, 1.12], [-0.11, -0.97, 0.2]),
+    ready: READY_WITHIN,
+    drive: (Vec3::new(-0.18, 1.08, 1.1), 0.57),
+    follow: follow_within,
     face: Vec3::Z,
     stance: LOOKING,
     trigger: Body {
@@ -274,9 +336,9 @@ impl Waits {
     fn facing(&self, bat: Key, lift: f32) -> Vec3 {
         let face = square(self.face, self.guard);
         let turn = roll(
-            carry(self.guard, READY, face),
-            square(RAISED_FACE, READY),
-            READY,
+            carry(self.guard, self.ready, face),
+            square(RAISED_FACE, self.ready),
+            self.ready,
         );
         rolled(carry(self.guard, bat, face), bat, turn * lift)
     }
@@ -565,9 +627,10 @@ fn played(
 ) -> (BatPose, Body) {
     let guard = waits.guard;
     let waiting = |t: f32| waits.body(t);
-    let idle = |t: f32| backlift.bat(guard, t);
+    let idle = |t: f32| backlift.bat(guard, waits.ready, t);
     let facing = |t: f32| waits.facing(idle(t), backlift.at(t));
-    let (local, body, face_way) = match shot {
+    let (mut lifted_at, mut down) = (t, 0.0);
+    let (local, mut body, face_way) = match shot {
         None => (idle(t), waiting(t), facing(t)),
         Some((shot, stroke)) => {
             let lead = shot::lead(stroke);
@@ -604,7 +667,7 @@ fn played(
             } else {
                 at_finish(stroke, (waits.contact)(stroke))
             };
-            let (extension, high) = follow(stroke);
+            let (extension, high) = (waits.follow)(stroke);
             let extension = moved(extension, hit.shift);
             let (extension, high) = if shot.soft {
                 let block = mix(contact, extension, 0.24);
@@ -624,7 +687,7 @@ fn played(
                 stride(done, waits.stance, (s - 0.92) / 0.74)
             };
             let start = idle(off);
-            let load = approach(stroke, contact);
+            let load = approach(stroke, contact, waits.drive);
             let release = -((at - off) * 0.40).min(0.105);
             let extend = if shot.soft { 0.06 } else { 0.10 };
             let mut bat = if t < off {
@@ -645,7 +708,7 @@ fn played(
                 let home = stride(done, waits.stance, (1.26 - 0.92) / 0.74).shift;
                 let down = if stroke == Stroke::Sweep && !shot.soft {
                     // Up off the knee, the hands come in to the body first.
-                    key([0.25, 0.8, 1.15], [0.88, -0.1, 0.45])
+                    key([0.25, 0.8, 1.27], [0.88, -0.1, 0.45])
                 } else {
                     moved(extension, home - hit.shift)
                 };
@@ -685,9 +748,13 @@ fn played(
                     turn * smooth((s - 1.26) / 0.4),
                 )
             };
+            // The elbow comes in to the bat's line as the hands lead it down.
+            down = smooth((t - off) / (at + release - off));
+            lifted_at = t.min(off);
             (bat, body, face)
         }
     };
+    body.raised = backlift.at(lifted_at) * (1.0 - down);
     let pose = BatPose {
         grip: stance.place(local.grip),
         along: stance.hand.mirror(local.along),

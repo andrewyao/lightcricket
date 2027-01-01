@@ -22,6 +22,8 @@ HANDLE = 0.018
 FINGER = 0.0125
 VOXEL = 0.0026
 FACES = 1500
+# How far the hand slants up the handle from straight across it, in degrees.
+SLANT = 70
 
 
 def on_handle(degrees, y, out=0.0):
@@ -30,22 +32,29 @@ def on_handle(degrees, y, out=0.0):
     return (-cos(a) * r, y, -sin(a) * r)
 
 
+def slanted(p):
+    """The hand runs up the handle from the knuckles to the wrist."""
+    x, y, z = p
+    a = radians(SLANT) * min(max((z - 0.012) / 0.04, 0), 1)
+    return (x, y * cos(a) - z * sin(a), y * sin(a) + z * cos(a))
+
+
 def pads():
     """The glove's padded parts, each a run of round-ended rolls."""
     for y, tip, size in [(0.034, 172, 1.0), (0.0115, 200, 1.04), (-0.0115, 200, 1.0), (-0.0335, 188, 0.92)]:
         r = FINGER * size
-        yield [(-0.036, y * 0.95, 0.03), (-0.0385, y, -0.008)], r * 1.12
+        yield [slanted((-0.036, y * 0.95, 0.03)), (-0.0385, y, -0.008)], r * 1.12
         for a, b in [(28, 68), (92, 132), (155, tip)]:
             yield [on_handle(a, y, 0.001), on_handle(b, y, 0.001)], r
     # The thumb, over the top of the fingertips.
-    yield [(-0.024, 0.02, 0.052), (0.004, 0.034, 0.042)], 0.0155
-    yield [(0.012, 0.038, 0.037), (0.034, 0.042, 0.016)], 0.013
+    yield [slanted((-0.024, 0.02, 0.052)), (0.004, 0.026, 0.036)], 0.0155
+    yield [(0.01, 0.03, 0.034), (0.034, 0.042, 0.016)], 0.013
     # The palm, its heel, and the wrist.
-    yield [(-0.033, 0.026, 0.02), (-0.026, 0.02, 0.06)], 0.018
-    yield [(-0.033, -0.026, 0.02), (-0.026, -0.018, 0.06)], 0.018
-    yield [(-0.031, 0.0, 0.015), (-0.024, 0.0, 0.066)], 0.02
-    yield [(-0.022, 0.012, 0.06), (-0.018, 0.009, 0.072)], 0.021
-    yield [(-0.022, -0.012, 0.06), (-0.018, -0.009, 0.072)], 0.021
+    yield [slanted((-0.033, 0.026, 0.02)), slanted((-0.026, 0.02, 0.06))], 0.018
+    yield [slanted((-0.033, -0.026, 0.02)), slanted((-0.026, -0.018, 0.06))], 0.018
+    yield [slanted((-0.031, 0.0, 0.015)), slanted((-0.024, 0.0, 0.066))], 0.02
+    yield [slanted((-0.022, 0.012, 0.06)), slanted((-0.018, 0.009, 0.072))], 0.021
+    yield [slanted((-0.022, -0.012, 0.06)), slanted((-0.018, -0.009, 0.072))], 0.021
 
 
 def roll(a, b, radius, rings=8, sides=16):
