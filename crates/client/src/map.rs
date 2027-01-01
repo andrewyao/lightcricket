@@ -63,6 +63,28 @@ pub fn svg(scene: &Scene, hit: bool, bowling: bool) -> String {
 const PLAN_TO: f32 = 11.6;
 const PLAN_WIDE: f32 = 1.7;
 
+/// The lengths a `kind` of bowler pitches, down to `to` metres from the
+/// stumps, the fullest first: each with where it starts and ends.
+pub fn lengths(kind: Bowler, to: f32) -> Vec<(Length, f32, f32)> {
+    const STEP: f32 = 0.05;
+    let mut out: Vec<(Length, f32, f32)> = Vec::new();
+    for k in 0..(to / STEP).round() as usize {
+        let (from, until) = (k as f32 * STEP, (k + 1) as f32 * STEP);
+        let length = Length::of(kind, from);
+        match out.last_mut() {
+            Some(last) if last.0 == length => last.2 = until,
+            _ => out.push((length, from, until)),
+        }
+    }
+    out
+}
+
+/// What to call `length` where there is little room.
+pub fn short_name(length: Length) -> &'static str {
+    let name = length.name();
+    name.split(' ').next().unwrap_or(name)
+}
+
 /// The batter's end of the pitch from above as an SVG, as the bowler sees it:
 /// what a ball that lands on each part is, the `spot` meant, and where the last
 /// one `landed`.
@@ -74,17 +96,9 @@ pub fn plan(kind: Bowler, hand: Hand, spot: Vec2, landed: Option<Vec2>) -> Strin
         2.0 * half,
         PLAN_TO + 1.1,
     );
-    const STEP: f32 = 0.05;
-    let of = |k: usize| Length::of(kind, k as f32 * STEP);
-    let last = (PLAN_TO / STEP) as usize;
-    let mut from = 0;
-    for k in 1..=last {
-        if k < last && of(k) == of(from) {
-            continue;
-        }
-        let (top, tall) = (from as f32 * STEP, (k - from) as f32 * STEP);
-        let name = of(from).name();
-        let short = name.split(' ').next().unwrap_or(name);
+    for (length, top, until) in lengths(kind, PLAN_TO) {
+        let tall = until - top;
+        let short = short_name(length);
         // Writing to a string cannot fail.
         let _ = write!(
             out,
@@ -96,7 +110,6 @@ pub fn plan(kind: Bowler, hand: Hand, spot: Vec2, landed: Option<Vec2>) -> Strin
             let y = top + tall / 2.0 + 0.24;
             let _ = write!(out, "<text x=\"0\" y=\"{y:.2}\">{short}</text>");
         }
-        from = k;
     }
     let off = -hand.side() * (half - 0.75);
     let _ = write!(

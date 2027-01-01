@@ -323,7 +323,12 @@ fn main() {
                     for _ in 0..60 {
                         let how = [1.0 / 60.0, aspect, 1.0];
                         picture = Some(from_the_bowler(
-                            &mut eyes, &ground, &m, spell.spot, within, how,
+                            &mut eyes,
+                            &ground,
+                            &m,
+                            Some(spell.spot),
+                            within,
+                            how,
                         ));
                     }
                     let (seen, s) = picture.expect("it was drawn");

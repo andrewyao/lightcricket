@@ -85,6 +85,7 @@ function puppet({ seed, saved }) {
         if (up("replay-tag")) press("Space");
         // The one who faces has their score starred, and is lit on the card.
         if (up("facing") && !/^[A-L] \d+\*?/.test($("facing").textContent)) this.wrong.push($("facing").textContent);
+        if (up("who-bowls")) press("Space");
         if (up("choose") && /Run in/.test($("pad-word").textContent)) press("Space");
         const at = up("meter") ? parseFloat($("meter-mark").style.top) : 0;
         if (at < 20) armed = true;
@@ -150,12 +151,36 @@ for (const screen of Object.keys(SCREENS)) {
   jobs.push([`${screen}-bowl`, async () => {
     const page = await open(screen, "players=1 play=bowl view=third", 5);
     await click(page, "#play", 1);
-    await snap(page, "11-bowl");
+    await snap(page, "11-who-bowls");
+    await click(page, "[data-bowler='4']", 0.1);
+    await click(page, "#bowler", 0.2);
+    await snap(page, "12-aim-spin");
+    await click(page, "#rebowl", 0.1);
+    await click(page, "[data-bowler='1']", 0.1);
+    await click(page, "#bowler", 0.2);
+    // The spot goes to where the pitch is pressed, with a mouse or a finger.
+    const lands = () => page.evaluate(() => document.querySelector("#choose .lands b").textContent);
+    for (const [name, want] of [["Yorker", /^Yorker, leg/], ["Short", /^Short, .*leg/]]) {
+      const at = await page.evaluate((name) => {
+        const named = [...document.querySelectorAll("#lengths .length")].find((e) => e.textContent === name).getBoundingClientRect();
+        const [off, leg] = [...document.querySelectorAll("#lengths .line")].map((e) => e.getBoundingClientRect()).map((r) => r.left + r.width / 2);
+        // A little to leg of the middle.
+        return [(off + leg) / 2 + (leg - off) / 8, named.top + named.height / 2];
+      }, name);
+      await (screen === "computer" ? page.mouse.click(...at) : page.touchscreen.tap(...at));
+      await page.evaluate(() => window.tour.wait(0.5));
+      if (!want.test(await lands())) throw new Error(`${screen}: pressed ${name}, aimed at ${await lands()}`);
+      await snap(page, `13-aim-${name.toLowerCase()}`);
+    }
     await click(page, "#help", 0.2);
-    await snap(page, "12-bowl-help");
+    await snap(page, "14-bowl-help");
     await click(page, "#help", 0.2);
+    await page.evaluate(() => (window.tour.press("Space"), window.tour.wait(0.3)));
+    await snap(page, "15-sets-off");
+    await page.evaluate(() => window.tour.wait(1.2));
+    await snap(page, "16-runs-in");
     await on(page, ["over"]);
-    await snap(page, "13-over");
+    await snap(page, "17-over");
     await done(page, screen);
   }]);
   jobs.push([`${screen}-both`, async () => {
@@ -225,6 +250,7 @@ jobs.push(["field", async () => {
       return [...document.querySelectorAll("#map .fielder")].map((f) => f.outerHTML).join("");
     }, [code, wait]);
   await page.evaluate(() => (document.getElementById("play").click(), window.tour.wait(1)));
+  await map("Space", 0.5);
   const fast = await map(null, 0.5);
   await snap("1-fast");
   const going = await map("Digit3", 1);
@@ -247,7 +273,7 @@ for (const screen of Object.keys(SCREENS))
     await page.evaluate(() => window.tour.on(["over"], 45));
     // On to the next ball, not yet let go.
     await page.evaluate(() => {
-      for (let n = 0; n < 2000 && !(window.tour.up("choose") && /Run in/.test(document.getElementById("pad-word").textContent)); n += 1) {
+      for (let n = 0; n < 2000 && !(window.tour.up("who-bowls") || window.tour.up("choose") && /Run in/.test(document.getElementById("pad-word").textContent)); n += 1) {
         if (window.tour.up("replay-tag")) window.tour.press("Space");
         window.tour.step(0.05);
       }

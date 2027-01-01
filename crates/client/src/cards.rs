@@ -3,8 +3,9 @@
 //! play. All of it is HTML.
 
 use game::batter::{Batter, Guard};
+use game::delivery::ATTACK;
 use game::difficulty::Difficulty;
-use game::innings::{Innings, Status};
+use game::innings::{BALLS_PER_OVER, Innings, Status};
 use game::scorecard::{self, Batted, Fell};
 use game::stance::Hand;
 use game::umpire::Dismissal;
@@ -13,6 +14,7 @@ use crate::board;
 use crate::fixture::{Team, Who};
 use crate::nation::Nation;
 use crate::session::{Batting, Phase, Session};
+use crate::spell::{ABOUT, BOWLERS, SHOWN, Stage, spot_words};
 
 /// The batter at `place` in the order goes by a letter: A, B and so on.
 pub fn letter(place: usize) -> char {
@@ -229,6 +231,82 @@ pub fn next_batter(s: &Session) -> String {
     )
 }
 
+/// Who is to choose the bowler, and for which over.
+pub fn bowler_title(s: &Session) -> String {
+    let over = s.innings.balls / BALLS_PER_OVER + 1;
+    let of = s.format.overs;
+    let who = match s.called(s.player()) {
+        "You" => "Who bowls?".to_owned(),
+        who => format!("{who}, who bowls?"),
+    };
+    format!("{who}<small>Over {over} of {of}</small>")
+}
+
+/// The bowlers, and the arm they bowl with, for the player to choose.
+pub fn bowlers(s: &Session) -> String {
+    let spell = &s.spell;
+    let card = s.innings.bowling_card();
+    let kinds = SHOWN.iter().enumerate().map(|(n, &k)| {
+        let on = if k == spell.bowler {
+            " class=\"on\""
+        } else {
+            ""
+        };
+        let so_far = card.iter().find(|b| b.style.name == ATTACK[k].name);
+        let so_far = so_far.map_or_else(String::new, |b| {
+            format!("<small>{}-{} ({})</small>", b.wickets, b.runs, b.overs())
+        });
+        format!(
+            "<button data-bowler=\"{k}\"{on}><b>{}</b> <kbd>{}</kbd><br>{}{so_far}</button>",
+            BOWLERS[k].1,
+            n + 1,
+            ABOUT[k]
+        )
+    });
+    let left = spell.action.arm == Hand::Left;
+    format!(
+        "<div class=\"bowlers\">{}</div><div class=\"row\"><span class=\"choices\">{}{}</span></div>",
+        kinds.collect::<String>(),
+        choice("arm", "right", "Right arm", !left, "R"),
+        choice("arm", "left", "Left arm", left, "L"),
+    )
+}
+
+/// What the player who bowls may choose for this ball: how it is held, and at
+/// the mark the side it comes from, and where it lands.
+pub fn ball_choices(s: &Session) -> String {
+    let spell = &s.spell;
+    let row = |name: &str, buttons: &str| {
+        format!("<div class=\"row\"><span class=\"label\">{name}</span>{buttons}</div>")
+    };
+    let grips = spell.style().grips.iter().enumerate();
+    let grips = grips.map(|(k, g)| {
+        let key = (k + 1).to_string();
+        choice("grip", &k.to_string(), g.name, k == spell.held(), &key)
+    });
+    let grips = row("Grip", &grips.collect::<String>());
+    if spell.stage != Stage::Mark {
+        return grips;
+    }
+    let around = spell.action.around;
+    let key = |on: bool| if on { "" } else { "S" };
+    let sides = choice("side", "over", "Over the wicket", !around, key(!around))
+        + &choice("side", "around", "Around", around, key(around));
+    let lands = spot_words(spell.style().kind, s.innings.hand(), spell.spot);
+    let back = if s.may_rebowl() {
+        "<i></i><button id=\"rebowl\"><span class=\"desktop-only\">Change bowler</span>\
+         <span class=\"touch-only\">‹ Bowler</span> <kbd>B</kbd></button>"
+    } else {
+        ""
+    };
+    format!(
+        "<p class=\"lands\"><b>{lands}</b> <span class=\"desktop-only\">Click the pitch to move it</span>\
+         <span class=\"touch-only\">Tap the pitch</span></p>{grips}{}\
+         <button id=\"run-in\" class=\"go desktop-only\">Run in <kbd>Space</kbd></button>",
+        row("From", &(sides + back))
+    )
+}
+
 /// Who is out and who comes in.
 pub fn next_title(s: &Session) -> String {
     let was = s.before.crease();
@@ -329,15 +407,18 @@ pub fn how_to(bowling: bool, level: Difficulty, batting: Batting) -> String {
         return rows(
             "desktop-only",
             &[
-                ["Aim", arrows],
+                ["Aim", &format!("Click the pitch, or {arrows}")],
                 ["Grip", "<kbd>1</kbd> to <kbd>4</kbd>"],
-                ["Run in", "<kbd>Space</kbd> or click, and again to let go"],
+                [
+                    "Bowl",
+                    "<kbd>Space</kbd> to run in, then again or click to let go",
+                ],
                 let_go,
             ],
         ) + &rows(
             "touch-only",
             &[
-                ["Aim", pads],
+                ["Aim", "Tap the pitch, or drag the spot"],
                 ["Grip", "Tap one"],
                 ["Bowl", "Tap <b>Run in</b>, then <b>Let go</b>"],
                 let_go,

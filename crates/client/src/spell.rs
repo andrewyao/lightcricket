@@ -4,7 +4,9 @@
 use glam::Vec2;
 
 use game::bot::Bot;
-use game::delivery::{ATTACK, Action, Delivery, Grip, LATEST, Release, Style, aims};
+use game::delivery::{
+    ATTACK, Action, Bowler, Delivery, Grip, LATEST, Length, Release, Style, aims,
+};
 use game::difficulty::Difficulty;
 use game::innings::Innings;
 use game::shift::Shift;
@@ -13,11 +15,20 @@ use game::stance::Hand;
 /// The bowlers to choose from, in the order of `ATTACK`: a word for the page
 /// and for what is saved, and the name shown.
 pub const BOWLERS: [(&str, &str); 5] = [
-    ("quick", "Quick"),
+    ("quick", "Fast"),
     ("swing", "Swing"),
     ("seam", "Seam"),
     ("off-spin", "Off spin"),
     ("leg-spin", "Leg spin"),
+];
+
+/// What each does with the ball, in a few words.
+pub const ABOUT: [&str; 5] = [
+    "Pace and bounce",
+    "Bends in the air",
+    "Moves off the pitch",
+    "Steady turn",
+    "The most turn",
 ];
 
 /// The order they are shown in: the quicks, then the spinners.
@@ -36,6 +47,10 @@ const RATE: f32 = 22.0;
 /// How far the bowler has got with a ball.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Stage {
+    /// Before an over, since then: the player picks who bowls it.
+    Choosing {
+        since: f64,
+    },
     /// Waiting at the end of the run-up, to be told to come in.
     Mark,
     RunUp,
@@ -112,7 +127,8 @@ impl Spell {
         self.shift = None;
     }
 
-    fn move_to(&mut self, spot: Vec2) {
+    /// Aims at `spot`, or as near it as the bowler may.
+    pub fn move_to(&mut self, spot: Vec2) {
         let (across, [full, short]) = aims(self.style().kind);
         let least = Vec2::new(-across, full);
         self.spot = spot.clamp(least, Vec2::new(across, short));
@@ -217,6 +233,19 @@ impl Spell {
     }
 }
 
+/// Where a ball meant for `spot` lands, in words, to a `hand`ed batter.
+pub fn spot_words(kind: Bowler, hand: Hand, spot: Vec2) -> String {
+    let off = -spot.x * hand.side();
+    let line = match off {
+        o if o > 0.3 => "outside off",
+        o if o > 0.06 => "off stump",
+        o if o >= -0.06 => "middle stump",
+        o if o >= -0.2 => "leg stump",
+        _ => "down the leg side",
+    };
+    format!("{}, {line}", Length::of(kind, spot.y).name())
+}
+
 /// How `late` a ball was let go, in words, where the level forgives `window`.
 pub fn timing_words(late: Option<f32>, window: f32) -> &'static str {
     match late {
@@ -226,5 +255,20 @@ pub fn timing_words(late: Option<f32>, window: f32) -> &'static str {
         Some(l) if l > window / 2.0 => "a little late",
         Some(l) if l < -window / 2.0 => "a little early",
         Some(_) => "on time",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_spot_is_named_for_the_batter_it_is_bowled_to() {
+        let words = |hand, x, z| spot_words(Bowler::Pace, hand, Vec2::new(x, z));
+        assert_eq!(words(Hand::Right, -0.2, 5.0), "Good length, off stump");
+        assert_eq!(words(Hand::Left, -0.2, 5.0), "Good length, leg stump");
+        assert_eq!(words(Hand::Right, 0.0, 1.0), "Yorker, middle stump");
+        assert_eq!(words(Hand::Left, 0.7, 10.5), "Bouncer, outside off");
+        assert_eq!(words(Hand::Right, 0.7, 8.0), "Short, down the leg side");
     }
 }

@@ -173,7 +173,15 @@
       #choose { position: fixed; left: 50%; bottom: calc(74px + var(--bottom)); transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; }
       #choose .row { margin: 4px 0; gap: 6px; }
       #choose .label { min-width: 72px; font-size: 13px; }
-      #choose i { width: 8px; }
+      #choose .lands { margin: 2px 0 6px; text-align: center; font-size: 13px; color: var(--muted); }
+      #choose .lands b { color: var(--gold); font-size: 17px; margin-right: 6px; }
+      #choose .go { margin: 6px 0 2px; }
+      /* On the pitch itself, as it is aimed at. */
+      body.aiming #stage { cursor: crosshair; }
+      #lengths { position: fixed; inset: 0; pointer-events: none; }
+      #lengths span { position: absolute; font-weight: 800; font-size: 15px; line-height: 1; color: #fff; text-shadow: 0 0 3px #000, 0 1px 4px rgba(0,0,0,0.8); white-space: nowrap; }
+      #lengths .length { transform: translate(6px, -50%); }
+      #lengths .line { transform: translate(-50%, 5px); font-size: 13px; }
       #aim { position: fixed; right: 14px; top: calc(80px + var(--top)); height: min(36vh, 280px); aspect-ratio: 5.1 / 12.7; pointer-events: none; opacity: 0.92; }
       #aim svg { display: block; width: 100%; height: 100%; }
       #aim .pitch { fill: #d8bf8d; stroke: #fff; stroke-width: 0.06; }
@@ -191,11 +199,11 @@
       /* On a phone less of the screen is the button, for the choices. */
       body.touch.bowling { --press: calc(max(15vh, 70px) + var(--bottom)); }
       body.touch.bowling #pad { height: var(--press); }
-      body.touch.bowling #nudges { bottom: calc(var(--press) + 8px); }
       @media (max-height: 480px) { body.touch #aim { right: auto; left: calc(128px + env(safe-area-inset-left, 0px)); top: 12px; height: 35vh; } }
       .label:empty { display: none; }
       @media (min-width: 601px) { .label:empty { display: inline; } }
-      body.touch #choose { bottom: calc(var(--press) + 60px); padding: 6px 10px; max-width: calc(100vw - 16px); }
+      body.touch #choose { bottom: calc(var(--press) + 8px); padding: 6px 10px; max-width: calc(100vw - 16px); }
+      @media (max-height: 480px) { body.touch #choose { left: auto; right: calc(52px + env(safe-area-inset-right, 0px)); transform: none; width: 236px; } }
       body.touch #choose .label { display: none; }
       body.touch #choose .row { justify-content: center; }
       body.touch #choose button { padding: 6px 9px; font-size: 14px; }
@@ -229,13 +237,19 @@
       select option { color: #111; background: #fff; }
       #menu:not(.two) .two-only, #menu.two .one-only { display: none !important; }
       /* To the foot, for the batters to be seen over them. */
-      #next-batter, #openers { top: auto; bottom: max(16px, var(--bottom)); transform: translateX(-50%); padding: 14px 18px; max-height: calc(100vh - 80px - var(--top) - max(16px, var(--bottom))); }
-      #next-batter h1, #openers h1 { font-size: 24px; margin-bottom: 8px; }
-      #next-batter h1 small { display: block; font-size: 14px; font-weight: 600; color: var(--muted); }
+      #next-batter, #openers, #who-bowls { top: auto; bottom: max(16px, var(--bottom)); transform: translateX(-50%); padding: 14px 18px; max-height: calc(100vh - 80px - var(--top) - max(16px, var(--bottom))); }
+      #next-batter h1, #openers h1, #who-bowls h1 { font-size: 24px; margin-bottom: 8px; }
+      #next-batter h1 small, #who-bowls h1 small { display: block; font-size: 14px; font-weight: 600; color: var(--muted); }
       #openers { width: min(690px, calc(100vw - 32px)); }
       #openers .label { min-width: 150px; }
       #openers .label b { color: var(--ink); font-size: 18px; margin-right: 4px; }
       #openers .row { gap: 8px 16px; }
+      #who-bowls { width: min(820px, calc(100vw - 32px)); }
+      .bowlers { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+      .bowlers button { padding: 8px 6px; font-size: 13px; }
+      .bowlers b { font-size: 16px; }
+      .bowlers small { display: block; color: var(--gold); font-size: 12px; font-weight: 700; }
+      @media (max-width: 600px) { .bowlers { grid-template-columns: repeat(6, 1fr); } .bowlers button { grid-column: span 2; } .bowlers button:nth-child(n + 4) { grid-column: span 3; } }
       .batters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
       .batters button { padding: 8px; font-size: 13px; }
       .batters b { font-size: 16px; }
@@ -412,6 +426,7 @@
       </div>
     </div>
     <div id="aim" class="hidden" role="img" aria-label="Where the ball is aimed"></div>
+    <div id="lengths" class="hidden" aria-hidden="true"></div>
     <div id="choose" class="panel hidden"></div>
     <div id="menu" class="card panel hidden">
       <h1>Light Cricket</h1>
@@ -523,6 +538,11 @@
       <h1 id="openers-title"></h1>
       <div id="opening"></div>
       <button id="open" class="go">Start batting <kbd>Space</kbd></button>
+    </div>
+    <div id="who-bowls" class="card panel hidden">
+      <h1 id="bowler-title"></h1>
+      <div id="bowlers"></div>
+      <button id="bowler" class="go">Continue <kbd>Space</kbd></button>
     </div>
     <div id="next-batter" class="card panel hidden">
       <h1 id="next-title"></h1>

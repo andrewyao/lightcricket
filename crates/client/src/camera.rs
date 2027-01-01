@@ -468,6 +468,54 @@ pub fn bowlers_fov(eye: Vec3, wide: f32, aspect: f32) -> f32 {
     near + (EYES_FOV - near) * smooth(wide)
 }
 
+/// Where the pitch is looked over from to pick a spot on it: high behind the
+/// bowler's stumps, over the umpire, and far enough back that a step across is
+/// as big in the picture as it can be.
+const OVER_THE_PITCH: Vec3 = Vec3::new(0.0, 9.0, 30.0);
+/// The top of what is seen from there: the batter's helmet.
+const BATTER_TOP: Vec3 = Vec3::new(0.0, 1.95, 1.2);
+/// Half the width of the pitch, and the share of the picture's that may fill.
+const HALF_PITCH: f32 = 1.6;
+const PITCH_FILLS: f32 = 0.94;
+
+/// The batter's end of the pitch from over the bowler's, down to `near` metres
+/// from the stumps, as big as goes in the `clear` part of the picture: shares
+/// of it from its top.
+pub fn over_the_pitch(near: f32, [top, bottom]: [f32; 2], aspect: f32) -> View {
+    let eye = OVER_THE_PITCH;
+    let below = |p: Vec3| (eye.y - p.y).atan2(eye.z - p.z);
+    let (far_down, near_down) = (below(BATTER_TOP), below(Vec3::new(0.0, 0.0, near)));
+    // Of half the picture, up from its middle.
+    let [top, bottom] = [top, bottom].map(|share| 1.0 - 2.0 * share);
+    let tall = (near_down - far_down).tan() / (top - bottom).max(0.1);
+    let away = (eye.z - near).hypot(eye.y);
+    let wide = HALF_PITCH / away / (PITCH_FILLS * aspect.max(1e-3));
+    let half = tall.max(wide);
+    let down = near_down + (bottom * half).atan();
+    let look = Vec3::new(0.0, -down.sin(), -down.cos());
+    lens(eye, eye + look, aspect, 2.0 * half.atan().to_degrees())
+}
+
+/// From `a` to `b`, `s` of the way.
+pub fn between(a: &View, b: &View, s: f32, aspect: f32) -> View {
+    let look = |v: &View| -v.view.row(2).truncate();
+    let fov = |v: &View| 2.0 * (1.0 / v.proj.y_axis.y).atan().to_degrees();
+    let eye = a.eye.lerp(b.eye, s);
+    let way = look(a).lerp(look(b), s);
+    lens(eye, eye + way, aspect, fov(a) + (fov(b) - fov(a)) * s)
+}
+
+/// The place on the ground, (x, z), that is at `at` in `view`, as shares of the
+/// picture from its top left, if it is not the sky.
+pub fn on_the_ground(view: &View, [x, y]: [f32; 2]) -> Option<Vec2> {
+    let near = Vec3::new(2.0 * x - 1.0, 1.0 - 2.0 * y, 1.0);
+    let way = view.view_proj().inverse().project_point3(near) - view.eye;
+    (way.y < -1e-6).then(|| {
+        let p = view.eye - way * (view.eye.y / way.y);
+        Vec2::new(p.x, p.z)
+    })
+}
+
 impl Shot {
     fn of(played: &Played) -> Shot {
         let from = played.bat.unwrap_or(0.0);
@@ -551,7 +599,7 @@ pub fn from_behind(hit: Option<(&Played, f32)>, ball: Vec3, still: bool, aspect:
     shot.turned(smooth(since / shot.takes()), ball, to, aspect)
 }
 
-fn smooth(x: f32) -> f32 {
+pub(crate) fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
@@ -589,6 +637,35 @@ pub fn words_over(view: &View, p: Vec3) -> ([f32; 2], bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spot_on_the_pitch_is_picked_where_it_is_seen() {
+        // A computer, and a phone held each way and a small one.
+        for (aspect, clear) in [
+            (1.6, [0.08, 0.72]),
+            (0.46, [0.15, 0.66]),
+            (0.56, [0.12, 0.6]),
+            (2.16, [0.18, 0.8]),
+        ] {
+            for near in [7.6, 11.6] {
+                let over = over_the_pitch(near, clear, aspect);
+                let seen = |p: Vec3| over.project(p, [1, 1]).expect("in front");
+                for x in [-0.8, -0.1, 0.0, 0.8] {
+                    for z in [0.6, 3.0, near - 0.6] {
+                        let at = seen(Vec3::new(x, 0.0, z));
+                        assert!(at[0] > 0.0 && at[0] < 1.0, "{at:?}");
+                        assert!(at[1] > clear[0] && at[1] < clear[1], "{at:?}");
+                        let spot = on_the_ground(&over, at).expect("the ground");
+                        assert!(spot.distance(Vec2::new(x, z)) < 0.01, "{spot}");
+                    }
+                }
+                // The batter is all in it, and off is to the left of a bowler.
+                assert!(seen(BATTER_TOP)[1] >= clear[0] - 0.01);
+                assert!(seen(Vec3::NEG_X)[0] < seen(Vec3::X)[0]);
+                assert!(on_the_ground(&over, [0.5, -3.0]).is_none(), "the sky");
+            }
+        }
+    }
 
     #[test]
     fn an_edge_crossing_behind_stays_over_one_shoulder() {

@@ -4,17 +4,18 @@ use glam::{Mat4, Vec2, Vec3};
 use lightrender::figure::{self, Figure, Joint};
 use lightrender::{Grade, Instance, Placed, SceneDraw, Veil, View};
 
-use game::delivery::Delivery;
+use game::delivery::{Delivery, Length, aims};
 use game::fielding::Role;
 use game::ground::STUMP_HEIGHT;
 use game::play::Played;
 use game::running::End;
 use game::shot::{self, Shot, Stroke};
-use game::stance::Stance;
+use game::stance::{Hand, Stance};
 
 use crate::camera::{self, Angle, Eyes, Focus};
 use crate::crowd;
 use crate::kit::{BatPose, ball, bat, wicket};
+use crate::map;
 use crate::nation::Sides;
 use crate::people::{self, Look};
 use crate::session::{Person, Phase, Session};
@@ -207,12 +208,13 @@ fn bowler_watches(m: &Moment) -> (Vec3, Focus) {
 }
 
 /// A ball the player bowls, from their own eyes if `within` or from over
-/// their shoulder, with the `spot` it is meant for marked on the pitch.
+/// their shoulder, with the `spot` it is meant for marked on the pitch, if they
+/// have come to that.
 pub fn from_the_bowler(
     eyes: &mut Eyes,
     ground: &[Instance],
     m: &Moment,
-    spot: Vec2,
+    spot: Option<Vec2>,
     within: bool,
     [dt, aspect, seconds]: [f32; 3],
 ) -> (View, Scene) {
@@ -243,9 +245,11 @@ pub fn from_the_bowler(
     };
     eyes.follow_from_the_far_end(eye, at, focus, dt);
     let fov = camera::bowlers_fov(eye, since / WIDENS, aspect);
-    s.veils.extend(marked(spot, SPOT, 0.3));
-    if m.t < 0.0 {
-        s.veils.extend(pin(spot, SPOT));
+    if let Some(spot) = spot {
+        s.veils.extend(marked(spot, SPOT, 0.3));
+        if m.t < 0.0 {
+            s.veils.extend(pin(spot, SPOT));
+        }
     }
     if let Some(&(t, at)) = m.delivery.flight.bounces.first()
         && m.t > t
@@ -261,6 +265,71 @@ const WIDENS: f32 = 0.5;
 /// where it did.
 const SPOT: [f32; 3] = [1.0, 0.72, 0.1];
 const LANDED: [f32; 3] = [0.85, 0.06, 0.03];
+
+/// How far past where a ball may be aimed the picture of the pitch goes.
+const PAST_THE_AIMS: f32 = 0.6;
+/// Half the width of the stumps.
+const STUMPS: f32 = 0.115;
+
+/// What a ball that lands on each length is painted, as on the plan of them.
+fn paint(length: Length) -> [f32; 3] {
+    match length {
+        Length::FullToss | Length::Full => [0.93, 0.6, 0.12],
+        Length::Yorker => [0.84, 0.24, 0.16],
+        Length::Good => [0.12, 0.6, 0.26],
+        Length::Short => [0.14, 0.4, 0.8],
+        Length::Bouncer => [0.5, 0.24, 0.72],
+    }
+}
+
+/// Where `d` may be aimed, painted on the pitch by its lengths, `strong` 0 to
+/// 1, with the line of the stumps lighter down the middle.
+fn lengths(d: &Delivery, strong: f32) -> Vec<Veil> {
+    let (across, [full, short]) = aims(d.bowler);
+    let mut out = Vec::new();
+    let mut flat = |[left, right]: [f32; 2], [far, near]: [f32; 2], color: [f32; 3], a: f32| {
+        let at = |x: f32, z: f32| Vec3::new(x, 0.02, z);
+        let [r, g, b] = color;
+        for corners in [
+            [at(left, far), at(left, near), at(right, near)],
+            [at(left, far), at(right, near), at(right, far)],
+        ] {
+            out.push(Veil {
+                corners,
+                color: [r, g, b, a * strong],
+            });
+        }
+    };
+    for (length, from, to) in map::lengths(d.bowler, short) {
+        let down = [from.max(full), to];
+        if down[0] < to {
+            flat([-across, across], down, paint(length), 0.42);
+            // A line between one length and the next.
+            flat([-across, across], [to - 0.05, to], [1.0; 3], 0.8);
+        }
+    }
+    flat([-STUMPS, STUMPS], [full, short], [1.0; 3], 0.22);
+    out
+}
+
+/// The words on the pitch as it is aimed at, and where each goes: the lengths
+/// down its right, and which side is which at its foot.
+pub fn lengths_named(d: &Delivery, hand: Hand) -> Vec<(&'static str, &'static str, Vec3)> {
+    let (across, [full, short]) = aims(d.bowler);
+    let named = map::lengths(d.bowler, short).into_iter();
+    let named = named.filter(|&(_, from, to)| to - from.max(full) > 0.5);
+    let mut out: Vec<_> = named
+        .map(|(length, from, to)| {
+            let at = Vec3::new(across + 0.06, 0.0, (from.max(full) + to) / 2.0);
+            ("length", map::short_name(length), at)
+        })
+        .collect();
+    let off = -hand.side() * across * 0.62;
+    let foot = |x: f32| Vec3::new(x, 0.0, short);
+    out.push(("line", "Off", foot(off)));
+    out.push(("line", "Leg", foot(-off)));
+    out
+}
 
 /// A pin over `spot`, for it to be seen from the far end of a run-up.
 fn pin(spot: Vec2, [r, g, b]: [f32; 3]) -> [Veil; 2] {
@@ -660,10 +729,21 @@ pub fn build(
                 return (view, scene(ground, &outside, seconds));
             }
             if session.bowling() {
-                let spot = session.spell.mark;
+                let spot = (!session.choosing()).then_some(session.spell.mark);
                 let within = session.person == Person::First;
                 let how = [dt, aspect, seconds];
-                return from_the_bowler(&mut session.eyes, ground, &outside, spot, within, how);
+                let eyes = &mut session.eyes;
+                let (view, mut s) = from_the_bowler(eyes, ground, &outside, spot, within, how);
+                let up = session.looks_over(t);
+                if up == 0.0 {
+                    return (view, s);
+                }
+                let (_, [_, short]) = aims(delivery.bowler);
+                let near = short + PAST_THE_AIMS;
+                let over = camera::over_the_pitch(near, session.clear, aspect);
+                // Under the spot, which is marked already.
+                s.veils.splice(0..0, lengths(&delivery, up));
+                return (camera::between(&view, &over, up, aspect), s);
             }
             if session.person == Person::Third {
                 return (

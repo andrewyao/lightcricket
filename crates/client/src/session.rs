@@ -95,6 +95,10 @@ pub enum Input {
     Batter(Batter),
     /// How the ball is held, of the bowler's grips.
     Grip(usize),
+    /// Where on the pitch a ball the player bowls is meant to land, (x, z).
+    Aim(Vec2),
+    /// Goes back to who bowls, before the first ball of the over.
+    Rebowl,
     /// Come in to bowl, then let go of the ball.
     Bowl,
 }
@@ -269,6 +273,8 @@ const PAUSE: f64 = 1.5;
 const SETS_OFF: f32 = 0.3;
 /// Seconds before the ball is away that a fielder changing places must be there.
 const IN_PLACE: f32 = 0.5;
+/// Seconds the view takes to come down from over the pitch, as they set off.
+const COMES_DOWN: f32 = 0.9;
 /// Seconds before a press takes a card as it stands: one meant for what came
 /// before it is not.
 const WALKS_OUT: f64 = 0.5;
@@ -361,6 +367,9 @@ pub struct Session {
     pub touch: bool,
     /// Whether the player asks their device for less motion.
     pub still: bool,
+    /// How much of the picture is clear for the pitch to be aimed at in, from
+    /// its top down: what the page lays over it is above and below that.
+    pub clear: [f32; 2],
     /// Whether the player bats with a finger or the mouse, not the keys.
     pub by_hand: bool,
     /// What holds the bat up, until a shot is played from there.
@@ -426,6 +435,7 @@ impl Session {
             person: Person::default(),
             touch: false,
             still: false,
+            clear: [0.15, 0.7],
             backlift: Backlift::Timed,
             by_hand: true,
             word: 0.0,
@@ -693,6 +703,9 @@ impl Session {
             *since = f64::NEG_INFINITY;
             self.input(Input::Go, now);
         }
+        if self.choosing() {
+            self.spell.stage = Stage::Mark;
+        }
     }
 
     /// Whether the player bowls, to a batter of the computer's.
@@ -705,9 +718,27 @@ impl Session {
         self.bowling() && self.phase == Phase::Ball && self.spell.stage == Stage::Mark
     }
 
-    /// Whether the player may choose who bowls the coming over.
+    /// Whether the player is choosing who bowls the coming over.
     pub fn choosing(&self) -> bool {
+        self.bowling()
+            && self.phase == Phase::Ball
+            && matches!(self.spell.stage, Stage::Choosing { .. })
+    }
+
+    /// Whether they may still go back to that.
+    pub fn may_rebowl(&self) -> bool {
         self.at_the_mark() && self.innings.new_over()
+    }
+
+    /// How far up over the pitch the view is at `t`, for the player to pick a
+    /// spot on it: 1 at the mark, and down to 0 as the bowler comes in.
+    pub fn looks_over(&self, t: f32) -> f32 {
+        let (_, run) = run_up(self.delivery.bowler);
+        match self.spell.stage {
+            Stage::Mark => 1.0,
+            Stage::RunUp if !self.still => 1.0 - camera::smooth((t + run + SETS_OFF) / COMES_DOWN),
+            _ => 0.0,
+        }
     }
 
     /// Sends the field across for the choices as they are now.
@@ -718,7 +749,6 @@ impl Session {
 
     /// Has the bowler wait at `now`, as the choices stand.
     fn wait(&mut self, now: f64) {
-        self.spell.stage = Stage::Mark;
         self.delivery = self.spell.stand_in(&self.innings, self.difficulty);
         self.hold_off(now);
     }
@@ -855,6 +885,11 @@ impl Session {
         self.before = self.innings.clone();
         if self.bowling() {
             self.spell.next_field(&self.innings);
+            self.spell.stage = if self.innings.new_over() {
+                Stage::Choosing { since: now }
+            } else {
+                Stage::Mark
+            };
             self.wait(now);
         } else {
             self.delivery = self.innings.bowl();
@@ -1062,10 +1097,23 @@ impl Session {
     /// The same, for a ball the player bowls.
     fn bowl_input(&mut self, input: Input, now: f64) {
         let t = self.ball_time(now);
-        let let_go = matches!(self.spell.stage, Stage::LetGo(_));
+        let may_aim = matches!(self.spell.stage, Stage::Mark | Stage::RunUp);
         match input {
-            Input::Nudge(left, up) if !let_go => self.spell.aim(-left, up),
-            Input::Grip(k) if !let_go => {
+            Input::Go | Input::Bowl if self.choosing() => {
+                if let Stage::Choosing { since } = self.spell.stage
+                    && now - since >= WALKS_OUT
+                {
+                    self.spell.stage = Stage::Mark;
+                }
+            }
+            Input::Rebowl if self.may_rebowl() => {
+                self.spell.stage = Stage::Choosing {
+                    since: f64::NEG_INFINITY,
+                };
+            }
+            Input::Aim(spot) if self.at_the_mark() => self.spell.move_to(spot),
+            Input::Nudge(left, up) if may_aim => self.spell.aim(-left, up),
+            Input::Grip(k) if may_aim => {
                 self.spell.hold(k);
                 if self.at_the_mark() {
                     self.change_field(now);
@@ -1302,7 +1350,7 @@ impl Session {
 
     /// Moves the game on to `now`, and says what was heard since.
     pub fn tick(&mut self, now: f64) -> Vec<Sound> {
-        if self.at_the_mark() {
+        if self.at_the_mark() || self.choosing() {
             self.hold_off(now);
         }
         let t = self.ball_time(now);
@@ -1316,7 +1364,7 @@ impl Session {
                     if !matches!(self.spell.stage, Stage::LetGo(_)) {
                         self.spell.stand(&mut self.delivery);
                     }
-                    if self.spell.stage == Stage::Mark {
+                    if matches!(self.spell.stage, Stage::Mark | Stage::Choosing { .. }) {
                         return Vec::new();
                     }
                     if self.spell.ran_on(t) {
@@ -2942,6 +2990,7 @@ mod tests {
                 s.input(Input::Go, now);
             }
             played = s.played.clone().or(played);
+            s.past_the_cards(now);
         }
         (played.expect("it was bowled"), now)
     }
@@ -3084,7 +3133,7 @@ mod tests {
                             assert_eq!(back.innings.status(), Status::Batting);
                             assert_eq!(back.stance.hand, back.innings.hand());
                             if back.bowling() {
-                                assert!(back.at_the_mark());
+                                assert!(back.at_the_mark() || back.choosing());
                                 assert_eq!(back.spell.style().name, back.innings.style().name);
                             }
                         }
@@ -3200,13 +3249,19 @@ mod tests {
         let mut s = spell(5, &[Input::Bowler(4)]);
         assert_eq!(s.delivery.style.name, "Leg-spinner");
         s.input(Input::Bowler(1), 1.0);
+        assert_eq!(s.delivery.style.name, "Leg-spinner", "not from the mark");
+        s.input(Input::Rebowl, 1.0);
+        assert!(s.choosing());
+        s.input(Input::Bowler(1), 1.0);
         s.input(Input::Arm(Hand::Left), 1.0);
         assert_eq!(s.delivery.style.name, "Swing bowler");
         assert_eq!(s.delivery.action.arm, Hand::Left);
+        s.input(Input::Go, 1.0);
         let (p, mut now) = bowl(&mut s, 1.0, None);
         assert_eq!(p.delivery.action.arm, Hand::Left);
         // One has been bowled, though it does not count.
-        assert!(!s.choosing());
+        s.input(Input::Rebowl, now);
+        assert!(!s.choosing() && !s.may_rebowl());
         s.input(Input::Bowler(0), now);
         s.input(Input::Arm(Hand::Right), now);
         s.input(Input::Around(true), now);
@@ -3218,9 +3273,60 @@ mod tests {
             s.innings.wickets = 0;
             s.innings.runs = 0;
         }
-        assert!(s.choosing());
+        s.input(Input::Rebowl, now);
         s.input(Input::Bowler(3), now);
         assert_eq!(s.delivery.style.name, "Off-spinner");
+    }
+
+    #[test]
+    fn who_bowls_is_chosen_first_and_on_its_own() {
+        let mut s = Session::new(5);
+        s.input(Input::Play(Play::Bowl), 0.0);
+        s.input(Input::Go, 0.0);
+        assert!(s.choosing());
+        // The press that got here goes no further.
+        s.input(Input::Go, 0.1);
+        assert!(s.choosing());
+        // Nothing of how it is bowled is asked yet.
+        let was = s.clone();
+        for i in [
+            Input::Grip(1),
+            Input::Nudge(1, 1),
+            Input::Aim(Vec2::new(0.3, 2.0)),
+            Input::Around(true),
+        ] {
+            s.input(i, 1.0);
+        }
+        assert_eq!((s.spell.held(), s.spell.spot), (0, was.spell.spot));
+        assert!(!s.spell.action.around && s.played.is_none());
+        s.input(Input::Bowler(4), 1.0);
+        s.input(Input::Arm(Hand::Left), 1.0);
+        s.tick(60.0);
+        assert!(s.choosing(), "it waits as long as it takes");
+        s.input(Input::Go, 60.0);
+        assert!(s.at_the_mark());
+        assert_eq!(s.delivery.style.name, "Leg-spinner");
+        assert_eq!(s.delivery.action.arm, Hand::Left);
+    }
+
+    #[test]
+    fn a_spot_is_aimed_at_where_it_is_picked_until_the_bowler_comes_in() {
+        let mut s = spell(3, &[]);
+        let spot = Vec2::new(0.25, 7.4);
+        s.input(Input::Aim(spot), 1.0);
+        assert_eq!(s.spell.spot, spot);
+        assert_eq!(s.looks_over(s.ball_time(1.0)), 1.0);
+        // Off to the side is the nearest it may be.
+        s.input(Input::Aim(Vec2::new(-2.0, -1.0)), 1.0);
+        assert_eq!(s.spell.spot, Vec2::new(-0.8, 0.6));
+        s.input(Input::Aim(spot), 1.0);
+        s.input(Input::Bowl, 1.0);
+        s.input(Input::Aim(Vec2::ZERO), 1.1);
+        assert_eq!(s.spell.spot, spot);
+        // The view starts from over the pitch, and is down well before the
+        // ball is to be let go.
+        assert!(s.looks_over(s.ball_time(1.02)) > 0.95);
+        assert_eq!(s.looks_over(-GREEN - 0.5), 0.0);
     }
 
     /// Plays a whole match, batting by leaving or hitting every ball and
