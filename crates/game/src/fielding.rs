@@ -1,6 +1,8 @@
 //! The field: who stands where, who catches it, and who stops it.
 
-use glam::{Vec2, Vec3};
+use std::f32::consts::{PI, TAU};
+
+use glam::{FloatExt, Vec2, Vec3};
 
 use crate::ball::Flight;
 use crate::delivery::{Action, Bowler, Grip};
@@ -498,25 +500,101 @@ fn keep_in(field: &mut [Fielder; 11], most: usize) {
     }
 }
 
-/// How near one another two fielders are set, in metres, at least.
+/// How near one another two in the ring are set, in metres, at least.
 const APART: f32 = 15.0;
+/// How far round from one another, in radians as the striker sees them, any two
+/// are set at least, so that nobody stands behind another, and two in the deep,
+/// who have the whole of the rope to guard.
+const ROUND_APART: f32 = 0.45;
+const DEEP_APART: f32 = 0.8;
 
-/// Moves apart any of the fielders who would stand together.
-fn spread(field: &mut [Fielder; 11]) {
-    for _ in 0..6 {
-        for a in 0..field.len() {
-            for b in a + 1..field.len() {
-                if field[a].role != Role::Field || field[b].role != Role::Field {
-                    continue;
-                }
-                let gap = field[b].at - field[a].at;
-                let short = APART - gap.length();
-                if short > 0.0 {
-                    let by = gap.normalize_or(Vec2::X) * short * 0.5;
-                    field[a].at -= by;
-                    field[b].at += by;
-                }
+/// How far the ring is from the striker, `angle` from straight.
+pub(crate) fn ring_along(angle: f32) -> f32 {
+    let (across, down) = (angle.sin().abs(), angle.cos());
+    // Round the striker behind, straight along the sides, round the far end.
+    if down <= 0.0 {
+        ground::RING
+    } else if ground::RING * down <= PITCH * across {
+        ground::RING / across
+    } else {
+        PITCH * down + (ground::RING.powi(2) - (PITCH * across).powi(2)).sqrt()
+    }
+}
+
+/// How near the line of the ring a fielder comes, either side of it, in metres.
+const BY_THE_RING: f32 = 0.01;
+
+/// How far out `at` is: up to 1 at the ring, and on to 2 as near the rope as a
+/// fielder is set.
+fn reach(at: Vec2) -> f32 {
+    let (angle, depth) = (round(at), at.length());
+    let ring = ring_along(angle);
+    if outside(at) {
+        let rope = rope_along(angle) - OFF_THE_ROPE;
+        1.0 + ((depth - ring - BY_THE_RING) / (rope - ring)).max(1e-4)
+    } else {
+        (depth / (ring - BY_THE_RING)).min(1.0)
+    }
+}
+
+/// The place `angle` from straight that is `reach` out.
+fn placed(angle: f32, reach: f32) -> Vec2 {
+    let ring = ring_along(angle);
+    let depth = if reach <= 1.0 {
+        reach * (ring - BY_THE_RING)
+    } else {
+        let rope = rope_along(angle) - OFF_THE_ROPE;
+        ring + BY_THE_RING + (rope - ring) * (reach - 1.0)
+    };
+    along(angle, depth)
+}
+
+/// The place `share` of the way from `a` to `b`, going round the striker. It is
+/// outside the ring only if one of them is.
+pub(crate) fn part(a: Vec2, b: Vec2, share: f32) -> Vec2 {
+    if share >= 1.0 || a == b {
+        return b;
+    }
+    let angle = round(a) + wrap(round(b) - round(a)) * share;
+    placed(angle, reach(a).lerp(reach(b), share))
+}
+
+/// Moves any of the fielders who would stand together, or one behind another,
+/// apart round the striker, in the same order as in `plan`. None of them goes
+/// into or out of the ring.
+fn spread(field: &mut [Fielder; 11], plan: &Plan) {
+    let first = plan.0.map(|f| round(f.at));
+    let mut sets: Vec<usize> = (0..field.len())
+        .filter(|&k| field[k].role == Role::Field)
+        .collect();
+    sets.sort_by(|&a, &b| first[a].total_cmp(&first[b]));
+    let mut angles = first;
+    for &k in &sets {
+        angles[k] += wrap(round(field[k].at) - first[k]);
+    }
+    let was = angles;
+    for _ in 0..40 {
+        for (n, &a) in sets.iter().enumerate() {
+            for &b in &sets[n + 1..] {
+                let least = match (outside(field[a].at), outside(field[b].at)) {
+                    (true, true) => DEEP_APART,
+                    (false, false) => {
+                        let depth = 0.5 * (ring_along(angles[a]) + ring_along(angles[b]));
+                        ROUND_APART.max(APART / depth)
+                    }
+                    _ => ROUND_APART,
+                };
+                // From the one to the other, and on round to the one again.
+                let gap = angles[b] - angles[a];
+                let by = (least - gap).max(0.0) - (least + gap - TAU).max(0.0);
+                angles[a] -= by / 2.0;
+                angles[b] += by / 2.0;
             }
+        }
+    }
+    for &k in &sets {
+        if angles[k] != was[k] {
+            field[k].at = placed(wrap(angles[k]), reach(field[k].at));
         }
     }
 }
@@ -608,22 +686,25 @@ pub fn set(
         let turn = (pull / (PRIOR + heat)).clamp(-MOST_ROUND, MOST_ROUND);
         let angle = round + turn;
         let out_to = rope_along(angle) - 6.0;
-        let depth = f.at.length();
+        let at = placed(angle, reach(f.at));
+        let depth = at.length();
         let depth = depth + (out_to - depth).max(0.0) * fours / (fours + BACK_HALF);
         f.at = Vec2::new(angle.sin(), angle.cos()) * depth;
     }
-    // Brought in, one may be on top of another.
-    for _ in 0..3 {
-        spread(&mut out);
-        keep_in(&mut out, most);
-    }
+    keep_in(&mut out, most);
+    spread(&mut out, plan);
     if let Some(was) = was {
+        // All by the same share of their way, which keeps them apart.
+        let most_far = (out.iter().zip(was))
+            .map(|(f, w)| f.at.distance(mirror(w.at)))
+            .fold(STEP, f32::max);
+        let share = STEP / most_far;
         for (f, w) in out.iter_mut().zip(was) {
             f.from = mirror(w.at);
-            f.at = f.from + (f.at - f.from).clamp_length_max(STEP);
+            if f.role == Role::Field {
+                f.at = part(f.from, f.at, share);
+            }
         }
-        // Part of the way there, two may be passing.
-        spread(&mut out);
         keep_in(&mut out, most);
     }
     for f in &mut out {
@@ -636,9 +717,19 @@ pub fn set(
     out
 }
 
+/// How far round from straight down the ground `at` is, as the striker sees it.
+pub(crate) fn round(at: Vec2) -> f32 {
+    at.x.atan2(at.y)
+}
+
+/// The place `depth` from the striker, `angle` from straight.
+pub(crate) fn along(angle: f32, depth: f32) -> Vec2 {
+    Vec2::new(angle.sin(), angle.cos()) * depth
+}
+
 /// `a` turned into -π..π.
-fn wrap(a: f32) -> f32 {
-    (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+pub(crate) fn wrap(a: f32) -> f32 {
+    (a + PI).rem_euclid(TAU) - PI
 }
 
 /// How far the rope is from the striker, `angle` from straight.
@@ -1027,6 +1118,20 @@ mod tests {
                         assert!(apart > least, "{} and {}: {apart}", a.name, b.name);
                     }
                 }
+                // Nobody is behind another, nor two together on the rope once
+                // they have got to where they are going.
+                let there = set(&plan, Hand::Right, powerplay, &wagon[..n], None);
+                for (field, least) in [(now, [0.35; 2]), (there, [ROUND_APART, DEEP_APART])] {
+                    let sets = field.iter().filter(|f| f.role == Role::Field);
+                    let sets: Vec<&Fielder> = sets.collect();
+                    for (k, a) in sets.iter().enumerate() {
+                        for b in &sets[k + 1..] {
+                            let apart = wrap(round(a) - round(b)).abs();
+                            let least = least[usize::from(outside(a.at) && outside(b.at))];
+                            assert!(apart > least - 0.02, "{} and {}: {apart}", a.name, b.name);
+                        }
+                    }
+                }
                 was = Some(now);
             }
         }
@@ -1061,17 +1166,17 @@ mod tests {
         let plan = Plan::usual(Bowler::Pace, false);
         let base = set(&plan, Hand::Right, false, &[], None);
         let fours = [Scored {
-            angle: -0.85,
+            angle: 0.3,
             runs: 4,
         }; 6];
         let moved = set(&plan, Hand::Right, false, &fours, None);
         let deepest = |field: &[Fielder; 11]| {
             field
                 .iter()
-                .filter(|f| f.role == Role::Field && wrap(round(f) + 0.85).abs() < 0.5)
+                .filter(|f| f.role == Role::Field && wrap(round(f) - 0.3).abs() < 0.5)
                 .map(|f| f.at.length())
-                .sum::<f32>()
+                .fold(0.0, f32::max)
         };
-        assert!(deepest(&moved) > deepest(&base) + 8.0);
+        assert!(deepest(&moved) > deepest(&base) + 12.0);
     }
 }

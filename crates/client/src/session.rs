@@ -3549,7 +3549,8 @@ mod tests {
             was = s.delivery.field;
         }
         assert_eq!(in_place(&s), 11, "with time they all are");
-        // Bowled at once, those far off stop short, and that is the field.
+        // Bowled at once, they all stop part of the way, and that is the field.
+        let first = hurried.delivery.field;
         hurried.input(Input::Bowl, 1.0);
         let green = hurried.release - f64::from(GREEN);
         // It is too late for another grip to move anyone.
@@ -3563,7 +3564,9 @@ mod tests {
             assert_eq!(changed.delivery.field, hurried.delivery.field);
         }
         let seen = hurried.delivery.field;
-        assert!((3..11).contains(&in_place(&hurried)));
+        assert!(in_place(&hurried) < 11);
+        let moved = |(f, w): (&Fielder, &Fielder)| f.at.distance(w.at) > 2.0;
+        assert!(seen.iter().zip(&first).any(moved));
         assert!(seen.iter().all(|f| f.going == Vec2::ZERO));
         hurried.input(Input::Bowl, green);
         let played = hurried.played.as_ref().expect("bowled").delivery.field;

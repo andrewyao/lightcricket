@@ -2,24 +2,35 @@
 
 use glam::Vec2;
 
-use crate::fielding::{Fielder, Role, outside, place_name};
+use crate::fielding::{Fielder, Role, along, outside, part, place_name, ring_along, round};
 use crate::stance::Hand;
 
-/// How fast they jog, in m/s, and how hard they set off and pull up, in m/s².
-pub const JOG: f32 = 5.0;
+/// How fast the one with the furthest to go jogs, in m/s, and how hard they set
+/// off and pull up, in m/s².
+pub const JOG: f32 = 6.5;
 const SETS_OFF: f32 = 8.0;
 const PULLS_UP: f32 = 4.0;
 /// Seconds in a step.
 const STEP: f32 = 1.0 / 60.0;
 
-/// A field on its way to another. Never more of them are outside the ring than
-/// may be: one going out waits at it until another is in.
+/// A field on its way to another: all of them go round the striker in the same
+/// order, each the same share of their way at once, so that wherever they stop
+/// they are as spread as the two fields are. Never more of them are outside the
+/// ring than may be: one going out waits at it until another is in.
 #[derive(Clone, Debug)]
 pub struct Shift {
     now: [Fielder; 11],
     to: [Fielder; 11],
     /// The most who may be outside the ring.
     most: usize,
+    /// How fast the one with the furthest to go is jogging.
+    pace: f32,
+}
+
+/// How far it is from `a` to `b` round the striker, by the first of the way.
+fn way(a: Vec2, b: Vec2) -> f32 {
+    const FIRST: f32 = 0.02;
+    part(a, b, FIRST).distance(a) / FIRST
 }
 
 impl Shift {
@@ -29,33 +40,37 @@ impl Shift {
             now: field,
             to: field,
             most,
+            pace: 0.0,
         }
     }
 
-    /// Sends them to `field`, each to the place that has them all run least.
-    /// The keeper and the bowler are there at once.
+    /// Sends them to `field`, keeping their order round the striker, each to the
+    /// place that has them all run least. The keeper and the bowler are there at
+    /// once.
     pub fn send(&mut self, field: [Fielder; 11]) {
         self.to = field;
+        let moves = |f: &Fielder| !matches!(f.role, Role::Keeper | Role::Bowler);
         for (now, to) in self.now.iter_mut().zip(&field) {
-            if matches!(to.role, Role::Keeper | Role::Bowler) {
+            if !moves(to) {
                 *now = *to;
             }
         }
-        let far = |a: &Fielder, b: &Fielder| a.at.distance_squared(b.at);
-        let mut swapped = true;
-        while swapped {
-            swapped = false;
-            for a in 1..10 {
-                for b in a + 1..10 {
-                    let [now, to] = [&self.now, &self.to];
-                    let kept = far(&now[a], &to[a]) + far(&now[b], &to[b]);
-                    let crossed = far(&now[a], &to[b]) + far(&now[b], &to[a]);
-                    if crossed < kept - 0.01 {
-                        self.to.swap(a, b);
-                        swapped = true;
-                    }
-                }
-            }
+        let in_order = |of: &[Fielder; 11]| {
+            let mut who: Vec<usize> = (0..of.len()).filter(|&k| moves(&field[k])).collect();
+            who.sort_by(|&a, &b| round(of[a].at).total_cmp(&round(of[b].at)));
+            who
+        };
+        let (who, places) = (in_order(&self.now), in_order(&field));
+        let n = who.len();
+        let pairs = |by: usize| (0..n).map(move |k| (k, (k + by) % n));
+        let cost = |by: usize| -> f32 {
+            pairs(by)
+                .map(|(k, p)| way(self.now[who[k]].at, field[places[p]].at).powi(2))
+                .sum()
+        };
+        let best = (0..n).min_by(|&a, &b| cost(a).total_cmp(&cost(b)));
+        for (k, p) in pairs(best.unwrap_or(0)) {
+            self.to[who[k]] = field[places[p]];
         }
     }
 
@@ -68,33 +83,52 @@ impl Shift {
 
     fn step(&mut self, dt: f32) {
         let mut out = self.now.iter().filter(|f| outside(f.at)).count();
+        // The rest don't slow down for one who is waiting to go out.
+        let full = out >= self.most;
+        let waits =
+            |f: &Fielder, to: &Fielder| full && !outside(f.at) && outside(part(f.at, to.at, 0.02));
+        let most_far = (self.now.iter().zip(&self.to))
+            .filter(|(f, to)| !waits(f, to))
+            .map(|(f, to)| way(f.at, to.at))
+            .fold(0.0, f32::max);
+        self.pace = (self.pace + SETS_OFF * dt)
+            .min(JOG)
+            .min((2.0 * PULLS_UP * most_far).sqrt());
+        let share = if most_far <= (self.pace * dt).max(0.01) {
+            1.0
+        } else {
+            self.pace * dt / most_far
+        };
         for (f, to) in self.now.iter_mut().zip(&self.to) {
-            let way = to.at - f.at;
-            let far = way.length();
-            if far == 0.0 {
-                f.going = Vec2::ZERO;
-                continue;
-            }
-            let pace = JOG.min((2.0 * PULLS_UP * far).sqrt());
-            let wants = way / far * pace;
-            f.going += (wants - f.going).clamp_length_max(SETS_OFF * dt);
-            let by = f.going * dt;
-            let next = if far <= by.length().max(0.01) {
-                to.at
+            let far = way(f.at, to.at);
+            let most = self.pace * dt;
+            let share = if far > 0.01 {
+                share.min(most / far)
             } else {
-                f.at + by
+                1.0
             };
+            let mut next = part(f.at, to.at, share);
+            let by = f.at.distance(next);
+            if by > most.max(0.01) {
+                next = part(f.at, to.at, share * most / by);
+            }
             match (outside(f.at), outside(next)) {
-                (false, true) if out >= self.most => {
-                    f.going = Vec2::ZERO;
-                    continue;
-                }
+                (false, true) if out >= self.most => next = held(next),
                 (false, true) => out += 1,
                 (true, false) => out -= 1,
                 _ => {}
             }
+            f.going = (next - f.at) / dt;
             f.gone += f.at.distance(next);
             f.at = next;
+        }
+        if share >= 1.0 {
+            self.pace = 0.0;
+            for (f, to) in self.now.iter_mut().zip(&self.to) {
+                if f.at == to.at {
+                    f.going = Vec2::ZERO;
+                }
+            }
         }
     }
 
@@ -102,34 +136,62 @@ impl Shift {
         (self.now.iter().zip(&self.to)).all(|(f, to)| f.at == to.at && f.going == Vec2::ZERO)
     }
 
-    /// Has only those who can be there in `secs` go on. The rest pull up where
-    /// they are.
+    /// Has them all stop as far on their way as they can be in `secs`.
     pub fn settle(&mut self, secs: f32) {
-        let mut stopping = [false; 11];
         // They must have stopped, too.
         let secs = (secs - 2.0 * STEP).max(0.0);
-        loop {
-            let mut then = self.clone();
+        let there = |s: &Shift| {
+            let mut then = s.clone();
             then.tick(secs);
-            let mut all = true;
-            for (k, stops) in stopping.iter_mut().enumerate() {
-                let f = &mut self.now[k];
-                if then.now[k].at == self.to[k].at {
-                    continue;
-                }
-                all = false;
-                if *stops {
-                    // No room to pull up in.
-                    f.going = Vec2::ZERO;
-                }
-                self.to[k].at = f.at + f.going * f.going.length() / (2.0 * PULLS_UP);
-                self.to[k].role = Role::Field;
-                *stops = true;
-            }
-            if all {
-                return;
+            then.all_there()
+        };
+        if there(self) {
+            return;
+        }
+        let (mut best, mut far) = (self.stopped(0.0), 1.0);
+        let mut near = 0.0;
+        for _ in 0..8 {
+            let mid = 0.5 * (near + far);
+            let then = self.stopped(mid);
+            if there(&then) {
+                (near, best) = (mid, then);
+            } else {
+                far = mid;
             }
         }
+        *self = best;
+    }
+
+    /// This, but going only `share` of the way.
+    fn stopped(&self, share: f32) -> Shift {
+        let mut out = self.clone();
+        let mut beyond = self.now.iter().filter(|f| outside(f.at)).count();
+        for (f, to) in self.now.iter().zip(&mut out.to) {
+            if f.at == to.at {
+                continue;
+            }
+            to.at = part(f.at, to.at, share);
+            to.role = Role::Field;
+            if outside(f.at) && !outside(to.at) {
+                beyond -= 1;
+            }
+        }
+        for (f, to) in self.now.iter().zip(&mut out.to) {
+            if !outside(f.at) && outside(to.at) {
+                if beyond >= self.most {
+                    to.at = held(to.at);
+                } else {
+                    beyond += 1;
+                }
+            }
+        }
+        if share == 0.0 {
+            out.pace = 0.0;
+            for f in &mut out.now {
+                f.going = Vec2::ZERO;
+            }
+        }
+        out
     }
 
     /// Everyone where they are going.
@@ -138,6 +200,7 @@ impl Shift {
             f.at = to.at;
             f.going = Vec2::ZERO;
         }
+        self.pace = 0.0;
     }
 
     /// The field as it stands, to a `hand`ed batter.
@@ -155,6 +218,12 @@ impl Shift {
         }
         out
     }
+}
+
+/// `at`, outside the ring, brought back just inside it.
+fn held(at: Vec2) -> Vec2 {
+    let angle = round(at);
+    along(angle, ring_along(angle) - 0.01)
 }
 
 #[cfg(test)]
@@ -197,7 +266,8 @@ mod tests {
                 s.tick(STEP);
                 assert!(out(&s.now) <= i.most_out());
                 for (f, w) in s.now.iter().zip(&was) {
-                    assert!(f.at.distance(w.at) < JOG * STEP + 0.02, "a jump");
+                    let far = f.at.distance(w.at);
+                    assert!(far < JOG * STEP * 1.1 + 0.02, "a jump of {far}");
                 }
             }
             assert!(s.all_there());
@@ -221,6 +291,16 @@ mod tests {
                 assert!(s.all_there(), "no one is still jogging");
                 let field = s.field(i.hand());
                 assert!(out(&field) <= i.most_out());
+                let sets = field.iter().filter(|f| f.role == Role::Field);
+                let sets: Vec<Vec2> = sets.map(|f| f.at).collect();
+                // But for one leaving the slips, or going in to them.
+                let sets: Vec<Vec2> = sets.into_iter().filter(|p| p.length() > 20.0).collect();
+                for (k, &a) in sets.iter().enumerate() {
+                    for &b in &sets[k + 1..] {
+                        let apart = crate::fielding::wrap(round(a) - round(b)).abs();
+                        assert!(apart > 0.3, "{a} and {b}: {apart}");
+                    }
+                }
                 for f in &field {
                     let home = b.iter().any(|to| to.at == f.at);
                     *if home { &mut there } else { &mut short } += 1;

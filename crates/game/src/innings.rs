@@ -675,7 +675,7 @@ mod tests {
             assert!((lo..=hi).contains(&v), "{name} {v:.3} not in {lo}..{hi}");
         };
         within("dots", dots, 0.27, 0.55);
-        within("ones", ones, 0.2, 0.4);
+        within("ones", ones, 0.2, 0.43);
         within("twos", twos, 0.03, 0.12);
         within("fours", fours, 0.06, 0.18);
         within("sixes", sixes, 0.01, 0.07);

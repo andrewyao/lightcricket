@@ -298,7 +298,7 @@ pub fn from_the_bowler(
     let wide = if b.within { 0.0 } else { b.widened * ROUND };
     let fov = camera::bowlers_fov(eye, wide.max(since / WIDENS), aspect);
     if let Some(spot) = b.spot {
-        s.veils.extend(marked(spot, SPOT, 0.3));
+        s.veils.extend(marked(spot, SPOT, MARK));
         if m.t < 0.0 && b.zoomed < 1.0 {
             s.veils.extend(pin(spot, SPOT, 1.0 - PIN_LESS * b.zoomed));
         }
@@ -396,8 +396,10 @@ pub fn lengths_named(d: &Delivery, hand: Hand) -> Vec<(&'static str, &'static st
 /// What the way a ball is meant to go is drawn in.
 const STRAIGHT: [f32; 3] = [1.0, 1.0, 1.0];
 const GOES: [f32; 3] = [1.0, 0.95, 0.25];
-/// How much of it is left at the far end: it fades as it goes away.
-const FAR: f32 = 0.35;
+/// How strong it is off the pitch, and at the far end, where it has faded: it
+/// is a hint, and where the ball lands is what is picked.
+const NEAR: f32 = 0.5;
+const FAR: f32 = 0.32;
 /// From how far down the pitch of where it lands it is drawn, in metres.
 const COMES_FROM: f32 = 7.0;
 
@@ -428,6 +430,10 @@ fn course([goes, straight]: &[Flight; 2], eye: Vec3, strong: f32) -> Vec<Veil> {
             }
         }
     };
+    // Clear of the mark at either side, so as not to cover it: it rises off the
+    // far one.
+    let clear = MARK * LONG;
+    let leaves = goes.crossing(spot.z - clear / 2.0, lands).unwrap_or(lands);
     // On past the stumps for one that lands near them.
     let ends = |f: &Flight| {
         let past = (spot.z - 2.5).min(0.0);
@@ -438,19 +444,20 @@ fn course([goes, straight]: &[Flight; 2], eye: Vec3, strong: f32) -> Vec<Veil> {
     if apart > 0.03 {
         line(
             straight,
-            [lands, ends(straight)],
-            0.03,
+            [leaves, ends(straight)],
+            0.018,
             STRAIGHT,
-            [0.6, 0.1],
+            [0.35, 0.08],
         );
     } else {
         // What it does is all in the air.
         let from = goes.crossing(spot.z + COMES_FROM, 0.0).unwrap_or(0.0);
-        line(goes, [from, lands], 0.045, GOES, [0.0, 0.8]);
+        let gets_there = goes.crossing(spot.z + clear, 0.0).unwrap_or(lands);
+        line(goes, [from, gets_there], 0.025, GOES, [0.0, NEAR]);
     }
-    let (end, head) = (ends(goes), 0.2);
+    let (end, head) = (ends(goes), 0.14);
     let tip = goes.at(end);
-    line(goes, [lands, end], 0.06, GOES, [0.95, FAR]);
+    line(goes, [leaves, end], 0.03, GOES, [NEAR, FAR]);
     let was = goes.at(end - 0.03);
     let side = square(was, tip);
     // On from the end, as it looks from there and not as far as it is.
@@ -492,27 +499,32 @@ fn pin(spot: Vec2, [r, g, b]: [f32; 3], size: f32) -> [Veil; 2] {
     })
 }
 
-/// A ring on the pitch about `spot`, (x, z), long down the pitch to look round
-/// from the bowler's end.
+/// How far across the mark is for where a ball is meant to land, from its
+/// middle, and how much longer a mark is than it is wide.
+const MARK: f32 = 0.3;
+const LONG: f32 = 2.2;
+
+/// A spot on the pitch at `spot`, (x, z), with a white rim, long down the pitch
+/// to look round from the bowler's end.
 fn marked(spot: Vec2, [r, g, b]: [f32; 3], radius: f32) -> Vec<Veil> {
     const SIDES: usize = 24;
-    const LONG: f32 = 2.2;
     let at = |k: usize, far: f32| {
         let a = std::f32::consts::TAU * k as f32 / SIDES as f32;
         let off = Vec2::new(a.cos(), a.sin() * LONG) * far;
         Vec3::new(spot.x + off.x, 0.03, spot.y + off.y)
     };
     let middle = Vec3::new(spot.x, 0.03, spot.y);
-    let within = radius * 0.68;
+    let within = radius * 0.82;
     (0..SIDES)
         .flat_map(|k| {
             let [a, c] = [at(k, radius), at(k + 1, radius)];
             let [d, e] = [at(k, within), at(k + 1, within)];
-            [([a, c, d], 0.95), ([d, e, c], 0.95), ([d, e, middle], 0.3)]
+            let (rim, fill) = ([1.0; 3], [r, g, b]);
+            [([a, c, d], rim), ([d, e, c], rim), ([d, e, middle], fill)]
         })
-        .map(|(corners, a)| Veil {
+        .map(|(corners, [r, g, b])| Veil {
             corners,
-            color: [r, g, b, a],
+            color: [r, g, b, 0.95],
         })
         .collect()
 }

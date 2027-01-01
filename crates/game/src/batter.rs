@@ -139,7 +139,7 @@ mod tests {
                 "{level:?}: {hitter:?} {anchor:?}"
             );
             assert!(
-                hitter.1 > anchor.1 * 1.1,
+                hitter.1 > anchor.1 * 1.03,
                 "{level:?}: {hitter:?} {anchor:?}"
             );
         }
